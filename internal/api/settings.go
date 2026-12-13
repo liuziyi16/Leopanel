@@ -31,6 +31,11 @@ const (
 	setSearchEngine     = "searchEngine"    // site | baidu | bing | google | duckduckgo | custom
 	setCustomSearchURL  = "customSearchUrl" // URL template with %s placeholder
 	setCustomCSS        = "customCss"
+	setSiteTitle        = "siteTitle"       // '' = default "Leopanel"
+	setSiteLogo         = "siteLogo"        // icon value, '' = built-in logo
+	setSiteLogoStyle    = "siteLogoStyle"   // text | image | online | '' (infer)
+	setAccentColor      = "accentColor"     // '' = default orange, else #rrggbb
+	setCardHealthCheck  = "cardHealthCheck" // ''/'1' = on (default), '0' = off
 )
 
 // maxCustomCSSBytes caps the user stylesheet (plenty for panel tweaks,
@@ -45,6 +50,31 @@ func validCardOpenMode(v string) bool {
 // validDefaultOpenMode checks the global default (no ” allowed).
 func validDefaultOpenMode(v string) bool {
 	return v == "new" || v == "current" || v == "window"
+}
+
+// accentColorRe accepts #rgb / #rrggbb; normalizeAccentColor expands
+// the short form and lower-cases. ” stays ” (built-in default).
+var accentColorRe = regexp.MustCompile(`^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`)
+
+func normalizeAccentColor(v string) (string, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return "", nil
+	}
+	if !accentColorRe.MatchString(v) {
+		return "", errString("accentColor 须为 #rgb 或 #rrggbb 颜色值（留空恢复默认橙）")
+	}
+	v = strings.ToLower(v)
+	if len(v) == 4 {
+		v = "#" + string([]byte{v[1], v[1], v[2], v[2], v[3], v[3]})
+	}
+	return v, nil
+}
+
+// cardHealthCheckEnabled is the global homepage health-dot switch
+// (default on; per-card opt-out lives on the card itself).
+func (s *Server) cardHealthCheckEnabled() bool {
+	return strings.TrimSpace(s.settingOr(setCardHealthCheck, "1")) != "0"
 }
 
 func validSearchEngine(v string) bool {
@@ -112,6 +142,11 @@ type settingsView struct {
 	SearchEngine     string `json:"searchEngine"`
 	CustomSearchURL  string `json:"customSearchUrl"`
 	CustomCSS        string `json:"customCss"`
+	SiteTitle        string `json:"siteTitle"`
+	SiteLogo         string `json:"siteLogo"`
+	SiteLogoStyle    string `json:"siteLogoStyle"`
+	AccentColor      string `json:"accentColor"` // '' = default
+	CardHealthCheck  bool   `json:"cardHealthCheck"`
 	MasterKeySet     bool   `json:"masterKeySet"`
 }
 
@@ -162,10 +197,20 @@ func (s *Server) wallpaperConfig() wallpaperConfig {
 	}
 }
 
+// accentColorOf returns the stored accent color, ” when unset/invalid.
+func accentColorOf(s *Server) string {
+	v, err := normalizeAccentColor(s.settingOr(setAccentColor, ""))
+	if err != nil {
+		return ""
+	}
+	return v
+}
+
 // settingsViewOf is the sanitized settings view (no key material),
 // shared by the REST handler and the MCP get_settings tool.
 func (s *Server) settingsViewOf() settingsView {
 	wp := s.wallpaperConfig()
+	siteLogo, siteLogoStyle := s.siteLogo()
 	gaodeEnc, _ := s.st.Setting(setGaodeKeyEnc)
 	qweatherEnc, _ := s.st.Setting(setQweatherKeyEnc)
 	return settingsView{
@@ -185,6 +230,11 @@ func (s *Server) settingsViewOf() settingsView {
 		SearchEngine:     s.searchEngine(),
 		CustomSearchURL:  strings.TrimSpace(s.settingOr(setCustomSearchURL, "")),
 		CustomCSS:        sanitizeCustomCSS(s.settingOr(setCustomCSS, "")),
+		SiteTitle:        s.siteTitle(),
+		SiteLogo:         siteLogo,
+		SiteLogoStyle:    siteLogoStyle,
+		AccentColor:      accentColorOf(s),
+		CardHealthCheck:  s.cardHealthCheckEnabled(),
 		MasterKeySet:     s.box != nil,
 	}
 }
@@ -231,6 +281,11 @@ type settingsRequest struct {
 	SearchEngine    *string `json:"searchEngine"`
 	CustomSearchURL *string `json:"customSearchUrl"`
 	CustomCSS       *string `json:"customCss"`
+	SiteTitle       *string `json:"siteTitle"`
+	SiteLogo        *string `json:"siteLogo"`
+	SiteLogoStyle   *string `json:"siteLogoStyle"`
+	AccentColor     *string `json:"accentColor"`
+	CardHealthCheck *bool   `json:"cardHealthCheck"`
 }
 
 func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
@@ -352,6 +407,40 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	siteTitle := strings.TrimSpace(s.settingOr(setSiteTitle, ""))
+	if req.SiteTitle != nil {
+		siteTitle = *req.SiteTitle
+	}
+	siteTitle, err = validateSiteTitle(siteTitle)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	siteLogo, siteLogoStyle := s.siteLogo()
+	if req.SiteLogo != nil {
+		siteLogo = *req.SiteLogo
+	}
+	if req.SiteLogoStyle != nil {
+		siteLogoStyle = *req.SiteLogoStyle
+	}
+	siteLogo, siteLogoStyle, err = validatePanelIcon(siteLogo, siteLogoStyle)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "siteLogo 无效: "+err.Error())
+		return
+	}
+	accentColor := accentColorOf(s)
+	if req.AccentColor != nil {
+		accentColor, err = normalizeAccentColor(*req.AccentColor)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	cardHealthCheck := s.cardHealthCheckEnabled()
+	if req.CardHealthCheck != nil {
+		cardHealthCheck = *req.CardHealthCheck
+	}
+
 	updates := map[string]string{
 		setWeatherCity:      city,
 		setWeatherProvider:  provider,
@@ -367,6 +456,11 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		setSearchEngine:     searchEngine,
 		setCustomSearchURL:  customSearchURL,
 		setCustomCSS:        customCSS,
+		setSiteTitle:        siteTitle,
+		setSiteLogo:         siteLogo,
+		setSiteLogoStyle:    siteLogoStyle,
+		setAccentColor:      accentColor,
+		setCardHealthCheck:  map[bool]string{true: "1", false: "0"}[cardHealthCheck],
 	}
 	for key, plain := range map[string]string{
 		setGaodeKeyEnc:    strings.TrimSpace(req.GaodeKey),

@@ -12,6 +12,10 @@ export type SearchEngine = 'site' | 'baidu' | 'bing' | 'google' | 'duckduckgo' |
 export interface AuthStatus {
   initialized: boolean
   loggedIn: boolean
+  /** 站点品牌（登录前也下发，用于登录页/标签标题） */
+  siteTitle?: string
+  siteLogo?: string
+  siteLogoStyle?: CardIconStyle
 }
 
 export interface NetworkInfo {
@@ -24,6 +28,11 @@ export interface Group {
   name: string
   sort: number
   collapsed: boolean
+  /** 分组小图标（与卡片同一套图标系统），'' = 无图标 */
+  icon: string
+  iconStyle: CardIconStyle
+  /** 隐藏标题文字、只显示图标（有图标时生效） */
+  hideTitle: boolean
 }
 
 export type CardSize = '1x1' | '1x2' | '2x2'
@@ -45,6 +54,8 @@ export interface Card {
   iconStyle: CardIconStyle
   customUrl: string
   openMode: CardOpenMode
+  /** 关闭健康状态点探测（默认 false = 开启；绑定容器的卡不探测） */
+  healthCheckOff: boolean
 }
 
 export interface CardInput {
@@ -59,6 +70,17 @@ export interface CardInput {
   iconStyle: CardIconStyle
   customUrl: string
   openMode: CardOpenMode
+  healthCheckOff: boolean
+}
+
+/** 卡片健康探测结果（GET /api/cards/health 的 items 元素） */
+export interface CardHealth {
+  cardId: number
+  status: 'ok' | 'down' | 'unknown'
+  statusCode?: number
+  responseMs?: number
+  checkedAt?: string
+  error?: string
 }
 
 /** 图库中的一张卡片图标（GET /api/card-icons） */
@@ -84,6 +106,15 @@ export interface Settings {
   searchEngine: SearchEngine
   customSearchUrl: string
   customCss: string
+  /** 站点标题（浏览器标签 + 面板页眉），默认 Leopanel */
+  siteTitle: string
+  /** 站点 Logo 图标值，'' = 内置 Logo */
+  siteLogo: string
+  siteLogoStyle: CardIconStyle
+  /** 强调色 #rrggbb，'' = 默认橙 */
+  accentColor: string
+  /** 卡片健康状态点全局开关（默认开） */
+  cardHealthCheck: boolean
   masterKeySet: boolean
 }
 
@@ -104,6 +135,11 @@ export interface SettingsInput {
   searchEngine: SearchEngine
   customSearchUrl: string
   customCss: string
+  siteTitle: string
+  siteLogo: string
+  siteLogoStyle: CardIconStyle
+  accentColor: string
+  cardHealthCheck: boolean
 }
 
 /** 配置备份文件（GET /api/backup/export），不含任何密钥/Token/密码 */

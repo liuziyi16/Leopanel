@@ -219,28 +219,29 @@ func intProp(desc string) map[string]any {
 
 func (s *Server) mcpTools() []mcpTool {
 	cardProps := map[string]any{
-		"groupId":       intProp("所属分组 id（见 list_groups）"),
-		"name":          strProp("卡片名"),
-		"icon":          strProp("图标：emoji/文字或图标 URL，可空"),
-		"lanUrl":        strProp("内网地址，如 http://192.168.1.10:8090"),
-		"wanUrl":        strProp("外网/Tailscale 地址，可空"),
-		"note":          strProp("备注，可空"),
-		"containerName": strProp("绑定的 Docker 容器名（显示运行状态），可空"),
-		"size":          strProp("卡片尺寸：1x1 / 1x2 / 2x2，默认 1x2"),
-		"iconStyle":     strProp("图标样式：text（文字）/ image（图片）/ online（在线抓取）/ 空（自动）"),
-		"customUrl":     strProp("自定义图标图片 URL（iconStyle=image 时），可空"),
-		"openMode":      strProp("打开方式：new（新标签页）/ current（当前页）/ window（页内小窗口）/ 空（跟随全局默认）"),
+		"groupId":        intProp("所属分组 id（见 list_groups）"),
+		"name":           strProp("卡片名"),
+		"icon":           strProp("图标：emoji/文字或图标 URL，可空"),
+		"lanUrl":         strProp("内网地址，如 http://192.168.1.10:8090"),
+		"wanUrl":         strProp("外网/Tailscale 地址，可空"),
+		"note":           strProp("备注，可空"),
+		"containerName":  strProp("绑定的 Docker 容器名（显示运行状态），可空"),
+		"size":           strProp("卡片尺寸：1x1 / 1x2 / 2x2，默认 1x2"),
+		"iconStyle":      strProp("图标样式：text（文字）/ image（图片）/ online（在线抓取）/ 空（自动）"),
+		"customUrl":      strProp("自定义图标图片 URL（iconStyle=image 时），可空"),
+		"openMode":       strProp("打开方式：new（新标签页）/ current（当前页）/ window（页内小窗口）/ 空（跟随全局默认）"),
+		"healthCheckOff": map[string]any{"type": "boolean", "description": "关闭这张卡的健康状态点探测（默认 false=开启；绑定容器的卡不探测、显示容器状态点）"},
 	}
 	tools := []mcpTool{
 		{
-			Name: "list_groups", Description: "列出全部导航分组（含 id、名称、排序 sort、是否折叠 collapsed）",
+			Name: "list_groups", Description: "列出全部导航分组（含 id、名称、排序 sort、是否折叠 collapsed、图标 icon/iconStyle、是否隐藏标题 hideTitle）",
 			Schema: objSchema(map[string]any{}),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
 				return s.st.ListGroups()
 			},
 		},
 		{
-			Name: "list_cards", Description: "列出全部导航卡片（含所属分组、内/外网地址、排序、containerName、size、iconStyle、customUrl、openMode）",
+			Name: "list_cards", Description: "列出全部导航卡片（含所属分组、内/外网地址、排序、containerName、size、iconStyle、customUrl、openMode、healthCheckOff）",
 			Schema: objSchema(map[string]any{}),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
 				return s.st.ListCards()
@@ -266,18 +267,19 @@ func (s *Server) mcpTools() []mcpTool {
 			Schema: objSchema(mergeProps(cardProps, map[string]any{"id": intProp("卡片 id")}), "id"),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
 				var a struct {
-					ID            int64   `json:"id"`
-					GroupID       *int64  `json:"groupId"`
-					Name          *string `json:"name"`
-					Icon          *string `json:"icon"`
-					LanURL        *string `json:"lanUrl"`
-					WanURL        *string `json:"wanUrl"`
-					Note          *string `json:"note"`
-					ContainerName *string `json:"containerName"`
-					Size          *string `json:"size"`
-					IconStyle     *string `json:"iconStyle"`
-					CustomURL     *string `json:"customUrl"`
-					OpenMode      *string `json:"openMode"`
+					ID             int64   `json:"id"`
+					GroupID        *int64  `json:"groupId"`
+					Name           *string `json:"name"`
+					Icon           *string `json:"icon"`
+					LanURL         *string `json:"lanUrl"`
+					WanURL         *string `json:"wanUrl"`
+					Note           *string `json:"note"`
+					ContainerName  *string `json:"containerName"`
+					Size           *string `json:"size"`
+					IconStyle      *string `json:"iconStyle"`
+					CustomURL      *string `json:"customUrl"`
+					OpenMode       *string `json:"openMode"`
+					HealthCheckOff *bool   `json:"healthCheckOff"`
 				}
 				if err := json.Unmarshal(args, &a); err != nil {
 					return nil, errors.New("参数无效: " + err.Error())
@@ -321,6 +323,9 @@ func (s *Server) mcpTools() []mcpTool {
 				}
 				if a.OpenMode != nil {
 					card.OpenMode = strings.TrimSpace(*a.OpenMode)
+				}
+				if a.HealthCheckOff != nil {
+					card.HealthCheckOff = *a.HealthCheckOff
 				}
 				if card.Name == "" {
 					return nil, errors.New("卡片名不能为空")
@@ -369,34 +374,59 @@ func (s *Server) mcpTools() []mcpTool {
 			},
 		},
 		{
-			Name: "create_group", Description: "新建导航分组（排在最后）", Write: true,
-			Schema: objSchema(map[string]any{"name": strProp("分组名")}, "name"),
+			Name: "create_group", Description: "新建导航分组（排在最后；可带图标与隐藏标题）", Write: true,
+			Schema: objSchema(map[string]any{
+				"name":      strProp("分组名"),
+				"icon":      strProp("分组小图标：emoji/文字或图标 URL（上传图 /api/card-icon/…、Iconify /api/iconify/icon?…、http(s) 图片），可空"),
+				"iconStyle": strProp("图标样式：text（文字）/ image（图片）/ online（在线图标）/ 空（按内容推断）"),
+				"hideTitle": map[string]any{"type": "boolean", "description": "隐藏分组标题文字、只显示图标（需同时有 icon 才生效），可选"},
+			}, "name"),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
-				name, err := argName(args)
+				var a struct {
+					Name      string `json:"name"`
+					Icon      string `json:"icon"`
+					IconStyle string `json:"iconStyle"`
+					HideTitle bool   `json:"hideTitle"`
+				}
+				if err := json.Unmarshal(args, &a); err != nil {
+					return nil, errors.New("参数无效: " + err.Error())
+				}
+				name := strings.TrimSpace(a.Name)
+				if name == "" {
+					return nil, errors.New("分组名不能为空")
+				}
+				icon, iconStyle, err := validatePanelIcon(a.Icon, a.IconStyle)
 				if err != nil {
 					return nil, err
 				}
-				return s.st.CreateGroup(name)
+				return s.st.CreateGroup(name, icon, iconStyle, a.HideTitle)
 			},
 		},
 		{
-			Name: "update_group", Description: "修改导航分组（name 重命名 / collapsed 折叠状态，至少传一个）", Write: true,
+			Name: "update_group", Description: "修改导航分组（name 重命名 / collapsed 折叠 / icon+iconStyle 图标 / hideTitle 隐藏标题只显图标，至少传一个；icon 传空字符串清除图标）", Write: true,
 			Schema: objSchema(map[string]any{
 				"id":        intProp("分组 id"),
 				"name":      strProp("新分组名，可选"),
 				"collapsed": map[string]any{"type": "boolean", "description": "是否折叠，可选"},
+				"icon":      strProp("分组小图标：emoji/文字或图标 URL，空字符串清除，可选"),
+				"iconStyle": strProp("图标样式：text / image / online / 空（推断），可选"),
+				"hideTitle": map[string]any{"type": "boolean", "description": "隐藏标题文字只显图标，可选"},
 			}, "id"),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
 				var a struct {
 					ID        int64   `json:"id"`
 					Name      *string `json:"name"`
 					Collapsed *bool   `json:"collapsed"`
+					Icon      *string `json:"icon"`
+					IconStyle *string `json:"iconStyle"`
+					HideTitle *bool   `json:"hideTitle"`
 				}
 				if err := json.Unmarshal(args, &a); err != nil {
 					return nil, errors.New("参数无效: " + err.Error())
 				}
-				if a.Name == nil && a.Collapsed == nil {
-					return nil, errors.New("至少提供 name 或 collapsed 之一")
+				if a.Name == nil && a.Collapsed == nil && a.Icon == nil &&
+					a.IconStyle == nil && a.HideTitle == nil {
+					return nil, errors.New("至少提供 name / collapsed / icon / iconStyle / hideTitle 之一")
 				}
 				if a.Name != nil {
 					name := strings.TrimSpace(*a.Name)
@@ -405,7 +435,28 @@ func (s *Server) mcpTools() []mcpTool {
 					}
 					a.Name = &name
 				}
-				return s.st.UpdateGroup(a.ID, a.Name, a.Collapsed)
+				if a.Icon != nil || a.IconStyle != nil {
+					current, err := s.st.GetGroup(a.ID)
+					if err != nil {
+						return nil, err
+					}
+					icon, iconStyle := current.Icon, current.IconStyle
+					if a.Icon != nil {
+						icon = *a.Icon
+					}
+					if a.IconStyle != nil {
+						iconStyle = *a.IconStyle
+					}
+					icon, iconStyle, err = validatePanelIcon(icon, iconStyle)
+					if err != nil {
+						return nil, err
+					}
+					a.Icon, a.IconStyle = &icon, &iconStyle
+				}
+				return s.st.UpdateGroup(a.ID, store.GroupPatch{
+					Name: a.Name, Collapsed: a.Collapsed,
+					Icon: a.Icon, IconStyle: a.IconStyle, HideTitle: a.HideTitle,
+				})
 			},
 		},
 		{
@@ -444,7 +495,7 @@ func (s *Server) mcpTools() []mcpTool {
 			},
 		},
 		{
-			Name: "get_settings", Description: "读取面板设置（天气城市/服务商、主题、内网网段、壁纸来源/刷新/模糊/遮罩；Key 只显示是否已设置，永不回显）",
+			Name: "get_settings", Description: "读取面板设置（站点标题 siteTitle/Logo siteLogo、强调色 accentColor、卡片健康检查 cardHealthCheck、天气城市/服务商、主题、内网网段、壁纸来源/刷新/模糊/遮罩；Key 只显示是否已设置，永不回显）",
 			Schema: objSchema(map[string]any{}),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
 				return s.settingsViewOf(), nil

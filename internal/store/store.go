@@ -40,10 +40,13 @@ CREATE TABLE IF NOT EXISTS sessions (
 	expires_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS groups (
-	id        INTEGER PRIMARY KEY AUTOINCREMENT,
-	name      TEXT NOT NULL,
-	sort      INTEGER NOT NULL DEFAULT 0,
-	collapsed INTEGER NOT NULL DEFAULT 0
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	name       TEXT NOT NULL,
+	sort       INTEGER NOT NULL DEFAULT 0,
+	collapsed  INTEGER NOT NULL DEFAULT 0,
+	icon       TEXT NOT NULL DEFAULT '',
+	icon_style TEXT NOT NULL DEFAULT '',
+	hide_title INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS cards (
 	id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -58,7 +61,8 @@ CREATE TABLE IF NOT EXISTS cards (
 	size           TEXT NOT NULL DEFAULT '1x2',
 	icon_style     TEXT NOT NULL DEFAULT '',
 	custom_url     TEXT NOT NULL DEFAULT '',
-	open_mode      TEXT NOT NULL DEFAULT ''
+	open_mode      TEXT NOT NULL DEFAULT '',
+	health_check_off INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS settings (
 	key   TEXT PRIMARY KEY,
@@ -146,11 +150,15 @@ func Open(dataDir string) (*Store, error) {
 // (SQLite has no ADD COLUMN IF NOT EXISTS, so probe PRAGMA table_info).
 var additiveColumns = []struct{ table, column, decl string }{
 	{"groups", "collapsed", "INTEGER NOT NULL DEFAULT 0"},
+	{"groups", "icon", "TEXT NOT NULL DEFAULT ''"},
+	{"groups", "icon_style", "TEXT NOT NULL DEFAULT ''"},
+	{"groups", "hide_title", "INTEGER NOT NULL DEFAULT 0"},
 	{"cards", "container_name", "TEXT NOT NULL DEFAULT ''"},
 	{"cards", "size", "TEXT NOT NULL DEFAULT '1x2'"},
 	{"cards", "icon_style", "TEXT NOT NULL DEFAULT ''"},
 	{"cards", "custom_url", "TEXT NOT NULL DEFAULT ''"},
 	{"cards", "open_mode", "TEXT NOT NULL DEFAULT ''"},
+	{"cards", "health_check_off", "INTEGER NOT NULL DEFAULT 0"},
 }
 
 func migrate(db *sql.DB) error {

@@ -141,9 +141,15 @@ func (s *Server) startSession(w http.ResponseWriter) error {
 }
 
 func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]bool{
-		"initialized": s.initialized(),
-		"loggedIn":    s.loggedIn(r),
+	// Branding rides along so the login page / tab title can show the
+	// custom site title + logo before login (neither is secret).
+	logo, logoStyle := s.siteLogo()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"initialized":   s.initialized(),
+		"loggedIn":      s.loggedIn(r),
+		"siteTitle":     s.siteTitle(),
+		"siteLogo":      logo,
+		"siteLogoStyle": logoStyle,
 	})
 }
 

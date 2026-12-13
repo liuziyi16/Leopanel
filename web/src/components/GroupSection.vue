@@ -1,20 +1,18 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { Group } from '../types'
+import PanelIcon from './PanelIcon.vue'
 
-withDefaults(
-  defineProps<{
-    group: Group
-    editMode: boolean
-    /** 拖卡片悬停在本组空白区（落到组尾） */
-    dropAppend: boolean
-    /** 拖分组时的插入指示 */
-    groupDrop: 'before' | 'after' | null
-    groupDragging: boolean
-    /** 生效折叠态（搜索时 HomeView 强制传 false） */
-    collapsed?: boolean
-  }>(),
-  { collapsed: false },
-)
+/** 隐藏标题只在有图标时生效，否则标题照常显示（避免只剩折叠箭头） */
+const props = defineProps<{
+  group: Group
+  editMode: boolean
+  dropAppend: boolean
+  groupDrop: 'before' | 'after' | null
+  groupDragging: boolean
+  collapsed?: boolean
+}>()
+const showTitle = computed(() => !(props.group.hideTitle && props.group.icon?.trim()))
 
 const emit = defineEmits<{
   'add-card': [group: Group]
@@ -56,10 +54,17 @@ const emit = defineEmits<{
       <button
         class="group-title"
         :aria-expanded="!collapsed"
-        :title="collapsed ? '展开分组' : '折叠分组'"
+        :aria-label="`${group.name}（${collapsed ? '展开分组' : '折叠分组'}）`"
+        :title="showTitle ? (collapsed ? '展开分组' : '折叠分组') : group.name"
         @click="emit('toggle-collapse', group)"
       >
-        <h2>{{ group.name }}</h2>
+        <PanelIcon
+          v-if="group.icon?.trim()"
+          :icon="group.icon"
+          :icon-style="group.iconStyle"
+          :size="20"
+        />
+        <h2 v-if="showTitle">{{ group.name }}</h2>
         <span class="chevron" aria-hidden="true">{{ collapsed ? '▸' : '▾' }}</span>
       </button>
       <div class="group-actions">
@@ -76,7 +81,7 @@ const emit = defineEmits<{
           ＋
         </button>
         <template v-if="editMode">
-          <button class="icon-btn" title="重命名分组" aria-label="重命名分组" @click="emit('rename', group)">✎</button>
+          <button class="icon-btn" title="编辑分组" aria-label="编辑分组" @click="emit('rename', group)">✎</button>
           <button class="icon-btn danger" title="删除分组" aria-label="删除分组" @click="emit('remove', group)">✕</button>
         </template>
       </div>

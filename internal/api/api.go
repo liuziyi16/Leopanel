@@ -40,6 +40,11 @@ type Server struct {
 	mediaMu      sync.Mutex
 	iconFailures map[string]time.Time
 
+	// Card health-dot probe cache (see card_health.go).
+	healthMu     sync.Mutex
+	healthCache  map[int64]healthCacheEntry
+	healthClient *http.Client
+
 	// Iconify online-icon proxy/cache (see iconify.go). Injectable for tests.
 	iconifyMu       sync.Mutex
 	iconifySearches map[string]iconifySearchCacheEntry
@@ -84,6 +89,11 @@ func (s *Server) Handler() http.Handler {
 	// Built-in MCP server (Streamable HTTP, API-token auth inside).
 	mux.HandleFunc("/mcp", s.handleMCP)
 
+	// Site branding is public (title/logo are not secrets): the PWA
+	// manifest and the configured logo image must load pre-login.
+	mux.HandleFunc("GET /manifest.webmanifest", s.handleManifest)
+	mux.HandleFunc("GET /api/branding/logo", s.handleBrandingLogo)
+
 	mux.Handle("GET /api/network", s.requireAuth(s.handleNetwork))
 
 	mux.Handle("GET /api/groups", s.requireAuth(s.handleListGroups))
@@ -98,6 +108,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /api/cards/{id}", s.requireAuth(s.handleUpdateCard))
 	mux.Handle("DELETE /api/cards/{id}", s.requireAuth(s.handleDeleteCard))
 	mux.Handle("POST /api/cards/{id}/duplicate", s.requireAuth(s.handleDuplicateCard))
+	mux.Handle("GET /api/cards/health", s.requireAuth(s.handleCardsHealth))
+	mux.Handle("POST /api/site-meta", s.requireAuth(s.handleSiteMeta))
 
 	// Config backup is session-only (like tokens/password): an API
 	// token must not be able to exfiltrate or overwrite the whole panel.

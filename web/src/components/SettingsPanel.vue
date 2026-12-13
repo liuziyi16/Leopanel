@@ -2,6 +2,8 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { api, ApiError } from '../api'
 import ConfirmDialog from './ConfirmDialog.vue'
+import IconPicker from './IconPicker.vue'
+import PanelIcon from './PanelIcon.vue'
 import Modal from './Modal.vue'
 import {
   SERVICE_TYPE_LABELS,
@@ -12,12 +14,18 @@ import {
   type ServiceTestResult,
   type ServiceType,
 } from '../service-api'
-import { setPanelSettings, settingsToInput } from '../composables/useSettings'
+import {
+  applyAccentColor,
+  DEFAULT_ACCENT,
+  setPanelSettings,
+  settingsToInput,
+} from '../composables/useSettings'
 import { setTheme } from '../composables/useTheme'
 import { applyWallpaper } from '../composables/useWallpaper'
 import { errorText, toast } from '../composables/useToast'
 import type {
   ApiToken,
+  CardIconStyle,
   BackupFile,
   DefaultOpenMode,
   SearchEngine,
@@ -53,6 +61,11 @@ const form = reactive({
   searchEngine: 'site' as SearchEngine,
   customSearchUrl: '',
   customCss: '',
+  siteTitle: '',
+  siteLogo: '',
+  siteLogoStyle: '' as CardIconStyle,
+  accentColor: '',
+  cardHealthCheck: true,
 })
 
 const pwd = reactive({ old: '', next: '', confirm: '' })
@@ -80,6 +93,11 @@ async function load() {
     form.searchEngine = s.searchEngine ?? 'site'
     form.customSearchUrl = s.customSearchUrl ?? ''
     form.customCss = s.customCss ?? ''
+    form.siteTitle = s.siteTitle ?? ''
+    form.siteLogo = s.siteLogo ?? ''
+    form.siteLogoStyle = s.siteLogoStyle ?? ''
+    form.accentColor = s.accentColor ?? ''
+    form.cardHealthCheck = s.cardHealthCheck ?? true
     setPanelSettings(s)
     setTheme(s.theme)
     applyWallpaper(s)
@@ -110,6 +128,49 @@ async function onThemeChange(theme: ThemeMode) {
   }
 }
 
+const accentPresets: { value: string; label: string }[] = [
+  { value: '', label: '默认橙' },
+  { value: '#dc2626', label: '红' },
+  { value: '#db2777', label: '粉' },
+  { value: '#7c3aed', label: '紫' },
+  { value: '#2563eb', label: '蓝' },
+  { value: '#0891b2', label: '青' },
+  { value: '#16a34a', label: '绿' },
+  { value: '#65a30d', label: '草绿' },
+]
+
+/** 强调色即时生效并立即存后端（同主题的做法） */
+async function onAccentChange(color: string) {
+  form.accentColor = color
+  applyAccentColor(color)
+  const s = loaded.value
+  if (!s) return
+  try {
+    const updated = await api.putSettings({ ...settingsToInput(s), accentColor: color })
+    loaded.value = updated
+    setPanelSettings(updated)
+  } catch (e) {
+    toast.error(`强调色保存失败：${errorText(e)}`)
+  }
+}
+
+/** 健康状态点全局开关：即时存后端 */
+async function onCardHealthCheckChange(enabled: boolean) {
+  form.cardHealthCheck = enabled
+  const s = loaded.value
+  if (!s) return
+  try {
+    const updated = await api.putSettings({
+      ...settingsToInput(s),
+      cardHealthCheck: enabled,
+    })
+    loaded.value = updated
+    setPanelSettings(updated)
+  } catch (e) {
+    toast.error(`保存失败：${errorText(e)}`)
+  }
+}
+
 async function save() {
   saving.value = true
   try {
@@ -130,9 +191,19 @@ async function save() {
       searchEngine: form.searchEngine,
       customSearchUrl: form.customSearchUrl.trim(),
       customCss: form.customCss,
+      siteTitle: form.siteTitle.trim(),
+      siteLogo: form.siteLogo.trim(),
+      siteLogoStyle: form.siteLogo.trim() ? form.siteLogoStyle : '',
+      accentColor: form.accentColor,
+      cardHealthCheck: form.cardHealthCheck,
     })
     loaded.value = updated
     form.customCss = updated.customCss ?? ''
+    form.siteTitle = updated.siteTitle ?? ''
+    form.siteLogo = updated.siteLogo ?? ''
+    form.siteLogoStyle = updated.siteLogoStyle ?? ''
+    form.accentColor = updated.accentColor ?? ''
+    form.cardHealthCheck = updated.cardHealthCheck ?? true
     setPanelSettings(updated)
     form.gaodeKey = ''
     form.qweatherKey = ''
@@ -657,7 +728,7 @@ const themes: { value: ThemeMode; label: string }[] = [
     <template v-else-if="loaded">
       <section class="glass panel">
         <h2>外观</h2>
-        <div class="row">
+        <div class="row" style="margin-bottom: 14px">
           <span class="row-label">主题</span>
           <div class="segmented">
             <button
@@ -668,6 +739,65 @@ const themes: { value: ThemeMode; label: string }[] = [
             >
               {{ t.label }}
             </button>
+          </div>
+        </div>
+        <div class="row" style="margin-bottom: 14px">
+          <span class="row-label">强调色</span>
+          <div class="accent-swatches">
+            <button
+              v-for="p in accentPresets"
+              :key="p.label"
+              type="button"
+              class="accent-swatch"
+              :class="{ active: form.accentColor === p.value }"
+              :style="{ background: p.value || DEFAULT_ACCENT }"
+              :title="p.label"
+              :aria-label="`强调色：${p.label}`"
+              @click="onAccentChange(p.value)"
+            />
+            <label class="accent-custom" title="自定义颜色">
+              <input
+                type="color"
+                :value="form.accentColor || DEFAULT_ACCENT"
+                aria-label="自定义强调色"
+                @input="applyAccentColor(($event.target as HTMLInputElement).value)"
+                @change="onAccentChange(($event.target as HTMLInputElement).value)"
+              />
+              <span>自定义</span>
+            </label>
+          </div>
+        </div>
+        <p class="faint small" style="margin: 0 0 14px">
+          按钮、链接、选中态等强调元素随之变色，立即生效；玻璃拟态与壁纸不受影响。自定义色太浅时白字按钮可能看不清。
+        </p>
+        <label class="field">
+          <span>站点标题</span>
+          <input
+            v-model="form.siteTitle"
+            maxlength="60"
+            placeholder="Leopanel（留空恢复默认）"
+            autocomplete="off"
+          />
+          <div class="field-hint">
+            显示在浏览器标签、面板页眉与登录页；保存后立即生效。已安装的 PWA 名称可能需重新安装才更新。
+          </div>
+        </label>
+        <div class="field" style="margin-bottom: 0">
+          <span>
+            站点 Logo
+            <span v-if="form.siteLogo.trim()" class="logo-preview">
+              <PanelIcon :icon="form.siteLogo" :icon-style="form.siteLogoStyle" :size="20" />
+            </span>
+          </span>
+          <IconPicker
+            :icon="form.siteLogo"
+            :icon-style="form.siteLogoStyle"
+            empty-hint="留空使用内置豹爪 Logo"
+            @update:icon="form.siteLogo = $event"
+            @update:icon-style="form.siteLogoStyle = $event"
+          />
+          <div class="field-hint">
+            显示在面板页眉、登录页与浏览器标签图标；保存后立即生效。
           </div>
         </div>
       </section>
@@ -803,6 +933,19 @@ const themes: { value: ThemeMode; label: string }[] = [
           卡片可在编辑器里单独设置打开方式，未设置的跟随这里。页内小窗口在面板内嵌打开，部分站点禁止嵌入时可转新标签页。
         </p>
         <div class="row" style="margin-bottom: 14px">
+          <span class="row-label">卡片健康状态点</span>
+          <button
+            type="button"
+            class="switch"
+            :class="{ on: form.cardHealthCheck }"
+            aria-label="卡片健康状态点"
+            @click="onCardHealthCheckChange(!form.cardHealthCheck)"
+          />
+        </div>
+        <p class="faint small" style="margin: 0 0 14px">
+          后端约每分钟探测非容器卡片的地址（优先内网），卡片右上角绿点=在线、红点=无法访问，悬停看响应时间；绑定容器的卡显示容器状态点。每张卡可在编辑器里单独关闭。
+        </p>
+        <div class="row" style="margin-bottom: 14px">
           <span class="row-label">默认搜索引擎</span>
           <div class="segmented">
             <button
@@ -840,7 +983,7 @@ const themes: { value: ThemeMode; label: string }[] = [
           </div>
         </label>
         <p class="faint small" style="margin: 14px 0 0">
-          键盘快捷键：首页按 <kbd>/</kbd> 聚焦搜索，<kbd>Esc</kbd> 清空搜索 / 关闭菜单与弹窗。
+          键盘快捷键：首页按 <kbd>/</kbd> 聚焦搜索，<kbd>Ctrl/⌘+K</kbd> 快速打开（模糊搜索卡片/分组/小组件/动作），<kbd>Esc</kbd> 清空搜索 / 关闭菜单与弹窗。
         </p>
       </section>
 
@@ -1459,6 +1602,11 @@ const themes: { value: ThemeMode; label: string }[] = [
 </template>
 
 <style scoped>
+.logo-preview {
+  display: inline-flex;
+  vertical-align: -5px;
+  margin-left: 6px;
+}
 .settings {
   max-width: 680px;
   margin: 0 auto;
@@ -1485,6 +1633,44 @@ const themes: { value: ThemeMode; label: string }[] = [
 .row-label {
   color: var(--text-2);
   font-size: 14px;
+}
+.accent-swatches {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.accent-swatch {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+  cursor: pointer;
+  padding: 0;
+}
+.accent-swatch.active {
+  border-color: var(--surface-solid);
+  outline: 2px solid var(--text-2);
+  outline-offset: 1px;
+}
+.accent-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.accent-custom input[type='color'] {
+  width: 30px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
 }
 .warn-box {
   background: rgba(217, 119, 6, 0.1);

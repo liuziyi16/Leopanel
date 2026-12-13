@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import { api } from '../api'
-import type { Settings, SettingsInput } from '../types'
+import type { CardIconStyle, Settings, SettingsInput } from '../types'
 
 /**
  * 全局设置单例：App 登录后加载一次，首页（打开方式/搜索引擎）与
@@ -37,6 +37,119 @@ export function applyCustomCss(css: string) {
 export function setPanelSettings(settings: Settings) {
   panelSettings.value = settings
   applyCustomCss(settings.customCss ?? '')
+  applyAccentColor(settings.accentColor ?? '')
+  setSiteBranding(settings.siteTitle, settings.siteLogo, settings.siteLogoStyle)
+}
+
+/* ---------- 强调色 ----------
+ * '' = 内置默认橙（移除内联变量，完全回到 style.css 的浅/深双套值）；
+ * 自定义色同时派生 --accent-soft。localStorage 缓存一份，模块加载时
+ * 先行应用，避免刷新时先闪默认橙再变色。 */
+const ACCENT_STORAGE_KEY = 'leopanel-accent'
+export const DEFAULT_ACCENT = '#ea580c'
+
+export function applyAccentColor(color: string) {
+  const v = (color ?? '').trim().toLowerCase()
+  const root = document.documentElement
+  if (!/^#[0-9a-f]{6}$/.test(v)) {
+    root.style.removeProperty('--accent')
+    root.style.removeProperty('--accent-soft')
+    try {
+      localStorage.removeItem(ACCENT_STORAGE_KEY)
+    } catch {
+      // 隐私模式等场景忽略
+    }
+    return
+  }
+  const r = parseInt(v.slice(1, 3), 16)
+  const g = parseInt(v.slice(3, 5), 16)
+  const b = parseInt(v.slice(5, 7), 16)
+  root.style.setProperty('--accent', v)
+  root.style.setProperty('--accent-soft', `rgba(${r}, ${g}, ${b}, 0.14)`)
+  try {
+    localStorage.setItem(ACCENT_STORAGE_KEY, v)
+  } catch {
+    // 同上
+  }
+}
+
+try {
+  const cachedAccent = localStorage.getItem(ACCENT_STORAGE_KEY)
+  if (cachedAccent) applyAccentColor(cachedAccent)
+} catch {
+  // 同上
+}
+
+/* ---------- 站点品牌（标题/Logo） ----------
+ * 登录前由 /api/auth/status 下发，登录后由 settings 同步；
+ * 页眉、登录页、浏览器标签标题与 favicon 共用这一份状态。 */
+export interface SiteBranding {
+  title: string
+  logo: string
+  logoStyle: CardIconStyle
+}
+
+export const DEFAULT_SITE_TITLE = 'Leopanel'
+export const siteBranding = ref<SiteBranding>({
+  title: DEFAULT_SITE_TITLE,
+  logo: '',
+  logoStyle: '',
+})
+
+/** index.html 里的内置 favicon，清除自定义 Logo 时恢复 */
+let defaultFavicon = ''
+
+export function setSiteBranding(
+  title?: string,
+  logo?: string,
+  logoStyle?: CardIconStyle,
+) {
+  siteBranding.value = {
+    title: (title ?? '').trim() || DEFAULT_SITE_TITLE,
+    logo: (logo ?? '').trim(),
+    logoStyle: logoStyle ?? '',
+  }
+  applySiteIdentity(siteBranding.value)
+}
+
+/** Logo 是否按图片渲染（与后端 logoIsImage 一致） */
+export function logoIsImage(logo: string, style: CardIconStyle): boolean {
+  const v = logo.trim()
+  if (!v || style === 'text') return false
+  return v.startsWith('/') || /^https?:\/\//i.test(v)
+}
+
+/** 图片 Logo 的可访问地址：站内引用走公开 branding 接口（登录前也能显示） */
+export function logoImageSrc(logo: string): string {
+  const v = logo.trim()
+  return v.startsWith('/') ? `/api/branding/logo?v=${encodeURIComponent(v)}` : v
+}
+
+function applySiteIdentity(branding: SiteBranding) {
+  document.title = branding.title
+  const appleTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]')
+  if (appleTitle) appleTitle.setAttribute('content', branding.title)
+
+  let favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
+  if (!favicon) {
+    favicon = document.createElement('link')
+    favicon.rel = 'icon'
+    document.head.appendChild(favicon)
+  }
+  if (!defaultFavicon) defaultFavicon = favicon.href
+  if (logoIsImage(branding.logo, branding.logoStyle)) {
+    favicon.href = logoImageSrc(branding.logo)
+  } else if (branding.logo) {
+    // emoji/文字 Logo：生成一个 SVG favicon
+    const text = branding.logo.replace(/[<>&"]/g, '')
+    favicon.href =
+      'data:image/svg+xml,' +
+      encodeURIComponent(
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><text x="32" y="46" font-size="42" text-anchor="middle">${text}</text></svg>`,
+      )
+  } else {
+    favicon.href = defaultFavicon
+  }
 }
 
 export async function loadPanelSettings(): Promise<Settings> {
@@ -64,5 +177,10 @@ export function settingsToInput(s: Settings): SettingsInput {
     searchEngine: s.searchEngine ?? 'site',
     customSearchUrl: s.customSearchUrl ?? '',
     customCss: s.customCss ?? '',
+    siteTitle: s.siteTitle ?? '',
+    siteLogo: s.siteLogo ?? '',
+    siteLogoStyle: s.siteLogoStyle ?? '',
+    accentColor: s.accentColor ?? '',
+    cardHealthCheck: s.cardHealthCheck ?? true,
   }
 }

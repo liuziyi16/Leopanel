@@ -9,7 +9,7 @@ import SettingsPanel from './components/SettingsPanel.vue'
 import TodoView from './components/TodoView.vue'
 import { initNetwork } from './composables/useNetwork'
 import { setTheme } from './composables/useTheme'
-import { setPanelSettings } from './composables/useSettings'
+import { setPanelSettings, setSiteBranding, siteBranding } from './composables/useSettings'
 import { applyWallpaper } from './composables/useWallpaper'
 import { errorText, toast, toasts } from './composables/useToast'
 
@@ -44,6 +44,7 @@ onMounted(async () => {
   })
   try {
     const status = await api.authStatus()
+    setSiteBranding(status.siteTitle, status.siteLogo, status.siteLogoStyle)
     initialized.value = status.initialized
     if (status.loggedIn) await enterApp()
     else phase.value = 'login'
@@ -93,7 +94,7 @@ const navItems: { value: View; label: string }[] = [
       <div class="topbar-inner">
         <button class="brand" @click="view = 'home'">
           <Logo :size="28" />
-          <span>Leopanel</span>
+          <span>{{ siteBranding.title }}</span>
         </button>
         <nav class="main-nav">
           <button
@@ -113,6 +114,7 @@ const navItems: { value: View; label: string }[] = [
         v-if="view === 'home'"
         @navigate-console="goConsole"
         @open-todos="view = 'todo'"
+        @navigate-settings="view = 'settings'"
       />
       <TodoView v-else-if="view === 'todo'" />
       <ConsoleView

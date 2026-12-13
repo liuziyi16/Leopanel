@@ -46,6 +46,11 @@ type backupSettings struct {
 	SearchEngine     *string `json:"searchEngine,omitempty"`
 	CustomSearchURL  *string `json:"customSearchUrl,omitempty"`
 	CustomCSS        *string `json:"customCss,omitempty"`
+	SiteTitle        *string `json:"siteTitle,omitempty"`
+	SiteLogo         *string `json:"siteLogo,omitempty"`
+	SiteLogoStyle    *string `json:"siteLogoStyle,omitempty"`
+	AccentColor      *string `json:"accentColor,omitempty"`
+	CardHealthCheck  *bool   `json:"cardHealthCheck,omitempty"`
 }
 
 type backupFile struct {
@@ -100,6 +105,11 @@ func (s *Server) buildBackup() (backupFile, error) {
 			SearchEngine:     strPtr(view.SearchEngine),
 			CustomSearchURL:  strPtr(view.CustomSearchURL),
 			CustomCSS:        strPtr(view.CustomCSS),
+			SiteTitle:        strPtr(view.SiteTitle),
+			SiteLogo:         strPtr(view.SiteLogo),
+			SiteLogoStyle:    strPtr(view.SiteLogoStyle),
+			AccentColor:      strPtr(view.AccentColor),
+			CardHealthCheck:  &view.CardHealthCheck,
 		},
 	}, nil
 }
@@ -188,6 +198,11 @@ func (s *Server) validateBackup(file backupFile) (store.BackupData, int, error) 
 		if g.ID <= 0 || groupIDs[g.ID] {
 			return out, 0, fmt.Errorf("分组 id 无效或重复：%d", g.ID)
 		}
+		icon, iconStyle, err := validatePanelIcon(g.Icon, g.IconStyle)
+		if err != nil {
+			return out, 0, fmt.Errorf("分组「%s」图标无效：%w", g.Name, err)
+		}
+		g.Icon, g.IconStyle = icon, iconStyle
 		groupIDs[g.ID] = true
 		out.Groups = append(out.Groups, g)
 	}
@@ -201,6 +216,7 @@ func (s *Server) validateBackup(file backupFile) (store.BackupData, int, error) 
 			LanURL: c.LanURL, WanURL: c.WanURL, Note: c.Note,
 			ContainerName: c.ContainerName, Size: c.Size,
 			IconStyle: c.IconStyle, CustomURL: c.CustomURL, OpenMode: c.OpenMode,
+			HealthCheckOff: c.HealthCheckOff,
 		})
 		if err != nil {
 			return out, 0, fmt.Errorf("卡片「%s」无效：%w", c.Name, err)
@@ -334,6 +350,40 @@ func validateBackupSettings(in backupSettings) (map[string]string, error) {
 	}
 	if err := setStr(setCustomSearchURL, in.CustomSearchURL, validateCustomSearchURL); err != nil {
 		return nil, err
+	}
+	if in.SiteTitle != nil {
+		title, err := validateSiteTitle(*in.SiteTitle)
+		if err != nil {
+			return nil, err
+		}
+		out[setSiteTitle] = title
+	}
+	if in.SiteLogo != nil || in.SiteLogoStyle != nil {
+		logo, style := "", ""
+		if in.SiteLogo != nil {
+			logo = *in.SiteLogo
+		}
+		if in.SiteLogoStyle != nil {
+			style = *in.SiteLogoStyle
+		}
+		logo, style, err := validatePanelIcon(logo, style)
+		if err != nil {
+			return nil, fmt.Errorf("设置 siteLogo 无效：%w", err)
+		}
+		// Logo + style move together; an absent half in the file means
+		// "no logo" rather than keeping the current panel's half.
+		out[setSiteLogo] = logo
+		out[setSiteLogoStyle] = style
+	}
+	if in.AccentColor != nil {
+		accent, err := normalizeAccentColor(*in.AccentColor)
+		if err != nil {
+			return nil, err
+		}
+		out[setAccentColor] = accent
+	}
+	if in.CardHealthCheck != nil {
+		out[setCardHealthCheck] = map[bool]string{true: "1", false: "0"}[*in.CardHealthCheck]
 	}
 	if in.CustomCSS != nil {
 		css := sanitizeCustomCSS(*in.CustomCSS)

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
-import type { Card } from '../types'
+import type { Card, CardHealth } from '../types'
 import type { ContainerInfo } from '../widget-api'
 import { nameHue, normalizeUrl } from '../utils'
 
@@ -18,8 +18,10 @@ const props = withDefaults(
     containerMissing?: boolean
     /** 编辑器里的效果预览：禁用菜单/长按 */
     preview?: boolean
+    /** 非容器卡片的健康探测结果；null/未传 = 不显示健康点 */
+    health?: CardHealth | null
   }>(),
-  { container: null, containerMissing: false, preview: false },
+  { container: null, containerMissing: false, preview: false, health: null },
 )
 
 const emit = defineEmits<{
@@ -29,6 +31,8 @@ const emit = defineEmits<{
   /** 右键菜单「在小窗口打开」（默认地址） */
   'open-window': [card: Card]
   duplicate: [card: Card]
+  /** 右键菜单「复制链接」（当前网络模式的地址） */
+  'copy-link': [card: Card]
   move: [card: Card, dir: -1 | 1]
   edit: [card: Card]
   remove: [card: Card]
@@ -104,6 +108,38 @@ const statusText = computed(() => {
       return '已停止'
   }
 })
+/* ---------- 健康状态点（非容器卡；绑定容器时用上面的容器点，不叠加） ---------- */
+const showHealthDot = computed(
+  () =>
+    !bound.value &&
+    !props.card.healthCheckOff &&
+    !!props.health &&
+    !!(props.card.lanUrl.trim() || props.card.wanUrl.trim() || props.card.customUrl?.trim()),
+)
+const healthDotClass = computed(() => {
+  switch (props.health?.status) {
+    case 'ok':
+      return 'health-ok'
+    case 'down':
+      return 'health-down'
+    default:
+      return 'health-unknown'
+  }
+})
+const healthTitle = computed(() => {
+  const h = props.health
+  if (!h || h.status === 'unknown' || !h.checkedAt) return '健康状态检测中…'
+  const at = new Date(h.checkedAt)
+  const time = Number.isNaN(at.getTime())
+    ? ''
+    : at.toLocaleTimeString('zh-CN', { hour12: false })
+  if (h.status === 'ok') {
+    const code = h.statusCode ? ` · HTTP ${h.statusCode}` : ''
+    return `在线 · ${h.responseMs ?? '—'}ms${code}${time ? ` · ${time} 检查` : ''}`
+  }
+  return `无法访问${h.statusCode ? ` · HTTP ${h.statusCode}` : ''}${time ? ` · ${time} 检查` : ''}`
+})
+
 /** 有指标可看（运行中，或暂停/重启但后端给了数据） */
 const showMetrics = computed(
   () =>
@@ -167,10 +203,17 @@ const menuItems = computed<MenuItem[]>(() => {
       label: '打开自定义地址',
       action: () => emit('open-url', c, 'custom'),
     })
+  if (c.lanUrl.trim() || c.wanUrl.trim() || c.customUrl?.trim())
+    items.push({
+      key: 'copy-link',
+      label: '复制链接',
+      dividerBefore: true,
+      action: () => emit('copy-link', c),
+    })
   items.push({
     key: 'duplicate',
     label: '复制卡片',
-    dividerBefore: true,
+    dividerBefore: !(c.lanUrl.trim() || c.wanUrl.trim() || c.customUrl?.trim()),
     action: () => emit('duplicate', c),
   })
   items.push({ key: 'edit', label: '编辑', action: () => emit('edit', c) })
@@ -301,6 +344,14 @@ function onClick() {
       :class="dotClass"
       :title="statusText"
       aria-hidden="true"
+    />
+    <span
+      v-else-if="showHealthDot"
+      class="status-dot"
+      :class="healthDotClass"
+      :title="healthTitle"
+      role="img"
+      :aria-label="healthTitle"
     />
 
     <!-- 1x1：图标 + 名称（绑定时带迷你 CPU） -->
@@ -617,6 +668,18 @@ function onClick() {
 .status-dot.stopped {
   background: var(--text-3);
   opacity: 0.65;
+}
+.status-dot.health-ok {
+  background: var(--green);
+  box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.18);
+}
+.status-dot.health-down {
+  background: var(--red);
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.18);
+}
+.status-dot.health-unknown {
+  background: var(--text-3);
+  opacity: 0.55;
 }
 .status-dot.inline {
   position: static;

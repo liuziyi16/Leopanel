@@ -98,6 +98,32 @@ export function weatherText(code: number): string {
   return map[code] ?? ''
 }
 
+/** 复制文本到剪贴板：优先 Clipboard API（需安全上下文），
+ * 局域网 HTTP 下回落到隐藏 textarea + execCommand。 */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    // 落到回落路径
+  }
+  try {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    const ok = document.execCommand('copy')
+    ta.remove()
+    return ok
+  } catch {
+    return false
+  }
+}
+
 /** 首字母色块的稳定色相 */
 export function nameHue(name: string): number {
   let h = 0

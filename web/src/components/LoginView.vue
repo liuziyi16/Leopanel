@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { api } from '../api'
 import { errorText } from '../composables/useToast'
 import Logo from './Logo.vue'
+import { siteBranding } from '../composables/useSettings'
 
 const props = defineProps<{ initialized: boolean }>()
 const emit = defineEmits<{ success: [] }>()
@@ -40,7 +41,7 @@ async function submit() {
     <form class="login-card glass" @submit.prevent="submit">
       <div class="brand">
         <Logo :size="52" />
-        <h1>Leopanel</h1>
+        <h1>{{ siteBranding.title }}</h1>
         <p class="muted small">
           {{ initialized ? '输入管理员密码进入面板' : '首次使用，先设置管理员密码' }}
         </p>

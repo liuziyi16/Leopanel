@@ -20,15 +20,21 @@ func (s *Server) handleListGroups(w http.ResponseWriter, r *http.Request) {
 }
 
 type groupRequest struct {
-	Name string `json:"name"`
+	Name      string `json:"name"`
+	Icon      string `json:"icon"`
+	IconStyle string `json:"iconStyle"`
+	HideTitle bool   `json:"hideTitle"`
 }
 
 // groupUpdateRequest is the partial PUT /api/groups/{id} body: at
-// least one of name/collapsed must be present. Legacy rename callers
-// send {name} only and keep working.
+// least one field must be present. Legacy rename callers send {name}
+// only and keep working.
 type groupUpdateRequest struct {
 	Name      *string `json:"name"`
 	Collapsed *bool   `json:"collapsed"`
+	Icon      *string `json:"icon"`
+	IconStyle *string `json:"iconStyle"`
+	HideTitle *bool   `json:"hideTitle"`
 }
 
 func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
@@ -41,7 +47,12 @@ func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "分组名不能为空")
 		return
 	}
-	g, err := s.st.CreateGroup(name)
+	icon, iconStyle, err := validatePanelIcon(req.Icon, req.IconStyle)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	g, err := s.st.CreateGroup(name, icon, iconStyle, req.HideTitle)
 	if err != nil {
 		storeError(w, err)
 		return
@@ -58,8 +69,9 @@ func (s *Server) handleRenameGroup(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if req.Name == nil && req.Collapsed == nil {
-		writeError(w, http.StatusBadRequest, "至少提供 name 或 collapsed 之一")
+	if req.Name == nil && req.Collapsed == nil && req.Icon == nil &&
+		req.IconStyle == nil && req.HideTitle == nil {
+		writeError(w, http.StatusBadRequest, "至少提供 name / collapsed / icon / iconStyle / hideTitle 之一")
 		return
 	}
 	if req.Name != nil {
@@ -70,7 +82,32 @@ func (s *Server) handleRenameGroup(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Name = &name
 	}
-	g, err := s.st.UpdateGroup(id, req.Name, req.Collapsed)
+	if req.Icon != nil || req.IconStyle != nil {
+		// Validate the pair as it will be stored: an omitted half
+		// keeps its current value.
+		current, err := s.st.GetGroup(id)
+		if err != nil {
+			storeError(w, err)
+			return
+		}
+		icon, iconStyle := current.Icon, current.IconStyle
+		if req.Icon != nil {
+			icon = *req.Icon
+		}
+		if req.IconStyle != nil {
+			iconStyle = *req.IconStyle
+		}
+		icon, iconStyle, err = validatePanelIcon(icon, iconStyle)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		req.Icon, req.IconStyle = &icon, &iconStyle
+	}
+	g, err := s.st.UpdateGroup(id, store.GroupPatch{
+		Name: req.Name, Collapsed: req.Collapsed,
+		Icon: req.Icon, IconStyle: req.IconStyle, HideTitle: req.HideTitle,
+	})
 	if err != nil {
 		storeError(w, err)
 		return
@@ -127,22 +164,25 @@ type cardRequest struct {
 	IconStyle     string `json:"iconStyle"`
 	CustomURL     string `json:"customUrl"`
 	OpenMode      string `json:"openMode"`
+	// HealthCheckOff: omit/false = homepage health dot probe on.
+	HealthCheckOff bool `json:"healthCheckOff"`
 }
 
 // validateCardInput is shared by the REST handlers and MCP tools.
 func validateCardInput(req cardRequest) (store.Card, error) {
 	card := store.Card{
-		GroupID:       req.GroupID,
-		Name:          strings.TrimSpace(req.Name),
-		Icon:          strings.TrimSpace(req.Icon),
-		LanURL:        strings.TrimSpace(req.LanURL),
-		WanURL:        strings.TrimSpace(req.WanURL),
-		Note:          strings.TrimSpace(req.Note),
-		ContainerName: strings.TrimSpace(req.ContainerName),
-		Size:          strings.TrimSpace(req.Size),
-		IconStyle:     strings.TrimSpace(req.IconStyle),
-		CustomURL:     strings.TrimSpace(req.CustomURL),
-		OpenMode:      strings.TrimSpace(req.OpenMode),
+		GroupID:        req.GroupID,
+		Name:           strings.TrimSpace(req.Name),
+		Icon:           strings.TrimSpace(req.Icon),
+		LanURL:         strings.TrimSpace(req.LanURL),
+		WanURL:         strings.TrimSpace(req.WanURL),
+		Note:           strings.TrimSpace(req.Note),
+		ContainerName:  strings.TrimSpace(req.ContainerName),
+		Size:           strings.TrimSpace(req.Size),
+		IconStyle:      strings.TrimSpace(req.IconStyle),
+		CustomURL:      strings.TrimSpace(req.CustomURL),
+		OpenMode:       strings.TrimSpace(req.OpenMode),
+		HealthCheckOff: req.HealthCheckOff,
 	}
 	if card.Name == "" {
 		return card, errors.New("卡片名不能为空")

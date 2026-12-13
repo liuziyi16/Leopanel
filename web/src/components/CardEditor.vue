@@ -43,6 +43,7 @@ const form = reactive<CardInput>({
   iconStyle: 'online',
   customUrl: '',
   openMode: '',
+  healthCheckOff: false,
 })
 const error = ref('')
 const autoIcon = ref(true)
@@ -97,6 +98,7 @@ watch(
         iconStyle: tab,
         customUrl: card.customUrl ?? '',
         openMode: card.openMode ?? '',
+        healthCheckOff: card.healthCheckOff ?? false,
       })
     } else {
       Object.assign(form, {
@@ -111,6 +113,7 @@ watch(
         iconStyle: tab,
         customUrl: '',
         openMode: '' as CardOpenMode,
+        healthCheckOff: false,
       })
     }
     iconStash[tab] = form.icon
@@ -179,6 +182,7 @@ const previewCard = computed<Card>(() => ({
   iconStyle: form.iconStyle,
   customUrl: form.customUrl,
   openMode: form.openMode,
+  healthCheckOff: form.healthCheckOff,
 }))
 
 /* ---------- 图标：在线抓取 / 图库 / 上传 ---------- */
@@ -213,6 +217,46 @@ function fetchIconAuto(quiet = false): Promise<boolean> {
 function onAddressBlur() {
   if (iconTab.value === 'online' && autoIcon.value && !form.icon.trim() && !fetchingIcon.value) {
     void fetchIconAuto(true)
+  }
+  // 标题还空着时，顺带悄悄抓一次页面标题/描述填充（每地址只试一次）
+  if (!form.name.trim()) void fetchSiteMeta(true)
+}
+
+/* ---------- 自动填充标题/备注（抓页面 <title> + meta description） ---------- */
+const fetchingMeta = ref(false)
+const lastAutoMetaUrl = ref('')
+
+async function fetchSiteMeta(quiet = false) {
+  const target = normalizeUrl(form.lanUrl || form.wanUrl || form.customUrl)
+  if (!target) {
+    if (!quiet) error.value = '先填写地址，再自动填充'
+    return
+  }
+  if (fetchingMeta.value) return
+  if (quiet && lastAutoMetaUrl.value === target) return
+  lastAutoMetaUrl.value = target
+  fetchingMeta.value = true
+  try {
+    const meta = await api.siteMeta(target)
+    const filled: string[] = []
+    if (meta.title && !form.name.trim()) {
+      form.name = meta.title
+      filled.push('标题')
+    }
+    if (meta.description && !form.note.trim()) {
+      form.note = meta.description
+      filled.push('备注')
+    }
+    if (!quiet) {
+      if (filled.length) toast.success(`已自动填充${filled.join('和')}`)
+      else if (meta.title || meta.description)
+        toast.info('标题和备注已有内容，未覆盖')
+      else toast.info('这个页面没有可抓取的标题/描述')
+    }
+  } catch (e) {
+    if (!quiet) toast.error(`自动填充失败：${errorText(e)}`)
+  } finally {
+    fetchingMeta.value = false
   }
 }
 
@@ -320,6 +364,7 @@ async function submit() {
       iconStyle: form.iconStyle,
       customUrl: form.customUrl.trim(),
       openMode: form.openMode,
+      healthCheckOff: form.healthCheckOff,
     },
     props.card?.id ?? null,
   )
@@ -543,6 +588,21 @@ const sizes: { value: CardSize; label: string }[] = [
         </label>
       </div>
 
+      <div class="field meta-fill-row">
+        <button
+          type="button"
+          class="btn btn-sm"
+          :disabled="fetchingMeta || !(form.lanUrl.trim() || form.wanUrl.trim() || form.customUrl.trim())"
+          @click="fetchSiteMeta()"
+        >
+          <span v-if="fetchingMeta" class="spinner" />
+          从地址自动填充标题/备注
+        </button>
+        <span class="field-hint meta-fill-hint">
+          抓页面标题与描述，只填空着的字段，不覆盖已写内容。
+        </span>
+      </div>
+
       <!-- 三个地址，各带获取图标 -->
       <div class="field">
         <span>默认地址（外网）</span>
@@ -630,6 +690,23 @@ const sizes: { value: CardSize; label: string }[] = [
         </div>
         <p class="field-hint">
           跟随全局 = 用「设置 → 首页与搜索」的默认打开方式；页内小窗口在面板内嵌打开，部分站点禁止嵌入时可一键转新标签页。
+        </p>
+      </div>
+
+      <div class="field">
+        <span>健康状态点</span>
+        <label class="auto-icon">
+          <button
+            type="button"
+            class="switch"
+            :class="{ on: !form.healthCheckOff }"
+            aria-label="健康状态点探测"
+            @click="form.healthCheckOff = !form.healthCheckOff"
+          />
+          {{ form.healthCheckOff ? '已关闭' : '开启' }}
+        </label>
+        <p class="field-hint">
+          后端定期探测这张卡的地址（优先内网），卡片右上角绿点=在线、红点=无法访问，悬停看响应时间。绑定容器的卡显示容器状态点、不做探测；全局开关在「设置 → 首页与搜索」。
         </p>
       </div>
 
@@ -841,6 +918,15 @@ const sizes: { value: CardSize; label: string }[] = [
   margin-top: 10px;
 }
 
+.meta-fill-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.meta-fill-hint {
+  margin: 0;
+}
 .address-row {
   display: flex;
 }

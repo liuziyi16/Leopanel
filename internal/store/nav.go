@@ -12,6 +12,14 @@ type Group struct {
 	Name      string `json:"name"`
 	Sort      int    `json:"sort"`
 	Collapsed bool   `json:"collapsed"`
+	// Icon/IconStyle mirror the card icon system: '' style = infer from
+	// content, 'text' = emoji/short text, 'image'/'online' = image URL
+	// (uploaded /api/card-icon/…, Iconify /api/iconify/icon?… or http(s)).
+	Icon      string `json:"icon"`
+	IconStyle string `json:"iconStyle"`
+	// HideTitle shows only the icon in the group header (title text
+	// hidden); only takes effect when Icon is non-empty.
+	HideTitle bool `json:"hideTitle"`
 }
 
 type Card struct {
@@ -30,25 +38,33 @@ type Card struct {
 	// OpenMode: '' = follow the global default, 'new' = new tab,
 	// 'current' = same tab, 'window' = in-page small window (iframe).
 	OpenMode string `json:"openMode"`
+	// HealthCheckOff opts this card out of the homepage health dot
+	// probe. Inverted (default false = probe on) so old backups and
+	// MCP payloads that omit the field keep the default behavior.
+	HealthCheckOff bool `json:"healthCheckOff"`
 }
 
-const groupCols = `id, name, sort, collapsed`
+const groupCols = `id, name, sort, collapsed, icon, icon_style, hide_title`
 
 func scanGroup(scan func(...any) error) (Group, error) {
 	var g Group
-	var collapsed int
-	err := scan(&g.ID, &g.Name, &g.Sort, &collapsed)
+	var collapsed, hideTitle int
+	err := scan(&g.ID, &g.Name, &g.Sort, &collapsed, &g.Icon, &g.IconStyle, &hideTitle)
 	g.Collapsed = collapsed != 0
+	g.HideTitle = hideTitle != 0
 	return g, err
 }
 
 const cardCols = `id, group_id, name, icon, lan_url, wan_url, note, sort,
-	container_name, size, icon_style, custom_url, open_mode`
+	container_name, size, icon_style, custom_url, open_mode, health_check_off`
 
 func scanCard(scan func(...any) error) (Card, error) {
 	var c Card
+	var healthOff int
 	err := scan(&c.ID, &c.GroupID, &c.Name, &c.Icon, &c.LanURL, &c.WanURL,
-		&c.Note, &c.Sort, &c.ContainerName, &c.Size, &c.IconStyle, &c.CustomURL, &c.OpenMode)
+		&c.Note, &c.Sort, &c.ContainerName, &c.Size, &c.IconStyle, &c.CustomURL,
+		&c.OpenMode, &healthOff)
+	c.HealthCheckOff = healthOff != 0
 	return c, err
 }
 
@@ -69,9 +85,14 @@ func (s *Store) ListGroups() ([]Group, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) CreateGroup(name string) (Group, error) {
-	res, err := s.db.Exec(`INSERT INTO groups(name, sort)
-		VALUES(?, (SELECT COALESCE(MAX(sort), -1) + 1 FROM groups))`, name)
+func (s *Store) CreateGroup(name, icon, iconStyle string, hideTitle bool) (Group, error) {
+	hide := 0
+	if hideTitle {
+		hide = 1
+	}
+	res, err := s.db.Exec(`INSERT INTO groups(name, sort, icon, icon_style, hide_title)
+		VALUES(?, (SELECT COALESCE(MAX(sort), -1) + 1 FROM groups), ?, ?, ?)`,
+		name, icon, iconStyle, hide)
 	if err != nil {
 		return Group{}, err
 	}
@@ -88,25 +109,46 @@ func (s *Store) getGroup(id int64) (Group, error) {
 	return g, err
 }
 
-// UpdateGroup applies a partial update: nil fields stay unchanged.
-// Callers validate that at least one field is present.
-func (s *Store) UpdateGroup(id int64, name *string, collapsed *bool) (Group, error) {
+// GroupPatch is a partial group update: nil fields stay unchanged.
+type GroupPatch struct {
+	Name      *string
+	Collapsed *bool
+	Icon      *string
+	IconStyle *string
+	HideTitle *bool
+}
+
+// UpdateGroup applies a partial update. Callers validate that at
+// least one field is present.
+func (s *Store) UpdateGroup(id int64, patch GroupPatch) (Group, error) {
 	g, err := s.getGroup(id)
 	if err != nil {
 		return Group{}, err
 	}
-	if name != nil {
-		g.Name = *name
+	if patch.Name != nil {
+		g.Name = *patch.Name
 	}
-	if collapsed != nil {
-		g.Collapsed = *collapsed
+	if patch.Collapsed != nil {
+		g.Collapsed = *patch.Collapsed
 	}
-	c := 0
+	if patch.Icon != nil {
+		g.Icon = *patch.Icon
+	}
+	if patch.IconStyle != nil {
+		g.IconStyle = *patch.IconStyle
+	}
+	if patch.HideTitle != nil {
+		g.HideTitle = *patch.HideTitle
+	}
+	collapsed, hideTitle := 0, 0
 	if g.Collapsed {
-		c = 1
+		collapsed = 1
 	}
-	if _, err := s.db.Exec(`UPDATE groups SET name=?, collapsed=? WHERE id=?`,
-		g.Name, c, id); err != nil {
+	if g.HideTitle {
+		hideTitle = 1
+	}
+	if _, err := s.db.Exec(`UPDATE groups SET name=?, collapsed=?, icon=?, icon_style=?, hide_title=? WHERE id=?`,
+		g.Name, collapsed, g.Icon, g.IconStyle, hideTitle, id); err != nil {
 		return Group{}, err
 	}
 	return s.getGroup(id)
@@ -144,7 +186,7 @@ func (s *Store) MoveGroup(id int64, position int) (Group, error) {
 }
 
 func (s *Store) RenameGroup(id int64, name string) (Group, error) {
-	return s.UpdateGroup(id, &name, nil)
+	return s.UpdateGroup(id, GroupPatch{Name: &name})
 }
 
 func (s *Store) DeleteGroup(id int64) error {
@@ -267,11 +309,12 @@ func (s *Store) CreateCard(c Card) (Card, error) {
 		c.Size = "1x2"
 	}
 	res, err := s.db.Exec(`INSERT INTO cards(group_id, name, icon, lan_url, wan_url, note, sort,
-		container_name, size, icon_style, custom_url, open_mode)
+		container_name, size, icon_style, custom_url, open_mode, health_check_off)
 		VALUES(?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort), -1) + 1 FROM cards WHERE group_id=?),
-		?, ?, ?, ?, ?)`,
+		?, ?, ?, ?, ?, ?)`,
 		c.GroupID, c.Name, c.Icon, c.LanURL, c.WanURL, c.Note, c.GroupID,
-		c.ContainerName, c.Size, c.IconStyle, c.CustomURL, c.OpenMode)
+		c.ContainerName, c.Size, c.IconStyle, c.CustomURL, c.OpenMode,
+		boolInt(c.HealthCheckOff))
 	if err != nil {
 		return Card{}, err
 	}
@@ -287,9 +330,10 @@ func (s *Store) UpdateCard(c Card) (Card, error) {
 		c.Size = "1x2"
 	}
 	res, err := s.db.Exec(`UPDATE cards SET group_id=?, name=?, icon=?, lan_url=?, wan_url=?, note=?,
-		container_name=?, size=?, icon_style=?, custom_url=?, open_mode=?
+		container_name=?, size=?, icon_style=?, custom_url=?, open_mode=?, health_check_off=?
 		WHERE id=?`, c.GroupID, c.Name, c.Icon, c.LanURL, c.WanURL, c.Note,
-		c.ContainerName, c.Size, c.IconStyle, c.CustomURL, c.OpenMode, c.ID)
+		c.ContainerName, c.Size, c.IconStyle, c.CustomURL, c.OpenMode,
+		boolInt(c.HealthCheckOff), c.ID)
 	if err != nil {
 		return Card{}, err
 	}
@@ -347,11 +391,11 @@ func (s *Store) DuplicateCard(id int64) (Card, error) {
 		return Card{}, err
 	}
 	res, err := tx.Exec(`INSERT INTO cards(group_id, name, icon, lan_url, wan_url, note, sort,
-		container_name, size, icon_style, custom_url, open_mode)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		container_name, size, icon_style, custom_url, open_mode, health_check_off)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		orig.GroupID, orig.Name+" 副本", orig.Icon, orig.LanURL, orig.WanURL,
 		orig.Note, orig.Sort+1, orig.ContainerName, orig.Size, orig.IconStyle,
-		orig.CustomURL, orig.OpenMode)
+		orig.CustomURL, orig.OpenMode, boolInt(orig.HealthCheckOff))
 	if err != nil {
 		return Card{}, err
 	}

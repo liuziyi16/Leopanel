@@ -62,12 +62,16 @@ func (s *Store) ApplyBackup(data BackupData, replace bool) error {
 
 	groupIDs := make(map[int64]int64, len(data.Groups))
 	for _, g := range data.Groups {
-		collapsed := 0
+		collapsed, hideTitle := 0, 0
 		if g.Collapsed {
 			collapsed = 1
 		}
-		res, err := tx.Exec(`INSERT INTO groups(name, sort, collapsed) VALUES(?, ?, ?)`,
-			g.Name, g.Sort+groupSortOffset, collapsed)
+		if g.HideTitle {
+			hideTitle = 1
+		}
+		res, err := tx.Exec(`INSERT INTO groups(name, sort, collapsed, icon, icon_style, hide_title)
+			VALUES(?, ?, ?, ?, ?, ?)`,
+			g.Name, g.Sort+groupSortOffset, collapsed, g.Icon, g.IconStyle, hideTitle)
 		if err != nil {
 			return err
 		}
@@ -85,10 +89,11 @@ func (s *Store) ApplyBackup(data BackupData, replace bool) error {
 			size = "1x2"
 		}
 		if _, err := tx.Exec(`INSERT INTO cards(group_id, name, icon, lan_url, wan_url, note, sort,
-			container_name, size, icon_style, custom_url, open_mode)
-			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			container_name, size, icon_style, custom_url, open_mode, health_check_off)
+			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			groupID, c.Name, c.Icon, c.LanURL, c.WanURL, c.Note, c.Sort,
-			c.ContainerName, size, c.IconStyle, c.CustomURL, c.OpenMode); err != nil {
+			c.ContainerName, size, c.IconStyle, c.CustomURL, c.OpenMode,
+			boolInt(c.HealthCheckOff)); err != nil {
 			return err
 		}
 	}

@@ -6,6 +6,7 @@ import type {
   AuthStatus,
   CreatedToken,
   Card,
+  CardHealth,
   CardIcon,
   CardInput,
   Cert,
@@ -102,9 +103,22 @@ export const api = {
 
   // groups / cards
   listGroups: () => request<Group[]>('/api/groups'),
-  createGroup: (name: string) => post<Group>('/api/groups', { name }),
-  updateGroup: (id: number, patch: { name?: string; collapsed?: boolean }) =>
-    put<Group>(`/api/groups/${id}`, patch),
+  createGroup: (input: {
+    name: string
+    icon: string
+    iconStyle: Group['iconStyle']
+    hideTitle: boolean
+  }) => post<Group>('/api/groups', input),
+  updateGroup: (
+    id: number,
+    patch: {
+      name?: string
+      collapsed?: boolean
+      icon?: string
+      iconStyle?: Group['iconStyle']
+      hideTitle?: boolean
+    },
+  ) => put<Group>(`/api/groups/${id}`, patch),
   deleteGroup: (id: number) => del<{ ok: boolean }>(`/api/groups/${id}`),
   reorderGroups: (ids: number[]) => post<{ ok: boolean }>('/api/groups/reorder', { ids }),
 
@@ -113,6 +127,15 @@ export const api = {
   updateCard: (id: number, input: CardInput) => put<Card>(`/api/cards/${id}`, input),
   deleteCard: (id: number) => del<{ ok: boolean }>(`/api/cards/${id}`),
   duplicateCard: (id: number) => post<Card>(`/api/cards/${id}/duplicate`),
+  /** 非容器卡片健康状态批量结果（后端缓存约 60s） */
+  cardsHealth: () =>
+    request<{ enabled: boolean; items: CardHealth[] }>('/api/cards/health'),
+  /** 抓页面标题/描述，用于添加卡片自动填充 */
+  siteMeta: (url: string) =>
+    post<{ title: string; description: string; finalUrl: string; statusCode: number }>(
+      '/api/site-meta',
+      { url },
+    ),
   reorderCards: (groupId: number, ids: number[]) =>
     post<{ ok: boolean }>('/api/cards/reorder', { groupId, ids }),
 

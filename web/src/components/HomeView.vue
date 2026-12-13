@@ -5,16 +5,26 @@ import { useClock } from '../composables/useClock'
 import { useNetwork } from '../composables/useNetwork'
 import { panelSettings, setPanelSettings, settingsToInput } from '../composables/useSettings'
 import { errorText, toast } from '../composables/useToast'
-import type { Card, CardInput, DefaultOpenMode, Group, SearchEngine } from '../types'
-import { normalizeUrl } from '../utils'
+import type {
+  Card,
+  CardHealth,
+  CardIconStyle,
+  CardInput,
+  DefaultOpenMode,
+  Group,
+  SearchEngine,
+} from '../types'
+import { copyText, normalizeUrl } from '../utils'
 import { widgetApi, type ContainerInfo } from '../widget-api'
 import AlertsBar from './AlertsBar.vue'
 import CardEditor from './CardEditor.vue'
 import CardWindowModal from './CardWindowModal.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
 import GroupSection from './GroupSection.vue'
+import IconPicker from './IconPicker.vue'
 import Modal from './Modal.vue'
 import NavCard from './NavCard.vue'
+import QuickLauncher, { type LauncherAction } from './QuickLauncher.vue'
 import WeatherCapsule from './WeatherCapsule.vue'
 import WidgetGrid from './widgets/WidgetGrid.vue'
 import TodoWidget from './TodoWidget.vue'
@@ -23,6 +33,7 @@ import ServiceCards from './ServiceCards.vue'
 const emit = defineEmits<{
   navigateConsole: [tab: 'certs' | 'github']
   openTodos: []
+  navigateSettings: []
 }>()
 
 const { greeting, dateText, timeText } = useClock()
@@ -185,6 +196,60 @@ async function duplicateCard(card: Card) {
   }
 }
 
+/** 右键菜单「复制链接」：复制当前网络模式下的地址 */
+async function copyCardLink(card: Card) {
+  const url = cardUrl(card)
+  if (!url) {
+    toast.info(`「${card.name}」还没有填地址`)
+    return
+  }
+  if (await copyText(url)) toast.success('链接已复制')
+  else toast.error('复制失败，请长按/右键手动复制地址')
+}
+
+/* ---------- 卡片健康状态点轮询（60s，与后端缓存对齐；页面隐藏暂停） ---------- */
+const healthByCard = ref<Record<number, CardHealth>>({})
+const healthEnabled = computed(() => panelSettings.value?.cardHealthCheck ?? true)
+let healthTimer: ReturnType<typeof setInterval> | null = null
+let healthFetching = false
+
+async function fetchHealth() {
+  if (healthFetching || document.hidden || !healthEnabled.value) return
+  healthFetching = true
+  try {
+    const res = await api.cardsHealth()
+    if (!res.enabled) {
+      healthByCard.value = {}
+      return
+    }
+    const map: Record<number, CardHealth> = {}
+    for (const item of res.items ?? []) map[item.cardId] = item
+    healthByCard.value = map
+  } catch {
+    // 拉不到保留上次结果，点位不闪烁
+  } finally {
+    healthFetching = false
+  }
+}
+watch(
+  healthEnabled,
+  (enabled) => {
+    if (enabled && !healthTimer) {
+      void fetchHealth()
+      healthTimer = setInterval(() => void fetchHealth(), 60_000)
+    } else if (!enabled && healthTimer) {
+      clearInterval(healthTimer)
+      healthTimer = null
+      healthByCard.value = {}
+    }
+  },
+  { immediate: true },
+)
+onUnmounted(() => {
+  if (healthTimer) clearInterval(healthTimer)
+  healthTimer = null
+})
+
 /* ---------- 绑定容器的指标轮询（有绑定卡片才轮询，10s，页面隐藏暂停） ---------- */
 const containers = ref<ContainerInfo[]>([])
 const containersLoaded = ref(false)
@@ -207,7 +272,9 @@ async function fetchContainers() {
   }
 }
 function onVisibilityChange() {
-  if (!document.hidden && hasBoundCards.value) void fetchContainers()
+  if (document.hidden) return
+  if (hasBoundCards.value) void fetchContainers()
+  void fetchHealth()
 }
 watch(
   hasBoundCards,
@@ -280,6 +347,66 @@ function onSearchEnter() {
   }
 }
 
+/* ---------- Ctrl/Cmd+K 快速启动器 ---------- */
+const launcherOpen = ref(false)
+const launcherActions = computed<LauncherAction[]>(() => [
+  { key: 'new-card', label: '新建卡片', keywords: 'add card 添加' },
+  { key: 'new-group', label: '新建分组', keywords: 'add group 添加' },
+  {
+    key: 'toggle-edit',
+    label: editMode.value ? '完成编辑' : '进入编辑模式',
+    keywords: 'edit 编辑 排序',
+  },
+  {
+    key: 'toggle-network',
+    label: networkMode.value === 'lan' ? '切换到外网地址' : '切换到内网地址',
+    keywords: 'lan wan 内网 外网 网络',
+  },
+  { key: 'todos', label: '打开待办', keywords: 'todo 待办 任务' },
+  { key: 'console-certs', label: '控制台 · 证书监控', keywords: 'cert ssl 证书' },
+  { key: 'console-github', label: '控制台 · GitHub 发布', keywords: 'github release' },
+  { key: 'settings', label: '打开设置', keywords: 'settings 设置 外观 主题' },
+])
+function onLauncherAction(key: string) {
+  switch (key) {
+    case 'new-card':
+      openCardEditor(null, groups.value[0]?.id ?? null)
+      break
+    case 'new-group':
+      openGroupEditor(null)
+      break
+    case 'toggle-edit':
+      editMode.value = !editMode.value
+      break
+    case 'toggle-network':
+      setNetworkMode(networkMode.value === 'lan' ? 'wan' : 'lan')
+      break
+    case 'todos':
+      emit('openTodos')
+      break
+    case 'console-certs':
+      emit('navigateConsole', 'certs')
+      break
+    case 'console-github':
+      emit('navigateConsole', 'github')
+      break
+    case 'settings':
+      emit('navigateSettings')
+      break
+  }
+}
+async function gotoGroup(group: Group) {
+  if (group.collapsed) await toggleGroupCollapse(group)
+  document
+    .getElementById(`leo-group-${group.id}`)
+    ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+function gotoWidgets() {
+  document
+    .getElementById('leo-widgets')
+    ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
 /* ---------- 键盘快捷键：/ 聚焦搜索，Esc 清空搜索（菜单/弹窗的 Esc 各自处理） ---------- */
 function isTypingTarget(e: KeyboardEvent): boolean {
   const el = e.target as HTMLElement | null
@@ -294,11 +421,16 @@ function isTypingTarget(e: KeyboardEvent): boolean {
 function modalOpen(): boolean {
   // 弹窗/小窗口/右键菜单打开时，快捷键让位给它们自己的 Esc 处理
   return !!document.querySelector(
-    '.modal-backdrop, .card-window-backdrop, .card-context-menu',
+    '.modal-backdrop, .card-window-backdrop, .card-context-menu, .quick-launcher-backdrop',
   )
 }
 function onGlobalKeydown(e: KeyboardEvent) {
-  if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    if (launcherOpen.value) return
+    if (modalOpen()) return // 编辑弹窗等打开时不叠启动器
+    e.preventDefault()
+    launcherOpen.value = true
+  } else if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
     if (isTypingTarget(e) || modalOpen()) return
     e.preventDefault()
     searchInput.value?.focus()
@@ -316,7 +448,23 @@ onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
 
 /* ---------- 卡片 / 分组 CRUD ---------- */
 const cardEditor = ref<{ card: Card | null; groupId: number | null } | null>(null)
-const groupEditor = ref<{ group: Group | null; name: string } | null>(null)
+const groupEditor = ref<{
+  group: Group | null
+  name: string
+  icon: string
+  iconStyle: CardIconStyle
+  hideTitle: boolean
+} | null>(null)
+
+function openGroupEditor(group: Group | null) {
+  groupEditor.value = {
+    group,
+    name: group?.name ?? '',
+    icon: group?.icon ?? '',
+    iconStyle: group?.iconStyle ?? '',
+    hideTitle: group?.hideTitle ?? false,
+  }
+}
 const pendingDelete = ref<
   { type: 'card'; card: Card } | { type: 'group'; group: Group } | null
 >(null)
@@ -348,12 +496,19 @@ async function saveGroup() {
   const ed = groupEditor.value
   if (!ed || !ed.name.trim()) return
   try {
+    const icon = ed.icon.trim()
+    const payload = {
+      name: ed.name.trim(),
+      icon,
+      iconStyle: (icon ? ed.iconStyle : '') as CardIconStyle,
+      hideTitle: ed.hideTitle,
+    }
     if (ed.group) {
-      const updated = await api.updateGroup(ed.group.id, { name: ed.name.trim() })
+      const updated = await api.updateGroup(ed.group.id, payload)
       const idx = groups.value.findIndex((g) => g.id === updated.id)
       if (idx >= 0) groups.value[idx] = updated
     } else {
-      const created = await api.createGroup(ed.name.trim())
+      const created = await api.createGroup(payload)
       groups.value.push(created)
     }
     groupEditor.value = null
@@ -569,7 +724,7 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
           ref="searchInput"
           v-model="search"
           :placeholder="searchPlaceholder"
-          title="快捷键：/ 聚焦搜索，Esc 清空"
+          title="快捷键：/ 聚焦搜索，Ctrl/⌘+K 快速打开，Esc 清空"
           @keydown.enter="onSearchEnter"
         />
         <button v-if="search" class="icon-btn" aria-label="清空搜索" @click="search = ''">
@@ -595,6 +750,13 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
         </button>
         <button
           class="btn"
+          title="快速打开（Ctrl/⌘+K）"
+          @click="launcherOpen = true"
+        >
+          快速打开
+        </button>
+        <button
+          class="btn"
           :class="{ 'btn-primary': editMode }"
           @click="editMode = !editMode"
         >
@@ -607,7 +769,9 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
     </p>
 
     <ServiceCards />
-    <WidgetGrid :edit-mode="editMode" />
+    <div id="leo-widgets">
+      <WidgetGrid :edit-mode="editMode" />
+    </div>
     <TodoWidget @open="emit('openTodos')" />
 
     <div v-if="loading" class="empty-state"><span class="spinner" /> 加载中…</div>
@@ -622,6 +786,7 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
 
       <GroupSection
         v-for="group in visibleGroups"
+        :id="`leo-group-${group.id}`"
         :key="group.id"
         :group="group"
         :edit-mode="editMode"
@@ -632,7 +797,7 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
         @add-card="openCardEditor(null, $event.id)"
         @toggle-collapse="toggleGroupCollapse"
         @move-group="moveGroupBy"
-        @rename="groupEditor = { group: $event, name: $event.name }"
+        @rename="openGroupEditor($event)"
         @remove="pendingDelete = { type: 'group', group: $event }"
         @group-dragstart="onGroupDragStart"
         @section-dragover="onSectionDragOver"
@@ -651,10 +816,12 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
             :drop-after="dropCard?.id === card.id && dropCard.pos === 'after'"
             :container="containerFor(card)"
             :container-missing="containerMissingFor(card)"
+            :health="healthEnabled ? (healthByCard[card.id] ?? null) : null"
             @click="openCard"
             @open-url="openCardUrl"
             @open-window="openCardInWindow"
             @duplicate="duplicateCard"
+            @copy-link="copyCardLink"
             @move="moveCardBy"
             @edit="openCardEditor($event)"
             @remove="pendingDelete = { type: 'card', card: $event }"
@@ -677,7 +844,7 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
       </GroupSection>
 
       <div v-if="editMode" class="add-group-row">
-        <button class="btn" @click="groupEditor = { group: null, name: '' }">＋ 新建分组</button>
+        <button class="btn" @click="openGroupEditor(null)">＋ 新建分组</button>
         <button
           v-if="groups.length"
           class="btn"
@@ -706,7 +873,7 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
 
     <Modal
       v-if="groupEditor"
-      :title="groupEditor.group ? '重命名分组' : '新建分组'"
+      :title="groupEditor.group ? '编辑分组' : '新建分组'"
       @close="groupEditor = null"
     >
       <form @submit.prevent="saveGroup">
@@ -714,6 +881,36 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
           <span>分组名称</span>
           <input v-model="groupEditor.name" placeholder="如：常用服务" autofocus />
         </label>
+        <div class="field">
+          <span>分组图标</span>
+          <IconPicker
+            :icon="groupEditor.icon"
+            :icon-style="groupEditor.iconStyle"
+            empty-hint="留空则分组标题前不显示图标"
+            @update:icon="groupEditor.icon = $event"
+            @update:icon-style="groupEditor.iconStyle = $event"
+          />
+        </div>
+        <div class="field group-hide-title">
+          <label class="hide-title-toggle">
+            <button
+              type="button"
+              class="switch"
+              :class="{ on: groupEditor.hideTitle }"
+              :disabled="!groupEditor.icon.trim()"
+              aria-label="隐藏分组标题"
+              @click="groupEditor.hideTitle = !groupEditor.hideTitle"
+            />
+            隐藏标题，只显示图标
+          </label>
+          <p class="field-hint">
+            {{
+              groupEditor.icon.trim()
+                ? '分组标题文字将隐藏，悬停图标可看到分组名；折叠/展开照常可用。'
+                : '先设置分组图标，才能隐藏标题。'
+            }}
+          </p>
+        </div>
         <div class="modal-foot">
           <button type="button" class="btn" @click="groupEditor = null">取消</button>
           <button type="submit" class="btn btn-primary" :disabled="!groupEditor.name.trim()">
@@ -743,8 +940,21 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
       @close="cardWindow = null"
     />
 
+    <QuickLauncher
+      v-if="launcherOpen"
+      :cards="cards"
+      :groups="groups"
+      :actions="launcherActions"
+      @close="launcherOpen = false"
+      @open-card="openCardUrl($event, 'default')"
+      @goto-group="gotoGroup"
+      @goto-widgets="gotoWidgets"
+      @action="onLauncherAction"
+    />
+
     <p class="shortcut-hint faint small" title="键盘快捷键">
-      快捷键：<kbd>/</kbd> 聚焦搜索 · <kbd>Esc</kbd> 清空搜索 / 关闭菜单与弹窗
+      快捷键：<kbd>/</kbd> 聚焦搜索 · <kbd>Ctrl/⌘+K</kbd> 快速打开 ·
+      <kbd>Esc</kbd> 清空搜索 / 关闭菜单与弹窗
     </p>
   </div>
 </template>
@@ -807,6 +1017,17 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
   background: var(--surface);
   backdrop-filter: blur(12px);
   height: 40px;
+}
+.hide-title-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.hide-title-toggle .switch:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 .shortcut-hint {
   margin: 36px 2px 0;

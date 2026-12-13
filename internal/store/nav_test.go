@@ -55,6 +55,9 @@ INSERT INTO cards(group_id, name, icon, lan_url, sort)
 	if groups[0].Collapsed {
 		t.Error("migrated group should default collapsed=false")
 	}
+	if groups[0].Icon != "" || groups[0].IconStyle != "" || groups[0].HideTitle {
+		t.Errorf("migrated group icon defaults = %+v", groups[0])
+	}
 	cards, err := st.ListCards()
 	if err != nil || len(cards) != 1 {
 		t.Fatalf("cards = %+v err=%v", cards, err)
@@ -90,17 +93,28 @@ INSERT INTO cards(group_id, name, icon, lan_url, sort)
 
 	// Partial group update: collapsed only, then name only.
 	yes := true
-	g, err := st.UpdateGroup(1, nil, &yes)
+	g, err := st.UpdateGroup(1, GroupPatch{Collapsed: &yes})
 	if err != nil || !g.Collapsed || g.Name != "旧分组" {
 		t.Errorf("collapse = %+v err=%v", g, err)
 	}
 	name := "改名组"
-	g, err = st.UpdateGroup(1, &name, nil)
+	g, err = st.UpdateGroup(1, GroupPatch{Name: &name})
 	if err != nil || g.Name != "改名组" || !g.Collapsed {
 		t.Errorf("rename keeps collapsed = %+v err=%v", g, err)
 	}
-	if _, err := st.UpdateGroup(9999, nil, &yes); err != ErrNotFound {
+	if _, err := st.UpdateGroup(9999, GroupPatch{Collapsed: &yes}); err != ErrNotFound {
 		t.Errorf("update missing group err = %v", err)
+	}
+
+	// Group icon + hide-title round-trip; partial update keeps the rest.
+	icon, iconStyle := "🐳", "text"
+	g, err = st.UpdateGroup(1, GroupPatch{Icon: &icon, IconStyle: &iconStyle, HideTitle: &yes})
+	if err != nil || g.Icon != "🐳" || g.IconStyle != "text" || !g.HideTitle || g.Name != "改名组" {
+		t.Errorf("group icon = %+v err=%v", g, err)
+	}
+	createdGroup, err := st.CreateGroup("图标组", "/api/iconify/icon?name=mdi%3Ahome", "online", true)
+	if err != nil || createdGroup.IconStyle != "online" || !createdGroup.HideTitle {
+		t.Errorf("created group = %+v err=%v", createdGroup, err)
 	}
 
 	// MoveGroup reorders and persists sort.
