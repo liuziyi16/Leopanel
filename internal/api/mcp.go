@@ -670,9 +670,21 @@ func (s *Server) mcpCallTool(ctx context.Context, tok store.APIToken, params jso
 
 func toolOKResult(value any) map[string]any {
 	text, _ := json.MarshalIndent(value, "", "  ")
+	// MCP 规范要求 structuredContent 必须是对象；数组结果包装为 {"items": [...]}，
+	// 否则严格校验的客户端（如 Hermes 的 pydantic 模型）会拒绝整个工具结果。
+	structured := value
+	if _, isMap := value.(map[string]any); !isMap {
+		raw, _ := json.Marshal(value)
+		var probe any
+		if json.Unmarshal(raw, &probe) == nil {
+			if _, isObj := probe.(map[string]any); !isObj {
+				structured = map[string]any{"items": value}
+			}
+		}
+	}
 	return map[string]any{
 		"content":           []map[string]any{{"type": "text", "text": string(text)}},
-		"structuredContent": value,
+		"structuredContent": structured,
 		"isError":           false,
 	}
 }
