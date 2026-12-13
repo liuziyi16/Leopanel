@@ -55,7 +55,11 @@ type Todo struct {
 	DeletedAt  string `json:"deletedAt"`
 	Sort       int    `json:"sort"`
 	CreatedAt  string `json:"createdAt"`
-	Children   []Todo `json:"children"`
+	// SpawnedFrom is the id of the completed occurrence that spawned
+	// this one via its repeat rule (0 = not spawned). Internal
+	// bookkeeping for un-complete cleanup; not serialized.
+	SpawnedFrom int64  `json:"-"`
+	Children    []Todo `json:"children"`
 }
 
 // SmartCounts feeds the sidebar badges. myDay/important/planned count
@@ -102,7 +106,8 @@ CREATE TABLE IF NOT EXISTS todos (
 	done_at     TEXT NOT NULL DEFAULT '',
 	deleted_at  TEXT NOT NULL DEFAULT '',
 	sort        INTEGER NOT NULL DEFAULT 0,
-	created_at  TEXT NOT NULL DEFAULT ''
+	created_at  TEXT NOT NULL DEFAULT '',
+	spawned_from INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_todos_list ON todos(list_id);
 CREATE INDEX IF NOT EXISTS idx_todos_parent ON todos(parent_id);
@@ -116,6 +121,9 @@ CREATE INDEX IF NOT EXISTS idx_todos_parent ON todos(parent_id);
 func (s *Store) EnsureTodoTables() error {
 	if _, err := s.db.Exec(todoSchema); err != nil {
 		return fmt.Errorf("apply todo schema: %w", err)
+	}
+	if err := addMissingColumns(s.db, "todos", "todo_lists"); err != nil {
+		return err
 	}
 	seeded, err := s.Meta("todo_seeded")
 	if err != nil {
@@ -276,17 +284,78 @@ func addMonthsClamped(t time.Time, months int) time.Time {
 	return time.Date(y, m, d, t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), t.Location())
 }
 
+// nextRepeatAfter advances base by the repeat rule until the result is
+// strictly after now, so completing a long-overdue daily task spawns
+// tomorrow's occurrence, not one still in the past (which would need
+// one completion per missed day to catch up). anchorDay preserves the
+// month-end anchor across clamped months (Jan 31 → Feb 28 → Mar 31):
+// pass the original due day-of-month, 0 = use base's day.
+func nextRepeatAfter(rule string, base, now time.Time, anchorDay int) (time.Time, error) {
+	n, unit, ok, err := ParseRepeatRule(rule)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if !ok {
+		return time.Time{}, todoInvalid("没有重复规则")
+	}
+	switch unit {
+	case "day", "week":
+		step := n
+		if unit == "week" {
+			step = 7 * n
+		}
+		next := base.AddDate(0, 0, step)
+		if !next.After(now) {
+			// Jump arithmetically instead of iterating per missed day.
+			missed := int(now.Sub(next).Hours()) / (24 * step)
+			next = next.AddDate(0, 0, missed*step)
+			for !next.After(now) {
+				next = next.AddDate(0, 0, step)
+			}
+		}
+		return next, nil
+	case "month", "year":
+		stepMonths := n
+		if unit == "year" {
+			stepMonths = 12 * n
+		}
+		if anchorDay < 1 || anchorDay > 31 {
+			anchorDay = base.Day()
+		}
+		for total := stepMonths; ; total += stepMonths {
+			y, m, _ := base.Date()
+			idx := int(m) - 1 + total
+			y += idx / 12
+			m = time.Month(idx%12 + 1)
+			last := time.Date(y, m+1, 0, 0, 0, 0, 0, base.Location()).Day()
+			d := anchorDay
+			if d > last {
+				d = last
+			}
+			next := time.Date(y, m, d, base.Hour(), base.Minute(),
+				base.Second(), base.Nanosecond(), base.Location())
+			if next.After(now) {
+				return next, nil
+			}
+			if total > 12*200 { // 200 years of catch-up: give up, use it
+				return next, nil
+			}
+		}
+	}
+	return time.Time{}, todoInvalid("重复规则无效：%s", rule)
+}
+
 // --- row loading / tree helpers ---
 
 const todoCols = `id, list_id, parent_id, title, note, important, my_day_date,
-	due_at, repeat_rule, remind, done_at, deleted_at, sort, created_at`
+	due_at, repeat_rule, remind, done_at, deleted_at, sort, created_at, spawned_from`
 
 func scanTodo(rows interface{ Scan(...any) error }) (Todo, error) {
 	var t Todo
 	var important, remind int
 	err := rows.Scan(&t.ID, &t.ListID, &t.ParentID, &t.Title, &t.Note,
 		&important, &t.MyDayDate, &t.DueAt, &t.RepeatRule, &remind,
-		&t.DoneAt, &t.DeletedAt, &t.Sort, &t.CreatedAt)
+		&t.DoneAt, &t.DeletedAt, &t.Sort, &t.CreatedAt, &t.SpawnedFrom)
 	t.Important = important != 0
 	t.Remind = remind != 0
 	t.Children = []Todo{}
@@ -375,6 +444,7 @@ func heightOf(id int64, kids map[int64][]int64, seen map[int64]bool) int {
 		return 0
 	}
 	seen[id] = true
+	defer delete(seen, id)
 	max := 0
 	for _, c := range kids[id] {
 		if h := heightOf(c, kids, seen); h > max {
@@ -581,37 +651,51 @@ func (s *Store) CreateTodo(in TodoCreate) (Todo, error) {
 		return Todo{}, err
 	}
 
+	// Validation (parent depth/list) and the insert share one
+	// transaction so a concurrent move cannot invalidate the checks
+	// between reading the tree and writing the row.
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Todo{}, err
+	}
+	defer tx.Rollback()
+
 	listID := in.ListID
 	if in.ParentID != 0 {
-		parent, err := s.getTodo(in.ParentID)
+		all, err := s.loadAllTodosTx(tx)
 		if err != nil {
 			return Todo{}, err
+		}
+		parent, ok := indexTodos(all)[in.ParentID]
+		if !ok {
+			return Todo{}, ErrNotFound
 		}
 		if parent.DeletedAt != "" {
 			return Todo{}, todoInvalid("父任务在回收站中，不能添加子任务")
-		}
-		all, err := s.loadAllTodos()
-		if err != nil {
-			return Todo{}, err
 		}
 		if depthOf(parent.ID, indexTodos(all))+1 > MaxTodoDepth {
 			return Todo{}, todoInvalid("子任务最多嵌套 %d 级", MaxTodoDepth)
 		}
 		listID = parent.ListID // subtasks live in the parent's list
 	} else if listID == 0 {
-		lists, err := s.listTodoLists()
+		err := tx.QueryRow(`SELECT id FROM todo_lists ORDER BY sort, id LIMIT 1`).Scan(&listID)
+		if err == sql.ErrNoRows {
+			return Todo{}, todoInvalid("还没有清单，请先创建一个清单")
+		}
 		if err != nil {
 			return Todo{}, err
 		}
-		if len(lists) == 0 {
-			return Todo{}, todoInvalid("还没有清单，请先创建一个清单")
+	} else {
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM todo_lists WHERE id=?`, listID).Scan(&n); err != nil {
+			return Todo{}, err
 		}
-		listID = lists[0].ID
-	} else if _, err := s.getTodoList(listID); err != nil {
-		return Todo{}, err
+		if n == 0 {
+			return Todo{}, ErrNotFound
+		}
 	}
 
-	res, err := s.db.Exec(`INSERT INTO todos
+	res, err := tx.Exec(`INSERT INTO todos
 		(list_id, parent_id, title, note, important, my_day_date, due_at,
 		 repeat_rule, remind, sort, created_at)
 		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?,
@@ -624,6 +708,9 @@ func (s *Store) CreateTodo(in TodoCreate) (Todo, error) {
 		return Todo{}, err
 	}
 	id, _ := res.LastInsertId()
+	if err := tx.Commit(); err != nil {
+		return Todo{}, err
+	}
 	return s.getTodo(id)
 }
 
@@ -642,10 +729,25 @@ type TodoPatch struct {
 }
 
 func (s *Store) UpdateTodo(id int64, p TodoPatch) (Todo, error) {
-	cur, err := s.getTodo(id)
+	// The whole read-validate-write cycle runs in one transaction
+	// with the tree re-read inside it: two concurrent moves (A under
+	// B, B under A) can no longer both validate against a stale tree
+	// and commit a parent cycle.
+	tx, err := s.db.Begin()
 	if err != nil {
 		return Todo{}, err
 	}
+	defer tx.Rollback()
+	all, err := s.loadAllTodosTx(tx)
+	if err != nil {
+		return Todo{}, err
+	}
+	byID := indexTodos(all)
+	curPtr, ok := byID[id]
+	if !ok {
+		return Todo{}, ErrNotFound
+	}
+	cur := *curPtr
 	if cur.DeletedAt != "" {
 		return Todo{}, todoInvalid("任务在回收站中，请先恢复再编辑")
 	}
@@ -681,22 +783,22 @@ func (s *Store) UpdateTodo(id int64, p TodoPatch) (Todo, error) {
 	}
 
 	listChanged := false
+	reparented := false
 	if p.ListID != nil && *p.ListID != cur.ListID {
-		if _, err := s.getTodoList(*p.ListID); err != nil {
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM todo_lists WHERE id=?`, *p.ListID).Scan(&n); err != nil {
 			return Todo{}, err
+		}
+		if n == 0 {
+			return Todo{}, ErrNotFound
 		}
 		next.ListID = *p.ListID
 		listChanged = true
 	}
 
+	kids := childrenMap(all)
 	if p.ParentID != nil && *p.ParentID != cur.ParentID {
 		newParent := *p.ParentID
-		all, err := s.loadAllTodos()
-		if err != nil {
-			return Todo{}, err
-		}
-		byID := indexTodos(all)
-		kids := childrenMap(all)
 		for _, sub := range subtreeIDs(id, kids) {
 			if sub == newParent {
 				return Todo{}, todoInvalid("不能把任务移动到自己或自己的子任务下面")
@@ -722,26 +824,45 @@ func (s *Store) UpdateTodo(id int64, p TodoPatch) (Todo, error) {
 			return Todo{}, todoInvalid("子任务最多嵌套 %d 级，移动后会超限", MaxTodoDepth)
 		}
 		next.ParentID = newParent
+		reparented = true
+	} else if listChanged && cur.ParentID != 0 {
+		// Moving to another list without a new parent detaches the
+		// task to that list's root — otherwise it would keep a parent
+		// in the old list while its subtree moved.
+		next.ParentID = 0
+		reparented = true
 	}
 
-	tx, err := s.db.Begin()
-	if err != nil {
-		return Todo{}, err
+	if reparented {
+		// Append at the end of the new sibling group instead of
+		// keeping a sort value from the old group.
+		sub := map[int64]bool{}
+		for _, subID := range subtreeIDs(id, kids) {
+			sub[subID] = true
+		}
+		maxSort := -1
+		for _, t := range all {
+			if sub[t.ID] || t.DeletedAt != "" {
+				continue
+			}
+			if t.ParentID == next.ParentID && (next.ParentID != 0 || t.ListID == next.ListID) {
+				if t.Sort > maxSort {
+					maxSort = t.Sort
+				}
+			}
+		}
+		next.Sort = maxSort + 1
 	}
-	defer tx.Rollback()
+
 	if _, err := tx.Exec(`UPDATE todos SET list_id=?, parent_id=?, title=?, note=?,
-		important=?, my_day_date=?, due_at=?, repeat_rule=?, remind=? WHERE id=?`,
+		important=?, my_day_date=?, due_at=?, repeat_rule=?, remind=?, sort=? WHERE id=?`,
 		next.ListID, next.ParentID, next.Title, next.Note, boolInt(next.Important),
-		next.MyDayDate, next.DueAt, next.RepeatRule, boolInt(next.Remind), id); err != nil {
+		next.MyDayDate, next.DueAt, next.RepeatRule, boolInt(next.Remind), next.Sort, id); err != nil {
 		return Todo{}, err
 	}
 	if listChanged {
 		// Subtasks follow their root into the new list.
-		all, err := s.loadAllTodosTx(tx)
-		if err != nil {
-			return Todo{}, err
-		}
-		sub := subtreeIDs(id, childrenMap(all))
+		sub := subtreeIDs(id, kids)
 		if len(sub) > 1 {
 			if _, err := tx.Exec(`UPDATE todos SET list_id=? WHERE id IN (`+
 				placeholders(len(sub))+`)`,
@@ -778,60 +899,153 @@ func (s *Store) loadAllTodosTx(tx *sql.Tx) ([]Todo, error) {
 // ToggleTodo flips done state. Completing a repeating task spawns
 // the next occurrence (returned as next, nil otherwise): same list/
 // parent/title/note/important/repeat/remind, due advanced by the
-// rule from the old due (or from now when no due was set), and
-// my_day moved to the new due date when the task was in My Day.
-// Children are not copied. Un-completing never spawns or removes.
+// rule to the first occurrence still in the future (from the old due,
+// or from now when no due was set), and my_day moved to the new due
+// date when the task was in My Day. Children are not copied.
+// Un-completing removes the spawned next occurrence again when it is
+// still untouched (not done/trashed/edited/parented); an edited one
+// is kept and merely unlinked.
+//
+// The state flip is a conditional UPDATE inside one transaction with
+// the spawn, so concurrent toggles cannot double-spawn: only the
+// caller that actually flips done_at=” -> set inserts the next row.
 func (s *Store) ToggleTodo(id int64, now time.Time) (todo Todo, next *Todo, err error) {
-	cur, err := s.getTodo(id)
+	tx, err := s.db.Begin()
 	if err != nil {
 		return Todo{}, nil, err
 	}
+	defer tx.Rollback()
+	all, err := s.loadAllTodosTx(tx)
+	if err != nil {
+		return Todo{}, nil, err
+	}
+	byID := indexTodos(all)
+	curPtr, ok := byID[id]
+	if !ok {
+		return Todo{}, nil, ErrNotFound
+	}
+	cur := *curPtr
 	if cur.DeletedAt != "" {
 		return Todo{}, nil, todoInvalid("任务在回收站中，请先恢复")
 	}
+
 	if cur.DoneAt != "" {
-		if _, err := s.db.Exec(`UPDATE todos SET done_at='' WHERE id=?`, id); err != nil {
+		// Un-complete.
+		res, err := tx.Exec(`UPDATE todos SET done_at='' WHERE id=? AND done_at<>''`, id)
+		if err != nil {
+			return Todo{}, nil, err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			// Lost a race: someone else already un-completed it.
+			if err := tx.Commit(); err != nil {
+				return Todo{}, nil, err
+			}
+			todo, err = s.getTodo(id)
+			return todo, nil, err
+		}
+		// Remove/unlink the occurrence this completion spawned.
+		kids := childrenMap(all)
+		for _, t := range all {
+			if t.SpawnedFrom != id {
+				continue
+			}
+			untouched := t.DoneAt == "" && t.DeletedAt == "" &&
+				t.Title == cur.Title && t.Note == cur.Note &&
+				t.ListID == cur.ListID && t.ParentID == cur.ParentID &&
+				len(kids[t.ID]) == 0
+			if untouched {
+				if _, err := tx.Exec(`DELETE FROM todos WHERE id=?`, t.ID); err != nil {
+					return Todo{}, nil, err
+				}
+			} else if _, err := tx.Exec(
+				`UPDATE todos SET spawned_from=0 WHERE id=?`, t.ID); err != nil {
+				return Todo{}, nil, err
+			}
+		}
+		if err := tx.Commit(); err != nil {
 			return Todo{}, nil, err
 		}
 		todo, err = s.getTodo(id)
 		return todo, nil, err
 	}
+
 	doneAt := now.UTC().Format(time.RFC3339)
-	if _, err := s.db.Exec(`UPDATE todos SET done_at=? WHERE id=?`, doneAt, id); err != nil {
-		return Todo{}, nil, err
-	}
-	todo, err = s.getTodo(id)
+	res, err := tx.Exec(`UPDATE todos SET done_at=? WHERE id=? AND done_at=''`, doneAt, id)
 	if err != nil {
 		return Todo{}, nil, err
 	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		// Lost a race: already completed (and spawned) elsewhere.
+		if err := tx.Commit(); err != nil {
+			return Todo{}, nil, err
+		}
+		todo, err = s.getTodo(id)
+		return todo, nil, err
+	}
+	cur.DoneAt = doneAt
+	todo = cur
 	if cur.RepeatRule == "" {
+		if err := tx.Commit(); err != nil {
+			return Todo{}, nil, err
+		}
 		return todo, nil, nil
 	}
 	base := now
+	anchorDay := 0
 	if cur.DueAt != "" {
 		if due, perr := time.Parse(time.RFC3339, cur.DueAt); perr == nil {
 			base = due.Local()
+			anchorDay = base.Day()
+			// Preserve the month-end anchor through the spawn chain:
+			// Feb 28 spawned from Jan 31 keeps anchoring on 31.
+			seen := map[int64]bool{id: true}
+			for from := cur.SpawnedFrom; from != 0 && !seen[from]; {
+				seen[from] = true
+				ancestor, ok := byID[from]
+				if !ok {
+					break
+				}
+				if ancestor.DueAt != "" {
+					if adue, perr := time.Parse(time.RFC3339, ancestor.DueAt); perr == nil {
+						if d := adue.Local().Day(); d > anchorDay {
+							anchorDay = d
+						}
+					}
+				}
+				from = ancestor.SpawnedFrom
+			}
 		}
 	}
-	nextDue, err := NextRepeatTime(cur.RepeatRule, base)
+	nextDue, err := nextRepeatAfter(cur.RepeatRule, base, now, anchorDay)
 	if err != nil {
-		return todo, nil, nil // rule was validated on write; never block completion
+		// Rule was validated on write; never block completion.
+		if err := tx.Commit(); err != nil {
+			return Todo{}, nil, err
+		}
+		return todo, nil, nil
 	}
 	myDay := ""
 	if cur.MyDayDate != "" {
 		myDay = nextDue.Format("2006-01-02")
 	}
-	created, err := s.CreateTodo(TodoCreate{
-		Title:      cur.Title,
-		ListID:     cur.ListID,
-		ParentID:   cur.ParentID,
-		Note:       cur.Note,
-		Important:  cur.Important,
-		MyDayDate:  myDay,
-		DueAt:      nextDue.UTC().Format(time.RFC3339),
-		RepeatRule: cur.RepeatRule,
-		Remind:     cur.Remind,
-	})
+	spawnRes, err := tx.Exec(`INSERT INTO todos
+		(list_id, parent_id, title, note, important, my_day_date, due_at,
+		 repeat_rule, remind, sort, created_at, spawned_from)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?,
+		 (SELECT COALESCE(MAX(sort), -1) + 1 FROM todos
+		  WHERE parent_id=? AND (parent_id<>0 OR list_id=?)), ?, ?)`,
+		cur.ListID, cur.ParentID, cur.Title, cur.Note, boolInt(cur.Important),
+		myDay, nextDue.UTC().Format(time.RFC3339), cur.RepeatRule,
+		boolInt(cur.Remind), cur.ParentID, cur.ListID,
+		time.Now().UTC().Format(time.RFC3339), id)
+	if err != nil {
+		return Todo{}, nil, err
+	}
+	spawnID, _ := spawnRes.LastInsertId()
+	if err := tx.Commit(); err != nil {
+		return Todo{}, nil, err
+	}
+	created, err := s.getTodo(spawnID)
 	if err != nil {
 		return todo, nil, err
 	}
@@ -858,30 +1072,39 @@ func (s *Store) TrashTodo(id int64) error {
 	return err
 }
 
-// RestoreTodo brings a task and its subtree back from the trash.
-// When the parent is still trashed the task is detached to root
-// level of its list so it becomes visible again.
+// RestoreTodo brings a task back from the trash, together with the
+// descendants that were trashed in the same batch (identical
+// deleted_at — TrashTodo stamps the whole subtree at once). A
+// descendant trashed separately earlier stays in the trash. When the
+// parent is still trashed the task is detached to root level of its
+// list so it becomes visible again.
 func (s *Store) RestoreTodo(id int64) (Todo, error) {
-	cur, err := s.getTodo(id)
-	if err != nil {
-		return Todo{}, err
-	}
-	if cur.DeletedAt == "" {
-		return cur, nil
-	}
-	all, err := s.loadAllTodos()
-	if err != nil {
-		return Todo{}, err
-	}
-	byID := indexTodos(all)
-	sub := subtreeIDs(id, childrenMap(all))
 	tx, err := s.db.Begin()
 	if err != nil {
 		return Todo{}, err
 	}
 	defer tx.Rollback()
+	all, err := s.loadAllTodosTx(tx)
+	if err != nil {
+		return Todo{}, err
+	}
+	byID := indexTodos(all)
+	curPtr, ok := byID[id]
+	if !ok {
+		return Todo{}, ErrNotFound
+	}
+	cur := *curPtr
+	if cur.DeletedAt == "" {
+		return cur, nil
+	}
+	var restore []int64
+	for _, subID := range subtreeIDs(id, childrenMap(all)) {
+		if t := byID[subID]; t != nil && t.DeletedAt == cur.DeletedAt {
+			restore = append(restore, subID)
+		}
+	}
 	if _, err := tx.Exec(`UPDATE todos SET deleted_at='' WHERE id IN (`+
-		placeholders(len(sub))+`)`, idsToArgs(sub)...); err != nil {
+		placeholders(len(restore))+`)`, idsToArgs(restore)...); err != nil {
 		return Todo{}, err
 	}
 	if cur.ParentID != 0 {
@@ -916,13 +1139,44 @@ func (s *Store) PurgeTodo(id int64) error {
 	return err
 }
 
-// ReorderTodos sets sort by position for the given sibling ids.
+// ReorderTodos sets sort by position for the given sibling ids. All
+// ids must exist, be distinct, and share one parent and list —
+// otherwise the reorder is rejected instead of silently renumbering
+// tasks across groups.
 func (s *Store) ReorderTodos(ids []int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	all, err := s.loadAllTodosTx(tx)
+	if err != nil {
+		return err
+	}
+	byID := indexTodos(all)
+	seen := map[int64]bool{}
+	var parentID, listID int64
+	for i, id := range ids {
+		if seen[id] {
+			return todoInvalid("排序列表中有重复任务")
+		}
+		seen[id] = true
+		t, ok := byID[id]
+		if !ok {
+			return ErrNotFound
+		}
+		if t.DeletedAt != "" {
+			return todoInvalid("回收站中的任务不能排序")
+		}
+		if i == 0 {
+			parentID, listID = t.ParentID, t.ListID
+		} else if t.ParentID != parentID || t.ListID != listID {
+			return todoInvalid("只能对同一父任务、同一清单下的任务排序")
+		}
+	}
 	for i, id := range ids {
 		if _, err := tx.Exec(`UPDATE todos SET sort=? WHERE id=?`, i, id); err != nil {
 			return err
@@ -932,6 +1186,34 @@ func (s *Store) ReorderTodos(ids []int64) error {
 }
 
 // --- views ---
+
+// isCycleRoot reports whether t sits on a parent cycle (following
+// visible, matching parents loops back) and is the smallest id on
+// that cycle.
+func isCycleRoot(t Todo, byID map[int64]*Todo, visible map[int64]bool, match func(Todo) bool) bool {
+	seen := map[int64]bool{t.ID: true}
+	cycle := []int64{t.ID}
+	cur := t
+	for cur.ParentID != 0 {
+		parent, ok := byID[cur.ParentID]
+		if !ok || !visible[parent.ID] || !match(*parent) {
+			return false
+		}
+		if seen[parent.ID] {
+			min := cycle[0]
+			for _, id := range cycle {
+				if id < min {
+					min = id
+				}
+			}
+			return t.ID == min
+		}
+		seen[parent.ID] = true
+		cycle = append(cycle, parent.ID)
+		cur = *parent
+	}
+	return false
+}
 
 // ListTodos returns the tree for a view: "myday", "important",
 // "planned", "done", "trash", or "list" (with listID). Roots are the
@@ -973,13 +1255,21 @@ func (s *Store) ListTodos(view string, listID int64, today string) ([]Todo, erro
 			visible[t.ID] = t.DeletedAt == ""
 		}
 	}
-	var build func(t Todo) Todo
-	build = func(t Todo) Todo {
+	// build recurses with a visited-path set and a depth cap so a
+	// corrupt parent cycle in the DB can never stack-overflow the
+	// process; the repeated node is simply not descended into again.
+	var build func(t Todo, path map[int64]bool, depth int) Todo
+	build = func(t Todo, path map[int64]bool, depth int) Todo {
 		out := t
 		out.Children = []Todo{}
+		if depth > 64 {
+			return out
+		}
+		path[t.ID] = true
+		defer delete(path, t.ID)
 		for _, c := range all {
-			if c.ParentID == t.ID && visible[c.ID] {
-				out.Children = append(out.Children, build(c))
+			if c.ParentID == t.ID && visible[c.ID] && !path[c.ID] {
+				out.Children = append(out.Children, build(c, path, depth+1))
 			}
 		}
 		sort.SliceStable(out.Children, func(i, j int) bool {
@@ -996,9 +1286,15 @@ func (s *Store) ListTodos(view string, listID int64, today string) ([]Todo, erro
 			continue
 		}
 		if parent, ok := byID[t.ParentID]; t.ParentID != 0 && ok && visible[parent.ID] && match(*parent) {
-			continue // nested under its matching parent instead
+			// Normally nested under its matching parent. In a corrupt
+			// parent cycle every node has a matching parent, so none
+			// would surface: let the smallest id in the cycle be a
+			// root so the tasks stay visible (and deletable).
+			if !isCycleRoot(t, byID, visible, match) {
+				continue
+			}
 		}
-		roots = append(roots, build(t))
+		roots = append(roots, build(t, map[int64]bool{}, 0))
 	}
 	sort.SliceStable(roots, func(i, j int) bool {
 		if roots[i].Sort != roots[j].Sort {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"mime"
 	"net/http"
 	"strconv"
 	"sync"
@@ -33,17 +34,20 @@ type Server struct {
 	// Media proxy/cache (wallpaper + site icons). Fields are injectable
 	// for tests; zero values use production endpoints/clients.
 	// Containers list cache (5s; see containers.go).
-	containersMu    sync.Mutex
-	containersCache containersCacheEntry
-	containersFetch func(ctx context.Context, socket string) ([]widgets.Container, error)
+	containersMu     sync.Mutex
+	containersCache  containersCacheEntry
+	containersFetch  func(ctx context.Context, socket string) ([]widgets.Container, error)
+	containersFlight chan struct{} // non-nil while a fetch is in flight
 
 	mediaMu      sync.Mutex
 	iconFailures map[string]time.Time
+	mediaFlights map[string]chan struct{} // per-key fetch singleflight
 
 	// Card health-dot probe cache (see card_health.go).
-	healthMu     sync.Mutex
-	healthCache  map[int64]healthCacheEntry
-	healthClient *http.Client
+	healthMu       sync.Mutex
+	healthCache    map[int64]healthCacheEntry
+	healthInflight map[int64]bool
+	healthClient   *http.Client
 
 	// Iconify online-icon proxy/cache (see iconify.go). Injectable for tests.
 	iconifyMu       sync.Mutex
@@ -171,7 +175,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerWidgetRoutes(mux)
 
 	mux.Handle("/", webui.Handler())
-	return mux
+	return securityHeaders(csrfProtect(mux))
 }
 
 // --- helpers ---
@@ -191,7 +195,15 @@ func writeOK(w http.ResponseWriter) {
 }
 
 // decodeJSON reads a bounded JSON body; empty body decodes as zero value.
+// Content-Type must be application/json: a cross-site form/fetch cannot
+// set that without a CORS preflight, so this is a CSRF barrier on top of
+// the Origin check (see csrfProtect). All panel clients already send it
+// whenever they send a body.
 func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	if !isJSONContentType(r) {
+		writeError(w, http.StatusUnsupportedMediaType, "content_type_must_be_application_json")
+		return false
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	dec := json.NewDecoder(r.Body)
 	if err := dec.Decode(v); err != nil {
@@ -219,6 +231,21 @@ func storeError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "not_found")
 		return
 	}
+	if errors.Is(err, store.ErrContainerBound) {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
 	log.Printf("store error: %v", err)
 	writeError(w, http.StatusInternalServerError, "internal_error")
+}
+
+// isJSONContentType reports whether the request declares a JSON body
+// (parameters such as charset are fine).
+func isJSONContentType(r *http.Request) bool {
+	ct := r.Header.Get("Content-Type")
+	if ct == "" {
+		return false
+	}
+	mediaType, _, err := mime.ParseMediaType(ct)
+	return err == nil && mediaType == "application/json"
 }

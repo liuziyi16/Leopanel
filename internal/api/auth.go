@@ -120,7 +120,7 @@ func (s *Server) requireSession(next http.HandlerFunc) http.Handler {
 	})
 }
 
-func (s *Server) startSession(w http.ResponseWriter) error {
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request) error {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return err
@@ -134,6 +134,10 @@ func (s *Server) startSession(w http.ResponseWriter) error {
 		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
+		// Secure only when the panel is actually reached over HTTPS
+		// (directly or via proxy): forcing it would break the common
+		// plain-HTTP LAN deployment.
+		Secure:   isHTTPSRequest(r),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   int(sessionTTL.Seconds()),
 	})
@@ -157,9 +161,11 @@ type passwordRequest struct {
 	Password string `json:"password"`
 }
 
+// validPassword gates NEW passwords (setup / change) only; login never
+// calls it, so existing shorter passwords keep working until changed.
 func validPassword(w http.ResponseWriter, pw string) bool {
-	if len([]rune(pw)) < 6 {
-		writeError(w, http.StatusBadRequest, "密码至少 6 位")
+	if len([]rune(pw)) < 10 {
+		writeError(w, http.StatusBadRequest, "密码至少 10 位")
 		return false
 	}
 	if len(pw) > 72 { // bcrypt input limit
@@ -186,11 +192,18 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error")
 		return
 	}
-	if err := s.st.SetMeta(passwordMeta, string(hash)); err != nil {
+	// Atomic claim: a concurrent setup that won the race between the
+	// initialized() check above and here gets a 409, not an overwrite.
+	won, err := s.st.SetMetaIfAbsent(passwordMeta, string(hash))
+	if err != nil {
 		storeError(w, err)
 		return
 	}
-	if err := s.startSession(w); err != nil {
+	if !won {
+		writeError(w, http.StatusConflict, "already_initialized")
+		return
+	}
+	if err := s.startSession(w, r); err != nil {
 		storeError(w, err)
 		return
 	}
@@ -204,10 +217,63 @@ func (s *Server) loginRateLimited(ip string) bool {
 	return len(s.recentFailuresLocked(ip)) >= 5
 }
 
+// maxLoginFailureIPs bounds the failure map: source IPs are attacker-
+// controlled (spoofed X-Forwarded-For is not trusted, but a botnet or
+// IPv6 rotation still yields many real ones), so the map must not grow
+// without limit.
+const maxLoginFailureIPs = 8192
+
 func (s *Server) recordLoginFailure(ip string) {
 	s.loginMu.Lock()
 	defer s.loginMu.Unlock()
+	if len(s.loginFailures) > 1024 {
+		s.sweepLoginFailuresLocked()
+	}
+	if _, known := s.loginFailures[ip]; !known {
+		for len(s.loginFailures) >= maxLoginFailureIPs {
+			s.evictOldestLoginFailureLocked()
+		}
+	}
 	s.loginFailures[ip] = append(s.recentFailuresLocked(ip), time.Now())
+}
+
+// sweepLoginFailuresLocked drops every IP whose failures all aged out.
+// Caller holds loginMu.
+func (s *Server) sweepLoginFailuresLocked() {
+	cutoff := time.Now().Add(-time.Minute)
+	for ip, failures := range s.loginFailures {
+		kept := failures[:0]
+		for _, t := range failures {
+			if t.After(cutoff) {
+				kept = append(kept, t)
+			}
+		}
+		if len(kept) == 0 {
+			delete(s.loginFailures, ip)
+		} else {
+			s.loginFailures[ip] = kept
+		}
+	}
+}
+
+// evictOldestLoginFailureLocked removes the IP whose most recent
+// failure is oldest, making room for a new entry at the cap.
+// Caller holds loginMu.
+func (s *Server) evictOldestLoginFailureLocked() {
+	oldestIP := ""
+	var oldest time.Time
+	for ip, failures := range s.loginFailures {
+		if len(failures) == 0 {
+			delete(s.loginFailures, ip)
+			continue
+		}
+		if last := failures[len(failures)-1]; oldestIP == "" || last.Before(oldest) {
+			oldestIP, oldest = ip, last
+		}
+	}
+	if oldestIP != "" {
+		delete(s.loginFailures, oldestIP)
+	}
 }
 
 func (s *Server) clearLoginFailures(ip string) {
@@ -224,6 +290,10 @@ func (s *Server) recentFailuresLocked(ip string) []time.Time {
 		if t.After(cutoff) {
 			kept = append(kept, t)
 		}
+	}
+	if len(kept) == 0 {
+		delete(s.loginFailures, ip)
+		return nil
 	}
 	s.loginFailures[ip] = kept
 	return kept
@@ -261,21 +331,31 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.clearLoginFailures(ip)
-	if err := s.startSession(w); err != nil {
+	if err := s.startSession(w, r); err != nil {
 		storeError(w, err)
 		return
 	}
 	writeOK(w)
 }
 
+// handleLogout requires a valid session (an unauthenticated caller has
+// nothing to log out, and accepting it would let a cross-site POST
+// force-logout the panel). The cookie is cleared either way so a stale
+// cookie does not linger.
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	authed := s.loggedIn(r)
 	if cookie, err := r.Cookie(sessionCookie); err == nil {
 		s.st.DeleteSession(cookie.Value)
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookie, Value: "", Path: "/",
-		HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1,
+		HttpOnly: true, Secure: isHTTPSRequest(r),
+		SameSite: http.SameSiteLaxMode, MaxAge: -1,
 	})
+	if !authed {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
 	writeOK(w)
 }
 

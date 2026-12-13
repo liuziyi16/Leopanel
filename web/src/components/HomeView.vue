@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { api } from '../api'
-import { useClock } from '../composables/useClock'
+import { api, ApiError } from '../api'
 import { useNetwork } from '../composables/useNetwork'
 import { panelSettings, setPanelSettings, settingsToInput } from '../composables/useSettings'
 import { errorText, toast } from '../composables/useToast'
@@ -16,7 +15,7 @@ import type {
   GroupDisplayMode,
   SearchEngine,
 } from '../types'
-import { copyText, normalizeUrl } from '../utils'
+import { copyText, isImeComposing, normalizeUrl, sessionGet, sessionSet, storageGet, storageSet } from '../utils'
 import { widgetApi, type ContainerInfo } from '../widget-api'
 import AlertsBar from './AlertsBar.vue'
 import BookmarkImportModal from './BookmarkImportModal.vue'
@@ -34,6 +33,7 @@ import WeatherCapsule from './WeatherCapsule.vue'
 import WidgetGrid from './widgets/WidgetGrid.vue'
 import TodoWidget from './TodoWidget.vue'
 import ServiceCards from './ServiceCards.vue'
+import HomeClock from './HomeClock.vue'
 
 const emit = defineEmits<{
   navigateConsole: [tab: 'certs' | 'github' | 'deadlinks']
@@ -41,7 +41,6 @@ const emit = defineEmits<{
   navigateSettings: []
 }>()
 
-const { greeting, dateText, timeText } = useClock()
 const { effective: networkMode, detected, isManual, setNetworkMode } = useNetwork()
 
 const groups = ref<Group[]>([])
@@ -63,31 +62,58 @@ const searchEngines: { value: SearchEngine; label: string; template?: string }[]
   { value: 'custom', label: '自定义' },
 ]
 const searchEngine = ref<SearchEngine>(
-  (localStorage.getItem(SEARCH_ENGINE_KEY) as SearchEngine) || 'site',
+  (storageGet(SEARCH_ENGINE_KEY) as SearchEngine) || 'site',
 )
 if (!searchEngines.some((e) => e.value === searchEngine.value)) searchEngine.value = 'site'
 // 服务端设置加载后以服务端为准
+let searchEngineSeq = 0
+let searchEngineQueue: Promise<void> = Promise.resolve()
+let searchEnginePending = 0
 watch(
   () => panelSettings.value?.searchEngine,
   (engine) => {
+    // 有即时保存排队/在途时以乐观值为准，旧响应不回写
+    if (searchEnginePending > 0) return
     if (engine && searchEngines.some((e) => e.value === engine)) {
       searchEngine.value = engine
-      localStorage.setItem(SEARCH_ENGINE_KEY, engine)
+      storageSet(SEARCH_ENGINE_KEY, engine)
     }
   },
   { immediate: true },
 )
-async function onSearchEngineChange(engine: SearchEngine) {
+function onSearchEngineChange(engine: SearchEngine) {
   searchEngine.value = engine
-  localStorage.setItem(SEARCH_ENGINE_KEY, engine)
-  const settings = panelSettings.value
-  if (!settings || settings.searchEngine === engine) return
-  try {
-    const updated = await api.putSettings({ ...settingsToInput(settings), searchEngine: engine })
-    setPanelSettings(updated)
-  } catch {
-    // 持久化失败不阻塞使用，localStorage 已记住
+  storageSet(SEARCH_ENGINE_KEY, engine)
+  if (!panelSettings.value) return
+  if (panelSettings.value.searchEngine === engine && searchEnginePending === 0) return
+  const seq = ++searchEngineSeq
+  searchEnginePending++
+  const run = async () => {
+    try {
+      const settings = panelSettings.value
+      if (!settings) return
+      const updated = await api.putSettings({
+        ...settingsToInput(settings),
+        searchEngine: engine,
+      })
+      if (seq === searchEngineSeq) setPanelSettings(updated)
+      else {
+        // 非最新：只更新 confirmed 基线里的搜索引擎，不触发 watch 回写乐观值
+        panelSettings.value = { ...settings, searchEngine: updated.searchEngine }
+      }
+    } catch {
+      if (seq === searchEngineSeq) {
+        // 回滚到服务端 confirmed 值（form + localStorage）
+        const confirmed = panelSettings.value?.searchEngine ?? 'site'
+        searchEngine.value = confirmed
+        storageSet(SEARCH_ENGINE_KEY, confirmed)
+        toast.error('搜索引擎保存失败，已恢复')
+      }
+    } finally {
+      searchEnginePending--
+    }
   }
+  searchEngineQueue = searchEngineQueue.then(run, run)
 }
 const searchPlaceholder = computed(() => {
   const engine = searchEngines.find((e) => e.value === searchEngine.value)
@@ -117,21 +143,27 @@ async function load(silent = false) {
 }
 onMounted(load)
 
-function cardsOf(groupId: number): Card[] {
+const cardsByGroup = computed<Map<number, Card[]>>(() => {
   const q = searchEngine.value === 'site' ? search.value.trim().toLowerCase() : ''
-  return cards.value
-    .filter((c) => c.groupId === groupId)
-    .filter(
-      (c) =>
-        !q ||
-        c.name.toLowerCase().includes(q) ||
-        c.note.toLowerCase().includes(q),
-    )
-    .sort((a, b) => a.sort - b.sort)
+  const map = new Map<number, Card[]>()
+  for (const c of cards.value) {
+    if (q && !c.name.toLowerCase().includes(q) && !c.note.toLowerCase().includes(q))
+      continue
+    const list = map.get(c.groupId) ?? []
+    list.push(c)
+    map.set(c.groupId, list)
+  }
+  for (const list of map.values()) list.sort((a, b) => a.sort - b.sort)
+  return map
+})
+function cardsOf(groupId: number): Card[] {
+  return cardsByGroup.value.get(groupId) ?? []
 }
 
 const visibleGroups = computed(() =>
-  searching.value ? groups.value.filter((g) => cardsOf(g.id).length > 0) : groups.value,
+  searching.value
+    ? groups.value.filter((g) => (cardsByGroup.value.get(g.id)?.length ?? 0) > 0)
+    : groups.value,
 )
 
 function cardUrl(card: Card): string {
@@ -156,7 +188,9 @@ function resolveOpenMode(card: Card): DefaultOpenMode {
   return card.openMode || panelSettings.value?.defaultOpenMode || 'new'
 }
 
-function openUrlByMode(name: string, url: string, mode: DefaultOpenMode) {
+function openUrlByMode(name: string, rawUrl: string, mode: DefaultOpenMode) {
+  const url = normalizeUrl(rawUrl)
+  if (!url) return
   if (mode === 'window') cardWindow.value = { name, url }
   else if (mode === 'current') window.location.href = url
   else window.open(url, '_blank', 'noopener')
@@ -191,13 +225,19 @@ function openCardInWindow(card: Card) {
 }
 
 /** 右键菜单「复制卡片」：同组原卡片之后插入副本 */
+const duplicatingIds = new Set<number>()
 async function duplicateCard(card: Card) {
+  if (duplicatingIds.has(card.id)) return
+  duplicatingIds.add(card.id)
   try {
     const created = await api.duplicateCard(card.id)
     cards.value = await api.listCards()
     toast.success(`已复制为「${created.name}」`)
+    void fetchAutobind()
   } catch (e) {
     toast.error(`复制失败：${errorText(e)}`)
+  } finally {
+    duplicatingIds.delete(card.id)
   }
 }
 
@@ -230,7 +270,11 @@ async function fetchHealth() {
     const map: Record<number, CardHealth> = {}
     for (const item of res.items ?? []) map[item.cardId] = item
     healthByCard.value = map
-  } catch {
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401 && healthTimer) {
+      clearInterval(healthTimer)
+      healthTimer = null
+    }
     // 拉不到保留上次结果，点位不闪烁
   } finally {
     healthFetching = false
@@ -268,7 +312,11 @@ async function fetchContainers() {
   try {
     const res = await widgetApi.containers()
     containers.value = res.containers ?? []
-  } catch {
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401 && containerTimer) {
+      clearInterval(containerTimer)
+      containerTimer = null
+    }
     // 拉不到就保留上次数据；首次失败则卡片显示「未找到容器」
     if (!containersLoaded.value) containers.value = []
   } finally {
@@ -326,7 +374,8 @@ async function toggleGroupCollapse(group: Group) {
   }
 }
 
-function onSearchEnter() {
+function onSearchEnter(e?: KeyboardEvent) {
+  if (e && isImeComposing(e)) return
   const q = search.value.trim()
   if (!q) return
   if (searchEngine.value !== 'site') {
@@ -337,7 +386,11 @@ function onSearchEnter() {
       toast.info('自定义搜索引擎未配置，请到「设置 → 首页与搜索」填写带 %s 的地址模板')
       return
     }
-    const url = template.replaceAll('%s', encodeURIComponent(q))
+    const url = normalizeUrl(template.replaceAll('%s', encodeURIComponent(q)))
+    if (!url) {
+      toast.info('搜索引擎地址模板协议不受支持（仅 http/https）')
+      return
+    }
     // 网络搜索按全局打开方式：当前页则本页跳转，新标签/小窗口都开新标签
     if (panelSettings.value?.defaultOpenMode === 'current') window.location.href = url
     else window.open(url, '_blank', 'noopener')
@@ -482,21 +535,43 @@ const bookmarkImportOpen = ref(false)
  * 健康点不显示 CPU/RAM。卡片名与容器名完全一致时，横幅提示一键
  * 绑定（预览+确认，不静默改数据）。 */
 const autobindMatches = ref<AutobindMatch[]>([])
-const autobindDismissed = ref(sessionStorage.getItem('leopanel-autobind-dismissed') === '1')
+/** 忽略按匹配集合指纹记：新卡片加入匹配集合后横幅会重新出现 */
+const autobindFingerprint = computed(() =>
+  autobindMatches.value
+    .map((m) => `${m.cardId}:${m.containerName}`)
+    .sort()
+    .join('|'),
+)
+const autobindDismissedFingerprint = ref(
+  sessionGet('leopanel-autobind-dismissed') ?? '',
+)
+const autobindDismissed = computed(
+  () =>
+    !!autobindFingerprint.value &&
+    autobindDismissedFingerprint.value === autobindFingerprint.value,
+)
 const autobindConfirmOpen = ref(false)
 const autobindBusy = ref(false)
+let autobindSeq = 0
 async function fetchAutobind() {
+  const seq = ++autobindSeq
   try {
     const res = await api.dockerAutobindPreview()
+    if (seq !== autobindSeq) return
     autobindMatches.value = res.available ? (res.matches ?? []) : []
   } catch {
-    autobindMatches.value = []
+    if (seq === autobindSeq) autobindMatches.value = []
   }
 }
 onMounted(fetchAutobind)
 function dismissAutobind() {
-  autobindDismissed.value = true
-  sessionStorage.setItem('leopanel-autobind-dismissed', '1')
+  autobindDismissedFingerprint.value = autobindFingerprint.value
+  sessionSet('leopanel-autobind-dismissed', autobindFingerprint.value)
+}
+/** wizard 建卡 / 书签导入后：刷新卡片 + 重新探测一键绑定 */
+function onExternalCardsChanged() {
+  void load(true)
+  void fetchAutobind()
 }
 async function applyAutobind() {
   autobindBusy.value = true
@@ -552,7 +627,10 @@ function openCardEditor(card: Card | null, groupId: number | null = null) {
   cardEditor.value = { card, groupId }
 }
 
+const savingCard = ref(false)
 async function saveCard(input: CardInput, id: number | null) {
+  if (savingCard.value) return
+  savingCard.value = true
   try {
     if (id === null) {
       const created = await api.createCard(input)
@@ -565,14 +643,19 @@ async function saveCard(input: CardInput, id: number | null) {
       toast.success('已保存')
     }
     cardEditor.value = null
+    void fetchAutobind()
   } catch (e) {
     toast.error(errorText(e))
+  } finally {
+    savingCard.value = false
   }
 }
 
+const savingGroup = ref(false)
 async function saveGroup() {
   const ed = groupEditor.value
-  if (!ed || !ed.name.trim()) return
+  if (!ed || !ed.name.trim() || savingGroup.value) return
+  savingGroup.value = true
   try {
     const icon = ed.icon.trim()
     const payload = {
@@ -593,12 +676,14 @@ async function saveGroup() {
     groupEditor.value = null
   } catch (e) {
     toast.error(errorText(e))
+  } finally {
+    savingGroup.value = false
   }
 }
 
 async function confirmDelete() {
   const target = pendingDelete.value
-  if (!target) return
+  if (!target || deleting.value) return
   deleting.value = true
   try {
     if (target.type === 'card') {
@@ -611,6 +696,7 @@ async function confirmDelete() {
     }
     pendingDelete.value = null
     toast.success('已删除')
+    void fetchAutobind()
   } catch (e) {
     toast.error(errorText(e))
   } finally {
@@ -776,12 +862,7 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
 <template>
   <div class="home">
     <div class="hero">
-      <div class="hero-text">
-        <h1>{{ greeting }}</h1>
-        <p class="muted">
-          {{ dateText }} · <span class="clock">{{ timeText }}</span>
-        </p>
-      </div>
+      <HomeClock />
       <WeatherCapsule />
     </div>
 
@@ -904,11 +985,11 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
         @group-dragend="clearDrag"
       >
         <div
-          v-if="cardsOf(group.id).length && group.displayMode === 'compact'"
+          v-if="(cardsByGroup.get(group.id)?.length ?? 0) && group.displayMode === 'compact'"
           class="compact-grid"
         >
           <CompactCardChip
-            v-for="card in cardsOf(group.id)"
+            v-for="card in cardsByGroup.get(group.id) ?? []"
             :key="card.id"
             :card="card"
             :edit-mode="editMode"
@@ -931,9 +1012,9 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
             @dragend="clearDrag"
           />
         </div>
-        <div v-else-if="cardsOf(group.id).length" class="card-grid">
+        <div v-else-if="cardsByGroup.get(group.id)?.length" class="card-grid">
           <NavCard
-            v-for="card in cardsOf(group.id)"
+            v-for="card in cardsByGroup.get(group.id) ?? []"
             :key="card.id"
             :card="card"
             :edit-mode="editMode"
@@ -995,6 +1076,7 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
       :card="cardEditor.card"
       :groups="groups"
       :default-group-id="cardEditor.groupId"
+      :saving="savingCard"
       @save="saveCard"
       @close="cardEditor = null"
       @remove="
@@ -1065,7 +1147,12 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
         </div>
         <div class="modal-foot">
           <button type="button" class="btn" @click="groupEditor = null">取消</button>
-          <button type="submit" class="btn btn-primary" :disabled="!groupEditor.name.trim()">
+          <button
+            type="submit"
+            class="btn btn-primary"
+            :disabled="!groupEditor.name.trim() || savingGroup"
+          >
+            <span v-if="savingGroup" class="spinner" />
             保存
           </button>
         </div>
@@ -1076,12 +1163,12 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
       v-if="dockerWizardOpen"
       :groups="groups"
       @close="dockerWizardOpen = false"
-      @created="load(true)"
+      @created="onExternalCardsChanged"
     />
     <BookmarkImportModal
       v-if="bookmarkImportOpen"
       @close="bookmarkImportOpen = false"
-      @imported="load(true)"
+      @imported="onExternalCardsChanged"
     />
 
     <ConfirmDialog
@@ -1140,19 +1227,6 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
   justify-content: space-between;
   gap: 20px;
   margin-top: 10px;
-}
-.hero-text h1 {
-  margin: 0;
-  font-size: 30px;
-  font-weight: 700;
-  letter-spacing: 0.01em;
-}
-.hero-text p {
-  margin: 4px 0 0;
-  font-size: 14.5px;
-}
-.clock {
-  font-variant-numeric: tabular-nums;
 }
 .toolbar {
   display: flex;
@@ -1277,9 +1351,6 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
     flex-wrap: wrap;
     gap: 12px;
     margin-top: 4px;
-  }
-  .hero-text h1 {
-    font-size: 24px;
   }
   .toolbar {
     flex-direction: column;

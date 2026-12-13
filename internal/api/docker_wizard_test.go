@@ -217,13 +217,13 @@ func TestDockerWizardEndpoints(t *testing.T) {
 
 func TestAutobindMatches(t *testing.T) {
 	cards := []store.Card{
-		{ID: 1, Name: "02qbittorrent"},                              // exact match
-		{ID: 2, Name: "04pt-nexus", ContainerName: "other"},        // already bound
-		{ID: 3, Name: "dup"}, {ID: 4, Name: "dup"},                 // ambiguous
-		{ID: 5, Name: "taken"},                                      // container bound elsewhere
+		{ID: 1, Name: "02qbittorrent"},                      // exact match
+		{ID: 2, Name: "04pt-nexus", ContainerName: "other"}, // already bound
+		{ID: 3, Name: "dup"}, {ID: 4, Name: "dup"},          // ambiguous
+		{ID: 5, Name: "taken"}, // container bound elsewhere
 		{ID: 6, Name: "owner", ContainerName: "taken"},
-		{ID: 7, Name: "nope"},                                       // no container
-		{ID: 8, Name: "  spaced  "},                                 // trimmed match
+		{ID: 7, Name: "nope"},       // no container
+		{ID: 8, Name: "  spaced  "}, // trimmed match
 	}
 	containers := []widgets.Container{
 		{Name: "02qbittorrent", State: "running"},

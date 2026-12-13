@@ -3,14 +3,40 @@ package api
 import (
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/liuziyi16/leopanel/internal/store"
 )
 
 // TestDeadLinksCheck: per-address aggregation (ok/down/invalid),
 // container-bound cards included, kinds/cardIds filters, manual run
 // allowed with the global health switch off.
 func TestDeadLinksCheck(t *testing.T) {
-	ts, cookie := testServer(t)
+	// Own server+store: the "Bad" card below carries addresses the
+	// API now rejects at write time (userinfo / ftp), so it is seeded
+	// directly as a legacy row to prove the checker still reports
+	// pre-existing invalid addresses instead of probing them.
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	ts := httptest.NewServer(New(st, nil, "/nonexistent/docker.sock").Handler())
+	t.Cleanup(ts.Close)
+	resp, err := http.Post(ts.URL+"/api/auth/setup", "application/json",
+		strings.NewReader(`{"password":"test-password"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	var cookie string
+	for _, c := range resp.Cookies() {
+		if c.Name == sessionCookie {
+			cookie = sessionCookie + "=" + c.Value
+		}
+	}
 	auth := map[string]string{"Cookie": cookie}
 
 	if code, _ := doReq(t, "POST", ts.URL+"/api/cards/deadlinks/check", `{}`, nil); code != 401 {
@@ -38,7 +64,15 @@ func TestDeadLinksCheck(t *testing.T) {
 	}
 	okCard := mkCard(`{"groupId":` + gid + `,"name":"OK","lanUrl":"` + upstream.URL + `/ok","wanUrl":"` + upstream.URL + `/boom"}`)
 	boundCard := mkCard(`{"groupId":` + gid + `,"name":"Bound","lanUrl":"http://127.0.0.1:1/","containerName":"nocodb","healthCheckOff":true}`)
-	badCard := mkCard(`{"groupId":` + gid + `,"name":"Bad","lanUrl":"http://user:pass@example.com/","customUrl":"ftp://example.com/x"}`)
+	gidNum, _ := strconv.ParseInt(gid, 10, 64)
+	badRow, err := st.CreateCard(store.Card{
+		GroupID: gidNum, Name: "Bad", Size: "1x2",
+		LanURL: "http://user:pass@example.com/", CustomURL: "ftp://example.com/x",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	badCard := map[string]any{"id": float64(badRow.ID)}
 	mkCard(`{"groupId":` + gid + `,"name":"NoURL"}`)
 
 	check := func(body string) map[string]any {

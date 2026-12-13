@@ -171,6 +171,9 @@ func (s *Server) handleCardsHealth(w http.ResponseWriter, r *http.Request) {
 	if s.healthCache == nil {
 		s.healthCache = map[int64]healthCacheEntry{}
 	}
+	if s.healthInflight == nil {
+		s.healthInflight = map[int64]bool{}
+	}
 	results := make(map[int64]cardHealth, len(jobs))
 	var stale []job
 	for _, j := range jobs {
@@ -182,13 +185,27 @@ func (s *Server) handleCardsHealth(w http.ResponseWriter, r *http.Request) {
 		} else {
 			results[j.card.ID] = cardHealth{CardID: j.card.ID, Status: "unknown"}
 		}
+		// Per-card singleflight: another request is already probing
+		// this card; serve the stale/unknown value instead of
+		// duplicating the probe.
+		if s.healthInflight[j.card.ID] {
+			continue
+		}
+		s.healthInflight[j.card.ID] = true
 		stale = append(stale, j)
 	}
 	s.healthMu.Unlock()
 
 	if len(stale) > 0 {
-		ctx, cancel := context.WithTimeout(r.Context(), healthBatchBudget)
-		defer cancel()
+		// Probes run detached from the request: a client disconnect
+		// must not cancel them into bogus "down" results that then
+		// sit in the cache for a minute. The handler still stops
+		// waiting when its own context ends; probes finish in the
+		// background and land in the cache for the next poll.
+		probeCtx, cancel := context.WithTimeout(
+			context.WithoutCancel(r.Context()), healthBatchBudget)
+		// No defer cancel: probes outlive an early handler return.
+		// cancel runs when the batch goroutine finishes.
 		sem := make(chan struct{}, healthConcurrency)
 		var wg sync.WaitGroup
 		done := make(chan struct{})
@@ -196,22 +213,31 @@ func (s *Server) handleCardsHealth(w http.ResponseWriter, r *http.Request) {
 			wg.Add(1)
 			go func(j job) {
 				defer wg.Done()
+				defer func() {
+					s.healthMu.Lock()
+					delete(s.healthInflight, j.card.ID)
+					s.healthMu.Unlock()
+				}()
 				select {
 				case sem <- struct{}{}:
 					defer func() { <-sem }()
-				case <-ctx.Done():
+				case <-probeCtx.Done():
 					return
 				}
-				h := s.probeCard(ctx, j.card.ID, j.url)
+				h := s.probeCard(probeCtx, j.card.ID, j.url)
+				if probeCtx.Err() != nil {
+					return // budget exhausted mid-probe: not a verdict
+				}
 				s.healthMu.Lock()
 				s.healthCache[j.card.ID] = healthCacheEntry{url: j.url.String(), health: h, at: s.now()}
 				s.healthMu.Unlock()
 			}(j)
 		}
-		go func() { wg.Wait(); close(done) }()
+		go func() { wg.Wait(); cancel(); close(done) }()
 		select {
 		case <-done:
-		case <-ctx.Done():
+		case <-r.Context().Done():
+		case <-probeCtx.Done():
 		}
 		// Re-read: probes that finished within the budget are fresh.
 		s.healthMu.Lock()

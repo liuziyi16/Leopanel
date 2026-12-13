@@ -4,7 +4,7 @@ import { api } from '../../api'
 import { errorText, toast } from '../../composables/useToast'
 import { serviceApi, type TrendingItem } from '../../service-api'
 import type { GithubRepo } from '../../types'
-import { formatDate, formatStars, relativeTime } from '../../utils'
+import { formatDate, formatStars, normalizeUrl, relativeTime } from '../../utils'
 import ConfirmDialog from '../ConfirmDialog.vue'
 import GithubTrendingModal from '../GithubTrendingModal.vue'
 
@@ -189,7 +189,7 @@ function toggleBody(key: string) {
           <div v-if="!repo.releases.length" class="faint small">暂无 Release 记录</div>
           <div v-for="rel in repo.releases" :key="rel.tag" class="release">
             <div class="release-head">
-              <a :href="rel.url" target="_blank" rel="noopener" class="mono rel-tag">
+              <a :href="normalizeUrl(rel.url) || undefined" target="_blank" rel="noopener" class="mono rel-tag">
                 {{ rel.tag }}
               </a>
               <span v-if="rel.prerelease" class="chip amber">预发布</span>
@@ -198,7 +198,7 @@ function toggleBody(key: string) {
               <span class="faint small">
                 {{ formatDate(rel.publishedAt) }} · {{ relativeTime(rel.publishedAt) }}
               </span>
-              <a :href="rel.url" target="_blank" rel="noopener" class="small">查看 ↗</a>
+              <a :href="normalizeUrl(rel.url) || undefined" target="_blank" rel="noopener" class="small">查看 ↗</a>
             </div>
             <template v-if="rel.body">
               <button class="btn btn-ghost btn-sm body-toggle" @click="toggleBody(repo.id + rel.tag)">
@@ -227,7 +227,7 @@ function toggleBody(key: string) {
         >
           <div class="trending-head">
             <a
-              :href="t.url"
+              :href="normalizeUrl(t.url) || undefined"
               target="_blank"
               rel="noopener"
               class="mono trending-name"

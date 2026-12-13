@@ -1,7 +1,6 @@
 // 待办模块类型 + API 封装（与 internal/api/todos.go 契约对应）。
-// api.ts 未导出底层 request，这里自带一份同口径 fetch；
-// 注意：401 不会触发 App 的登录过期跳转（整合时可把 request 导出后复用）。
-import { ApiError } from './api'
+// 复用 api.ts 的 request，401 统一跳登录页。
+import { request } from './api'
 
 export interface TodoList {
   id: number
@@ -76,36 +75,6 @@ export interface TodoSummary {
   myDayCount: number
   overdueCount: number
   items: TodoSummaryItem[]
-}
-
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  let res: Response
-  try {
-    res = await fetch(path, {
-      credentials: 'same-origin',
-      headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,
-      ...init,
-    })
-  } catch {
-    throw new ApiError(0, '网络请求失败，请检查连接')
-  }
-  const text = await res.text()
-  let data: unknown = null
-  if (text) {
-    try {
-      data = JSON.parse(text)
-    } catch {
-      data = null
-    }
-  }
-  if (!res.ok) {
-    const msg =
-      data && typeof data === 'object' && 'error' in data
-        ? String((data as { error: unknown }).error)
-        : `请求失败（${res.status}）`
-    throw new ApiError(res.status, msg)
-  }
-  return data as T
 }
 
 function post<T>(path: string, body?: unknown): Promise<T> {

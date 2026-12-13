@@ -42,6 +42,14 @@ func (c *Cache[T]) Set(key string, value T) {
 	c.entries[key] = cacheEntry[T]{value: value, expires: c.now().Add(c.ttl)}
 }
 
+// SetWithTTL stores value under key for ttl instead of the cache TTL
+// (e.g. a short negative-cache entry for a failed fetch).
+func (c *Cache[T]) SetWithTTL(key string, value T, ttl time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries[key] = cacheEntry[T]{value: value, expires: c.now().Add(ttl)}
+}
+
 // Clear drops every entry (config changed).
 func (c *Cache[T]) Clear() {
 	c.mu.Lock()

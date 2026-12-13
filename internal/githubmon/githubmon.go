@@ -35,6 +35,9 @@ type Client struct {
 
 	mu       sync.Mutex
 	trending map[string]*trendingEntry
+	// lastRefresh throttles manual RefreshAll (unauthenticated GitHub
+	// is 60 req/h; the button must not burn it). Guarded by mu.
+	lastRefresh time.Time
 }
 
 func New(st *store.Store) *Client {
@@ -79,8 +82,12 @@ func (c *Client) RefreshRepo(ctx context.Context, repo store.GithubRepo) {
 		return
 	}
 	snap.Releases = releases
-	if len(releases) > 0 {
-		latest := releases[0]
+	// "Latest" follows /releases/latest semantics: the newest stable
+	// release, not a prerelease that happens to be newer. Only when
+	// a repo has nothing but prereleases does the newest of those
+	// count, so prerelease-only projects still show something.
+	latest := pickLatestRelease(releases)
+	if latest != nil {
 		snap.LatestTag = latest.Tag
 		snap.LatestName = latest.Name
 		snap.LatestURL = latest.URL
@@ -89,8 +96,29 @@ func (c *Client) RefreshRepo(ctx context.Context, repo store.GithubRepo) {
 	c.st.SaveGithubSnapshot(snap)
 }
 
+func pickLatestRelease(releases []store.Release) *store.Release {
+	for i := range releases {
+		if !releases[i].Prerelease {
+			return &releases[i]
+		}
+	}
+	if len(releases) > 0 {
+		return &releases[0]
+	}
+	return nil
+}
+
 // RefreshAll polls every enabled repo with bounded concurrency.
+// Manual refreshes are throttled to one round per minute; the
+// 4-hourly poller is unaffected in practice.
 func (c *Client) RefreshAll(ctx context.Context) {
+	c.mu.Lock()
+	if !c.lastRefresh.IsZero() && c.nowTime().Sub(c.lastRefresh) < time.Minute {
+		c.mu.Unlock()
+		return
+	}
+	c.lastRefresh = c.nowTime()
+	c.mu.Unlock()
 	repos, err := c.st.ListGithubRepos()
 	if err != nil {
 		return
@@ -204,6 +232,7 @@ type trendingEntry struct {
 	fetchedAt   time.Time // last successful fetch
 	lastAttempt time.Time // last upstream attempt (rate-limit guard)
 	lastError   string
+	flight      chan struct{} // non-nil while a fetch for this key runs
 }
 
 const (
@@ -252,57 +281,94 @@ func (c *Client) TrendingQuery(ctx context.Context, period, language string, ref
 	}
 	language = SanitizeLanguage(language)
 	key := period + "|" + strings.ToLower(language)
-	now := c.nowTime()
 
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.trending == nil {
-		c.trending = map[string]*trendingEntry{}
-	}
-	entry := c.trending[key]
-	if entry == nil {
-		entry = &trendingEntry{}
-		c.trending[key] = entry
-	}
-	result := func() TrendingResult {
-		res := TrendingResult{
-			Items:    entry.items,
-			Period:   period,
-			Language: language,
+	for {
+		now := c.nowTime()
+		c.mu.Lock()
+		if c.trending == nil {
+			c.trending = map[string]*trendingEntry{}
 		}
-		if res.Items == nil {
-			res.Items = []TrendingRepo{}
+		entry := c.trending[key]
+		if entry == nil {
+			entry = &trendingEntry{}
+			c.trending[key] = entry
 		}
-		if !entry.fetchedAt.IsZero() {
-			res.UpdatedAt = entry.fetchedAt.UTC().Format(time.RFC3339)
+		result := func() TrendingResult {
+			res := TrendingResult{
+				Items:    entry.items,
+				Period:   period,
+				Language: language,
+			}
+			if res.Items == nil {
+				res.Items = []TrendingRepo{}
+			}
+			if !entry.fetchedAt.IsZero() {
+				res.UpdatedAt = entry.fetchedAt.UTC().Format(time.RFC3339)
+			}
+			return res
 		}
-		return res
-	}
-	fresh := entry.items != nil && now.Sub(entry.fetchedAt) < trendingCacheTTL
-	if fresh && !refresh {
-		return result()
-	}
-	if !entry.lastAttempt.IsZero() && now.Sub(entry.lastAttempt) < trendingMinFetchGap {
-		// Too soon for another upstream fetch: serve what we have.
-		res := result()
-		if !fresh && entry.lastError != "" {
-			res.Error = entry.lastError
+		fresh := entry.items != nil && now.Sub(entry.fetchedAt) < trendingCacheTTL
+		if fresh && !refresh {
+			res := result()
+			c.mu.Unlock()
+			return res
 		}
-		return res
-	}
+		if entry.flight != nil {
+			// Another goroutine is fetching this key: wait for it
+			// instead of holding the global lock across the network
+			// (which blocked every other period/language too).
+			flight := entry.flight
+			c.mu.Unlock()
+			select {
+			case <-flight:
+				refresh = false
+				continue
+			case <-ctx.Done():
+				c.mu.Lock()
+				res := result()
+				res.Error = ctx.Err().Error()
+				c.mu.Unlock()
+				return res
+			}
+		}
+		if !entry.lastAttempt.IsZero() && now.Sub(entry.lastAttempt) < trendingMinFetchGap {
+			// Too soon for another upstream fetch: serve what we have.
+			res := result()
+			if !fresh && entry.lastError != "" {
+				res.Error = entry.lastError
+			}
+			c.mu.Unlock()
+			return res
+		}
+		entry.lastAttempt = now
+		flight := make(chan struct{})
+		entry.flight = flight
+		c.mu.Unlock()
 
-	entry.lastAttempt = now
-	items, err := c.fetchTrending(ctx, days, language)
-	if err != nil {
-		entry.lastError = err.Error()
+		items, err := c.fetchTrending(ctx, days, language)
+
+		c.mu.Lock()
+		entry.flight = nil
+		if err != nil {
+			// A cancelled caller is not an upstream verdict: do not
+			// record it as the key's error for the next minute.
+			if ctx.Err() == nil {
+				entry.lastError = err.Error()
+			}
+			res := result()
+			res.Error = err.Error()
+			close(flight)
+			c.mu.Unlock()
+			return res
+		}
+		entry.items = items
+		entry.fetchedAt = c.nowTime()
+		entry.lastError = ""
 		res := result()
-		res.Error = entry.lastError
+		close(flight)
+		c.mu.Unlock()
 		return res
 	}
-	entry.items = items
-	entry.fetchedAt = c.nowTime()
-	entry.lastError = ""
-	return result()
 }
 
 func (c *Client) fetchTrending(ctx context.Context, days int, language string) ([]TrendingRepo, error) {

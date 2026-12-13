@@ -34,12 +34,15 @@ func (s *Server) handleCreateCert(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	domain := certs.NormalizeDomain(req.Domain)
+	domain, embeddedPort := certs.NormalizeDomainPort(req.Domain)
 	if domain == "" {
 		writeError(w, http.StatusBadRequest, "域名格式不正确")
 		return
 	}
 	port := req.Port
+	if port == 0 {
+		port = embeddedPort // host:port pasted in the domain field
+	}
 	if port == 0 {
 		port = 443
 	}
@@ -256,7 +259,6 @@ func (s *Server) handleUnblockPortContainer(w http.ResponseWriter, r *http.Reque
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "unblocked": name})
 }
-
 
 // Batch block/unblock for the ports console multi-select. Invalid
 // names fail the whole request so the UI never half-applies silently.

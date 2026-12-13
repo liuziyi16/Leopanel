@@ -54,9 +54,10 @@ func validateSiteTitle(v string) (string, error) {
 // validatePanelIcon checks an icon value + style pair shared by group
 // icons and the site logo, mirroring the card icon system:
 //   - style 'text': emoji / short text (≤16 runes)
-//   - style 'image'/'online': an image reference — a same-origin path
-//     (/api/card-icon/… upload, /api/iconify/icon?… Iconify) or an
-//     http(s) URL without userinfo
+//   - style 'image'/'online': an image reference — a same-origin
+//     upload/Iconify path (/api/card-icon/… or /api/iconify/… only;
+//     other panel paths such as /api/site-icon or /api/backup/… are
+//     not valid group/logo icons) or an http(s) URL without userinfo
 //   - style ”: inferred from the content, same rules as above
 //
 // It returns the normalized pair (empty icon clears the style too).
@@ -84,8 +85,10 @@ func validatePanelIcon(icon, style string) (string, string, error) {
 	}
 	// image / online (or inferred URL): must be a safe image reference.
 	if strings.HasPrefix(icon, "/") {
-		if strings.HasPrefix(icon, "//") || strings.ContainsAny(icon, "\\\r\n\x00") {
-			return "", "", errString("图标地址无效")
+		if (!strings.HasPrefix(icon, "/api/card-icon/") &&
+			!strings.HasPrefix(icon, "/api/iconify/")) || hasDotDotSegment(icon) ||
+			strings.ContainsAny(icon, "\\\r\n\x00 ") {
+			return "", "", errString("图标地址无效（站内图标须为 /api/card-icon/… 或 /api/iconify/…）")
 		}
 		return icon, style, nil
 	}

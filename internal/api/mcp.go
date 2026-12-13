@@ -106,12 +106,15 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, rpcErr(nil, rpcParseError, "Parse error"))
 		return
 	}
-	// Batch arrays were allowed in 2025-03-26; accept them for compat.
+	// Batch arrays were allowed in 2025-03-26; accept them for compat,
+	// capped so one request cannot fan out into unbounded tool calls.
+	const maxMCPBatch = 20
 	var reqs []rpcRequest
 	trimmed := strings.TrimSpace(string(raw))
 	if strings.HasPrefix(trimmed, "[") {
-		if err := json.Unmarshal(raw, &reqs); err != nil || len(reqs) == 0 {
-			writeJSON(w, http.StatusOK, rpcErr(nil, rpcInvalidRequest, "Invalid Request"))
+		if err := json.Unmarshal(raw, &reqs); err != nil || len(reqs) == 0 || len(reqs) > maxMCPBatch {
+			writeJSON(w, http.StatusOK, rpcErr(nil, rpcInvalidRequest,
+				"Invalid Request: batch must contain 1-20 requests"))
 			return
 		}
 	} else {
@@ -125,6 +128,9 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 
 	responses := []rpcResponse{}
 	for _, req := range reqs {
+		if r.Context().Err() != nil {
+			break // client went away: stop executing further calls
+		}
 		if resp, isNotification := s.dispatchRPC(r.Context(), tok, req); !isNotification {
 			responses = append(responses, resp)
 		}
@@ -143,6 +149,12 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) dispatchRPC(ctx context.Context, tok store.APIToken, req rpcRequest) (rpcResponse, bool) {
 	isNotification := len(req.ID) == 0
+	// Notifications (no id) must never execute anything: only
+	// notifications/* are accepted, and even those are no-ops here.
+	// A tools/call without an id is dropped, not run.
+	if isNotification {
+		return rpcResponse{}, true
+	}
 	if req.JSONRPC != "2.0" || req.Method == "" {
 		if isNotification {
 			return rpcResponse{}, true
@@ -163,12 +175,6 @@ func (s *Server) dispatchRPC(ctx context.Context, tok store.APIToken, req rpcReq
 		}
 		return rpcOK(req.ID, result), isNotification
 	default:
-		if strings.HasPrefix(req.Method, "notifications/") {
-			return rpcResponse{}, true
-		}
-		if isNotification {
-			return rpcResponse{}, true
-		}
 		return rpcErr(req.ID, rpcMethodNotFound, "Method not found: "+req.Method), false
 	}
 }
@@ -547,11 +553,14 @@ func (s *Server) mcpTools() []mcpTool {
 				if err := json.Unmarshal(args, &a); err != nil {
 					return nil, errors.New("参数无效: " + err.Error())
 				}
-				domain := certs.NormalizeDomain(a.Domain)
+				domain, embeddedPort := certs.NormalizeDomainPort(a.Domain)
 				if domain == "" {
 					return nil, errors.New("域名格式不正确")
 				}
 				port := a.Port
+				if port == 0 {
+					port = embeddedPort
+				}
 				if port == 0 {
 					port = 443
 				}

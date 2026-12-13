@@ -3,7 +3,20 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"strings"
 )
+
+// ErrContainerBound marks a container_name unique-index conflict:
+// the container is already bound to another card.
+var ErrContainerBound = errors.New("容器已绑定其他卡片")
+
+func wrapContainerConflict(err error) error {
+	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed") &&
+		strings.Contains(err.Error(), "container") {
+		return ErrContainerBound
+	}
+	return err
+}
 
 var ErrNotFound = errors.New("not found")
 
@@ -334,7 +347,7 @@ func (s *Store) CreateCard(c Card) (Card, error) {
 		c.ContainerName, c.Size, c.IconStyle, c.CustomURL, c.OpenMode,
 		boolInt(c.HealthCheckOff))
 	if err != nil {
-		return Card{}, err
+		return Card{}, wrapContainerConflict(err)
 	}
 	id, _ := res.LastInsertId()
 	return s.getCard(id)
@@ -353,7 +366,7 @@ func (s *Store) UpdateCard(c Card) (Card, error) {
 		c.ContainerName, c.Size, c.IconStyle, c.CustomURL, c.OpenMode,
 		boolInt(c.HealthCheckOff), c.ID)
 	if err != nil {
-		return Card{}, err
+		return Card{}, wrapContainerConflict(err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return Card{}, ErrNotFound
@@ -393,7 +406,8 @@ func (s *Store) ReorderCards(groupID int64, ids []int64) error {
 
 // DuplicateCard copies a card within its group, inserted directly after
 // the original (later cards in the group shift down one sort step).
-// The copy's name gets a " 副本" suffix; every other field is preserved.
+// The copy's name gets a " 副本" suffix; every other field is preserved
+// except the container binding (one container binds to one card).
 func (s *Store) DuplicateCard(id int64) (Card, error) {
 	orig, err := s.getCard(id)
 	if err != nil {
@@ -412,7 +426,7 @@ func (s *Store) DuplicateCard(id int64) (Card, error) {
 		container_name, size, icon_style, custom_url, open_mode, health_check_off)
 		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		orig.GroupID, orig.Name+" 副本", orig.Icon, orig.LanURL, orig.WanURL,
-		orig.Note, orig.Sort+1, orig.ContainerName, orig.Size, orig.IconStyle,
+		orig.Note, orig.Sort+1, "", orig.Size, orig.IconStyle,
 		orig.CustomURL, orig.OpenMode, boolInt(orig.HealthCheckOff))
 	if err != nil {
 		return Card{}, err
@@ -448,6 +462,27 @@ func (s *Store) CreateGroupsAndCards(items []GroupCards) (groupsCreated, cardsCr
 		Scan(&nextGroupSort); err != nil {
 		return 0, 0, err
 	}
+	// Container bindings are unique: a batch card whose container is
+	// already bound (existing card or earlier in this batch) is
+	// imported unbound instead of failing the whole transaction.
+	boundContainers := map[string]bool{}
+	rows, err := tx.Query(`SELECT container_name FROM cards WHERE TRIM(container_name) <> ''`)
+	if err != nil {
+		return 0, 0, err
+	}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return 0, 0, err
+		}
+		boundContainers[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, 0, err
+	}
+	rows.Close()
 	for _, item := range items {
 		groupID := item.Group.ID
 		if groupID == 0 {
@@ -469,6 +504,13 @@ func (s *Store) CreateGroupsAndCards(items []GroupCards) (groupsCreated, cardsCr
 			return 0, 0, err
 		}
 		for _, c := range item.Cards {
+			if c.ContainerName != "" {
+				if boundContainers[c.ContainerName] {
+					c.ContainerName = ""
+				} else {
+					boundContainers[c.ContainerName] = true
+				}
+			}
 			size := c.Size
 			if size == "" {
 				size = "1x2"
@@ -503,7 +545,9 @@ func (s *Store) BindCardsToContainers(bindings map[int64]string) ([]Card, error)
 	var ids []int64
 	for id, name := range bindings {
 		res, err := tx.Exec(`UPDATE cards SET container_name=?
-			WHERE id=? AND TRIM(container_name)=''`, name, id)
+			WHERE id=? AND TRIM(container_name)=''
+			  AND NOT EXISTS (SELECT 1 FROM cards WHERE container_name=? AND id<>?)`,
+			name, id, name, id)
 		if err != nil {
 			return nil, err
 		}

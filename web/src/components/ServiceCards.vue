@@ -11,11 +11,14 @@ import {
   type ServiceStatusCard,
   type ServiceType,
 } from '../service-api'
+import { ApiError } from '../api'
 import { normalizeUrl } from '../utils'
 import DownloaderDetailModal from './DownloaderDetailModal.vue'
 
 const cards = ref<ServiceStatusCard[]>([])
 let timer: number | undefined
+let disposed = false
+let loadInFlight = false
 
 /** 下载器速度采样（按集成 id 累积，保留最近 40 次轮询，供卡片 sparkline） */
 interface SpeedSample {
@@ -30,8 +33,11 @@ const detailCard = ref<ServiceStatusCard | null>(null)
 const hasDownloader = computed(() => cards.value.some((c) => isDownloaderType(c.type)))
 
 async function load() {
+  if (disposed || loadInFlight) return
+  loadInFlight = true
   try {
     const next = await serviceApi.serviceStatus()
+    if (disposed) return
     cards.value = next
     const acc = { ...samples.value }
     for (const card of next) {
@@ -44,29 +50,40 @@ async function load() {
       }
     }
     samples.value = acc
-  } catch {
-    // 拉取失败保留上次数据；从未拉到则整区隐藏
+  } catch (e) {
+    // 401 已统一跳登录，停轮询防静默重试；其他失败保留上次数据
+    if (e instanceof ApiError && e.status === 401) stopPolling()
+  } finally {
+    loadInFlight = false
   }
 }
 
+function stopPolling() {
+  disposed = true
+  if (timer) window.clearTimeout(timer)
+  timer = undefined
+}
+
 function schedule() {
+  if (disposed) return
   timer = window.setTimeout(async () => {
+    if (disposed) return
     if (!document.hidden) await load()
-    schedule()
+    if (!disposed) schedule()
   }, hasDownloader.value ? 10 * 1000 : 30 * 1000)
 }
 
 function onVisibility() {
-  if (!document.hidden) load()
+  if (!disposed && !document.hidden) void load()
 }
 
 onMounted(async () => {
   document.addEventListener('visibilitychange', onVisibility)
   await load() // 先拉一次再定轮询间隔（有下载器卡 10s / 否则 30s）
-  schedule()
+  if (!disposed) schedule()
 })
 onUnmounted(() => {
-  if (timer) window.clearTimeout(timer)
+  stopPolling()
   document.removeEventListener('visibilitychange', onVisibility)
 })
 
@@ -127,7 +144,7 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
     <div class="service-grid">
       <article
         v-for="card in cards"
-        :key="card.id"
+        :key="`${card.id}-${card.extra?.chunk ?? 0}`"
         class="service-card glass"
         :class="{ offline: !card.online, clickable: isClickable(card) }"
         :tabindex="isClickable(card) ? 0 : undefined"

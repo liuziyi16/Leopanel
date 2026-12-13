@@ -19,26 +19,26 @@ import (
 // reported (and skipped on create) so re-running the wizard is safe.
 
 type dockerWizardItem struct {
-	Name               string                  `json:"name"`
-	Image              string                  `json:"image"`
-	State              string                  `json:"state"`
-	Status             string                  `json:"status"`
-	Ports              []widgets.ContainerPort `json:"ports"`
-	WebURL             string                  `json:"webUrl"`
-	Icon               string                  `json:"icon"`
-	BoundCardID        int64                   `json:"boundCardId"`
-	BoundCardName      string                  `json:"boundCardName"`
+	Name          string                  `json:"name"`
+	Image         string                  `json:"image"`
+	State         string                  `json:"state"`
+	Status        string                  `json:"status"`
+	Ports         []widgets.ContainerPort `json:"ports"`
+	WebURL        string                  `json:"webUrl"`
+	Icon          string                  `json:"icon"`
+	BoundCardID   int64                   `json:"boundCardId"`
+	BoundCardName string                  `json:"boundCardName"`
 	// NameMatch*: an existing UNBOUND card whose name exactly equals
 	// this container — the wizard/autobind can bind it instead of
 	// creating a duplicate card.
-	NameMatchCardID   int64  `json:"nameMatchCardId"`
-	NameMatchCardName string `json:"nameMatchCardName"`
-	SuggestedName      string                  `json:"suggestedName"`
-	SuggestedIcon      string                  `json:"suggestedIcon"`
-	SuggestedIconStyle string                  `json:"suggestedIconStyle"`
-	LanURL             string                  `json:"lanUrl"`
-	WanURL             string                  `json:"wanUrl"`
-	CustomURL          string                  `json:"customUrl"`
+	NameMatchCardID    int64  `json:"nameMatchCardId"`
+	NameMatchCardName  string `json:"nameMatchCardName"`
+	SuggestedName      string `json:"suggestedName"`
+	SuggestedIcon      string `json:"suggestedIcon"`
+	SuggestedIconStyle string `json:"suggestedIconStyle"`
+	LanURL             string `json:"lanUrl"`
+	WanURL             string `json:"wanUrl"`
+	CustomURL          string `json:"customUrl"`
 }
 
 // requestHostname is the hostname part of the request Host header
@@ -223,7 +223,10 @@ type dockerWizardSkipped struct {
 
 // handleDockerWizardCreate: POST /api/docker/wizard/create — batch
 // create container-bound cards. Bound / duplicated / invalid items
-// are skipped with a reason instead of failing the whole batch.
+// are skipped with a reason instead of failing the whole batch. A
+// requested new group is only created once at least one item is
+// known to be creatable, so an all-skipped batch leaves no orphan
+// empty group behind.
 func (s *Server) handleDockerWizardCreate(w http.ResponseWriter, r *http.Request) {
 	var req dockerWizardCreateRequest
 	if !decodeJSON(w, r, &req) {
@@ -243,15 +246,9 @@ func (s *Server) handleDockerWizardCreate(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	newGroupName := strings.TrimSpace(req.NewGroupName)
 	var group store.Group
-	if newName := strings.TrimSpace(req.NewGroupName); newName != "" {
-		created, err := s.st.CreateGroup(newName, "", "", false, "card")
-		if err != nil {
-			storeError(w, err)
-			return
-		}
-		group = created
-	} else {
+	if newGroupName == "" {
 		if req.GroupID <= 0 {
 			writeError(w, http.StatusBadRequest, "groupId 无效（或填写 newGroupName 新建分组）")
 			return
@@ -284,9 +281,10 @@ func (s *Server) handleDockerWizardCreate(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	created := []store.Card{}
+	// First pass: decide skips and validate, without writing anything.
 	skipped := []dockerWizardSkipped{}
 	seen := map[string]bool{}
+	var pending []store.Card
 	for _, item := range req.Items {
 		containerName := strings.TrimSpace(item.ContainerName)
 		skip := func(reason string) {
@@ -310,8 +308,12 @@ func (s *Server) handleDockerWizardCreate(w http.ResponseWriter, r *http.Request
 			skip(fmt.Sprintf("已有同名卡片「%s」，请回首页一键绑定", card.Name))
 			continue
 		}
+		groupID := group.ID
+		if groupID == 0 {
+			groupID = 1 // placeholder until the new group exists
+		}
 		card, err := validateCardInput(cardRequest{
-			GroupID:       group.ID,
+			GroupID:       groupID,
 			Name:          item.Name,
 			Icon:          item.Icon,
 			LanURL:        item.LanURL,
@@ -326,13 +328,44 @@ func (s *Server) handleDockerWizardCreate(w http.ResponseWriter, r *http.Request
 			skip(err.Error())
 			continue
 		}
-		newCard, err := s.st.CreateCard(card)
-		if err != nil {
-			skip(err.Error())
-			continue
+		pending = append(pending, card)
+	}
+
+	created := []store.Card{}
+	if len(pending) > 0 {
+		createdGroup := false
+		if newGroupName != "" {
+			createdGroupRow, err := s.st.CreateGroup(newGroupName, "", "", false, "card")
+			if err != nil {
+				storeError(w, err)
+				return
+			}
+			group = createdGroupRow
+			createdGroup = true
 		}
-		created = append(created, newCard)
-		bound[containerName] = newCard
+		for _, card := range pending {
+			card.GroupID = group.ID
+			newCard, err := s.st.CreateCard(card)
+			if err != nil {
+				// Unique-index conflict = bound concurrently.
+				reason := err.Error()
+				if strings.Contains(reason, "UNIQUE") || strings.Contains(reason, "已绑定") {
+					reason = "容器已绑定其他卡片"
+				}
+				skipped = append(skipped, dockerWizardSkipped{
+					ContainerName: card.ContainerName, Reason: reason})
+				continue
+			}
+			created = append(created, newCard)
+		}
+		if createdGroup && len(created) == 0 {
+			// Every insert lost a race: remove the just-created
+			// group rather than leaving an orphan.
+			_ = s.st.DeleteGroup(group.ID)
+			group = store.Group{Name: newGroupName, DisplayMode: "card"}
+		}
+	} else if newGroupName != "" {
+		group = store.Group{Name: newGroupName, DisplayMode: "card"}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"created": created,
@@ -340,7 +373,6 @@ func (s *Server) handleDockerWizardCreate(w http.ResponseWriter, r *http.Request
 		"group":   group,
 	})
 }
-
 
 // --- auto-bind same-name cards ---
 //

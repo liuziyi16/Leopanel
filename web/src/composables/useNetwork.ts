@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 import { api } from '../api'
 import type { NetworkMode } from '../types'
+import { storageGet, storageRemove, storageSet } from '../utils'
 
 const STORAGE_KEY = 'leopanel-network-mode'
 
@@ -9,7 +10,7 @@ const clientIp = ref('')
 const manual = ref<NetworkMode | null>(readManual())
 
 function readManual(): NetworkMode | null {
-  const v = localStorage.getItem(STORAGE_KEY)
+  const v = storageGet(STORAGE_KEY)
   return v === 'lan' || v === 'wan' ? v : null
 }
 
@@ -30,8 +31,8 @@ export async function initNetwork() {
 /** 手动切换；传 null 回到跟随自动检测 */
 export function setNetworkMode(m: NetworkMode | null) {
   manual.value = m
-  if (m) localStorage.setItem(STORAGE_KEY, m)
-  else localStorage.removeItem(STORAGE_KEY)
+  if (m) storageSet(STORAGE_KEY, m)
+  else storageRemove(STORAGE_KEY)
 }
 
 export function useNetwork() {

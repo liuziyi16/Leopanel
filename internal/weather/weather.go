@@ -7,7 +7,10 @@ package weather
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -93,7 +96,7 @@ func (s *Service) Get(ctx context.Context, cfg Config) (*Result, error) {
 	if cfg.Provider == "" {
 		cfg.Provider = "openmeteo"
 	}
-	key := cfg.Provider + "|" + cfg.City + "|" + cfg.QweatherHost
+	key := weatherCacheKey(cfg)
 	s.mu.Lock()
 	if e, ok := s.cache[key]; ok && time.Now().Before(e.expires) {
 		s.mu.Unlock()
@@ -119,10 +122,12 @@ func (s *Service) Get(ctx context.Context, cfg Config) (*Result, error) {
 	default:
 		result, err = s.fetchOpenMeteo(ctx, cfg.City)
 	}
+	fellBack := false
 	if err != nil && cfg.Provider != "openmeteo" {
 		// Graceful degradation: Open-Meteo needs no key.
 		if fallback, ferr := s.fetchOpenMeteo(ctx, cfg.City); ferr == nil {
 			result, err = fallback, nil
+			fellBack = true
 		} else {
 			err = fmt.Errorf("%s 失败 (%v)，Open-Meteo 回落也失败 (%v)", cfg.Provider, err, ferr)
 		}
@@ -137,16 +142,37 @@ func (s *Service) Get(ctx context.Context, cfg Config) (*Result, error) {
 		result.Hourly = []Hourly{}
 	}
 	result.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	// Fallback results get a short TTL so the configured provider is
+	// retried soon instead of being masked for the full 10 minutes.
+	ttl := 10 * time.Minute
+	if fellBack {
+		ttl = time.Minute
+	}
 	s.mu.Lock()
-	s.cache[key] = cacheEntry{result: result, expires: time.Now().Add(10 * time.Minute)}
+	s.cache[key] = cacheEntry{result: result, expires: time.Now().Add(ttl)}
 	s.mu.Unlock()
 	return result, nil
+}
+
+// getJSON fetches and decodes one upstream response. Errors are
+// sanitized before returning: Gaode carries its API key in the query
+// string, and a raw *url.Error (or a request-construction error)
+// embeds the full URL — these errors surface verbatim in
+// /api/weather and the MCP weather tool, so the URL must never ride
+// along. The inner transport error (host:port at most) is safe.
+// weatherCacheKey includes a hash of the provider key: rotating or
+// fixing a key must not keep serving results fetched (or fallen
+// back) under the old one for the rest of the TTL.
+func weatherCacheKey(cfg Config) string {
+	keySum := sha256.Sum256([]byte(cfg.GaodeKey + "|" + cfg.QweatherKey))
+	return cfg.Provider + "|" + cfg.City + "|" + cfg.QweatherHost + "|" +
+		hex.EncodeToString(keySum[:8])
 }
 
 func (s *Service) getJSON(ctx context.Context, rawURL string, headers map[string]string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return err
+		return fmt.Errorf("上游请求地址无效")
 	}
 	req.Header.Set("User-Agent", "Leopanel/0.1")
 	for k, v := range headers {
@@ -154,7 +180,7 @@ func (s *Service) getJSON(ctx context.Context, rawURL string, headers map[string
 	}
 	resp, err := s.http.Do(req)
 	if err != nil {
-		return err
+		return friendlyNetError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -162,6 +188,27 @@ func (s *Service) getJSON(ctx context.Context, rawURL string, headers map[string
 		return fmt.Errorf("上游返回 %d", resp.StatusCode)
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(out)
+}
+
+// friendlyNetError renders a transport failure without the request
+// URL (see getJSON).
+func friendlyNetError(err error) error {
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "timeout") || strings.Contains(msg, "deadline exceeded"):
+		return fmt.Errorf("连接超时")
+	case strings.Contains(msg, "connection refused"):
+		return fmt.Errorf("连接被拒绝")
+	case strings.Contains(msg, "no such host"):
+		return fmt.Errorf("域名解析失败")
+	case strings.Contains(msg, "certificate"):
+		return fmt.Errorf("TLS 证书校验失败")
+	}
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return fmt.Errorf("连接失败: %v", ue.Err)
+	}
+	return fmt.Errorf("连接失败")
 }
 
 // --- Open-Meteo ---

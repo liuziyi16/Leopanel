@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { normalizeUrl } from '../utils'
 
 /**
  * 页内小窗口：iframe 打开卡片地址。标题栏可拖动、右下角可缩放；
@@ -9,6 +10,19 @@ import { onMounted, onUnmounted, reactive, ref } from 'vue'
 const props = defineProps<{ name: string; url: string }>()
 const emit = defineEmits<{ close: [] }>()
 
+/** 仅 http/https 可进 iframe / 新标签（协议白名单） */
+const safeUrl = computed(() => normalizeUrl(props.url))
+const sandbox = computed(() => {
+  let sameOrigin = false
+  try {
+    sameOrigin = !!safeUrl.value && new URL(safeUrl.value).origin === window.location.origin
+  } catch { /* ignore */ }
+  // 与面板同源时去掉 allow-same-origin，防嵌入页脚本摘掉 sandbox/触达父页；
+  // 自托管服务（不同端口=不同源）保留，登录态/存储照常
+  return sameOrigin
+    ? 'allow-scripts allow-forms allow-popups allow-downloads'
+    : 'allow-scripts allow-same-origin allow-forms allow-popups allow-downloads'
+})
 const frameKey = ref(0)
 const loaded = ref(false)
 
@@ -57,7 +71,7 @@ function refresh() {
   frameKey.value += 1
 }
 function openInNewTab() {
-  window.open(props.url, '_blank', 'noopener')
+  if (safeUrl.value) window.open(safeUrl.value, '_blank', 'noopener')
 }
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Escape') emit('close')
@@ -91,13 +105,18 @@ onUnmounted(() => {
         </div>
         <div class="card-window-body">
           <div v-if="!loaded" class="card-window-loading"><span class="spinner" /> 加载中…</div>
+          <!-- sandbox 最小集：自托管服务需要脚本/同源存储/表单/弹窗/下载；
+               不给 allow-top-navigation，防嵌入页劫持面板跳转 -->
           <iframe
+            v-if="safeUrl"
             :key="frameKey"
-            :src="url"
+            :src="safeUrl"
             :title="name"
+            :sandbox="sandbox"
             referrerpolicy="no-referrer"
             @load="loaded = true"
           />
+          <div v-else class="card-window-loading">地址协议不受支持（仅 http/https）</div>
         </div>
         <div class="card-window-foot">
           <span>若页面空白，该站点可能禁止页内嵌入。</span>

@@ -75,6 +75,9 @@ func (s *Store) EnsureWidgetTables() error {
 	if _, err := s.db.Exec(widgetSchema); err != nil {
 		return err
 	}
+	if err := addMissingColumns(s.db, "widget_instances"); err != nil {
+		return err
+	}
 	seeded, err := s.Meta("widgets_seeded")
 	if err != nil {
 		return err
@@ -318,9 +321,14 @@ func (s *Store) WidgetTodoSummary(now time.Time) (TodoSummaryData, error) {
 // table exists at all) the widget reports configured=false. Value is the
 // parsed JSON payload when it parses, else the raw string.
 type MagpieCacheData struct {
-	Configured bool                        `json:"configured"`
-	FetchedAt  string                      `json:"fetchedAt"`
-	Entries    map[string]MagpieCacheEntry `json:"entries"`
+	Configured bool   `json:"configured"`
+	FetchedAt  string `json:"fetchedAt"`
+	// Stale: the newest snapshot is older than the usage cache TTL
+	// would allow, i.e. nobody has refreshed it recently (console
+	// tab not opened / magpie down) — the widget should say so
+	// instead of presenting old numbers as current.
+	Stale   bool                        `json:"stale"`
+	Entries map[string]MagpieCacheEntry `json:"entries"`
 }
 
 type MagpieCacheEntry struct {
@@ -356,5 +364,11 @@ func (s *Store) WidgetMagpieCache() (MagpieCacheData, error) {
 		return out, err
 	}
 	out.Configured = len(out.Entries) > 0
+	if out.Configured {
+		if fetched, err := time.Parse(time.RFC3339, out.FetchedAt); err != nil ||
+			time.Since(fetched) > 15*time.Minute {
+			out.Stale = true
+		}
+	}
 	return out, nil
 }

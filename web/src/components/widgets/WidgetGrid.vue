@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { ApiError } from '../../api'
 import { errorText, toast } from '../../composables/useToast'
 import {
   widgetApi,
@@ -40,6 +41,9 @@ const visibleInstances = computed(() =>
 const dataById = ref<Record<number, WidgetData>>({})
 const fetchingIds = ref<Record<number, boolean>>({})
 const timers = new Map<number, number>()
+let disposed = false
+/** 每实例取数序号：force 刷新可超越在途轮询，旧响应丢弃 */
+const fetchSeq = new Map<number, number>()
 
 function refreshSecOf(inst: WidgetInstance): number {
   const param = Number(inst.params.refreshSec)
@@ -50,10 +54,21 @@ function refreshSecOf(inst: WidgetInstance): number {
 }
 
 async function fetchData(inst: WidgetInstance, force = false) {
+  if (disposed) return
+  if (fetchingIds.value[inst.id] && !force) return // per-id 在途守卫
+  const seq = (fetchSeq.get(inst.id) ?? 0) + 1
+  fetchSeq.set(inst.id, seq)
   fetchingIds.value[inst.id] = true
   try {
-    dataById.value[inst.id] = await widgetApi.data(inst.id, force)
+    const data = await widgetApi.data(inst.id, force)
+    if (disposed || fetchSeq.get(inst.id) !== seq) return
+    dataById.value[inst.id] = data
   } catch (e) {
+    if (disposed || fetchSeq.get(inst.id) !== seq) return
+    if (e instanceof ApiError && e.status === 401) {
+      stopAllPolling() // 已统一跳登录，停静默轮询
+      return
+    }
     if (!dataById.value[inst.id]) {
       dataById.value[inst.id] = {
         ok: false,
@@ -63,18 +78,26 @@ async function fetchData(inst: WidgetInstance, force = false) {
       }
     }
   } finally {
-    fetchingIds.value[inst.id] = false
+    if (fetchSeq.get(inst.id) === seq) fetchingIds.value[inst.id] = false
   }
 }
 
+function stopAllPolling() {
+  disposed = true
+  for (const id of [...timers.keys()]) clearTimer(id)
+}
+
 function schedule(inst: WidgetInstance) {
+  if (disposed) return
   clearTimer(inst.id)
   const timer = window.setTimeout(async () => {
+    if (disposed) return
     if (document.hidden) {
       schedule(inst)
       return
     }
     await fetchData(inst)
+    if (disposed) return
     // 实例可能已被删除/停用
     const current = instances.value.find((i) => i.id === inst.id)
     if (current?.enabled) schedule(current)
@@ -92,6 +115,7 @@ function clearTimer(id: number) {
 
 /** 让轮询集合与当前启用的实例保持一致；新实例立即取一次数 */
 function syncPolling() {
+  if (disposed) return
   const enabledIds = new Set(instances.value.filter((i) => i.enabled).map((i) => i.id))
   for (const id of [...timers.keys()]) {
     if (!enabledIds.has(id)) clearTimer(id)
@@ -103,22 +127,21 @@ function syncPolling() {
   }
 }
 
-onUnmounted(() => {
-  for (const id of [...timers.keys()]) clearTimer(id)
-})
+onUnmounted(stopAllPolling)
 
 async function load() {
   loading.value = true
   loadError.value = ''
   try {
     const [cat, inst] = await Promise.all([widgetApi.catalog(), widgetApi.instances()])
+    if (disposed) return
     catalog.value = cat
     instances.value = [...inst].sort((a, b) => a.sort - b.sort)
     syncPolling()
   } catch (e) {
-    loadError.value = errorText(e)
+    if (!disposed) loadError.value = errorText(e)
   } finally {
-    loading.value = false
+    if (!disposed) loading.value = false
   }
 }
 onMounted(load)
@@ -133,9 +156,10 @@ const controlEpoch = ref(0) // 变化时重挂 Docker 卡片以重读开关状�
 const pendingEnableControl = ref(false)
 onMounted(async () => {
   try {
-    controlEnabled.value = await widgetApi.getContainerControl()
+    const enabled = await widgetApi.getContainerControl()
+    if (!disposed) controlEnabled.value = enabled
   } catch {
-    controlEnabled.value = false
+    if (!disposed) controlEnabled.value = false
   }
 })
 

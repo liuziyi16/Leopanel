@@ -16,28 +16,54 @@ import (
 	"github.com/liuziyi16/leopanel/internal/store"
 )
 
-var hostnameRe = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)+$`)
+var hostnameRe = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*$`)
 
-// NormalizeDomain accepts a bare domain or a pasted URL and returns the
-// hostname. Returns "" when it does not look like a hostname.
-func NormalizeDomain(input string) string {
+// NormalizeDomainPort accepts a bare domain, host:port, or a pasted
+// URL and returns the hostname plus the explicit port (0 when none
+// was given, so callers can apply their own default / explicit port
+// field). Single-label intranet names (nas, ds923plus) are valid —
+// monitoring a LAN service's cert is a primary use case. Returns
+// ("", 0) when the input does not look like a hostname.
+func NormalizeDomainPort(input string) (string, int) {
 	d := strings.TrimSpace(strings.ToLower(input))
 	d = strings.TrimPrefix(d, "https://")
 	d = strings.TrimPrefix(d, "http://")
 	if i := strings.IndexAny(d, "/?#"); i >= 0 {
 		d = d[:i]
 	}
-	if host, _, err := net.SplitHostPort(d); err == nil {
-		d = host
+	if at := strings.LastIndex(d, "@"); at >= 0 {
+		d = d[at+1:] // strip any userinfo from a pasted URL
+	}
+	port := 0
+	if host, portText, err := net.SplitHostPort(d); err == nil {
+		p, err := strconv.Atoi(portText)
+		if err != nil || p < 1 || p > 65535 {
+			return "", 0
+		}
+		d, port = host, p
 	}
 	d = strings.TrimSuffix(d, ".")
-	if d == "localhost" {
-		return d
+	d = strings.Trim(d, "[]") // IPv6 literal brackets
+	if ip := net.ParseIP(d); ip != nil {
+		return d, port
 	}
 	if !hostnameRe.MatchString(d) {
+		return "", 0
+	}
+	return d, port
+}
+
+// NormalizeDomain is NormalizeDomainPort keeping an explicit port as
+// "host:port" instead of silently dropping it.
+func NormalizeDomain(input string) string {
+	host, port := NormalizeDomainPort(input)
+	if host == "" {
 		return ""
 	}
-	return d
+	if port != 0 {
+		return net.JoinHostPort(host, strconv.Itoa(port))
+	}
+	return host
 }
 
 // Check dials domain:port and returns a snapshot ready for

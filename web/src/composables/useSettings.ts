@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 import { api } from '../api'
 import type { CardIconStyle, LayoutDensity, Settings, SettingsInput } from '../types'
+import { storageGet, storageRemove, storageSet } from '../utils'
 
 /**
  * 全局设置单例：App 登录后加载一次，首页（打开方式/搜索引擎）与
@@ -55,11 +56,7 @@ export function applyAccentColor(color: string) {
   if (!/^#[0-9a-f]{6}$/.test(v)) {
     root.style.removeProperty('--accent')
     root.style.removeProperty('--accent-soft')
-    try {
-      localStorage.removeItem(ACCENT_STORAGE_KEY)
-    } catch {
-      // 隐私模式等场景忽略
-    }
+    storageRemove(ACCENT_STORAGE_KEY)
     return
   }
   const r = parseInt(v.slice(1, 3), 16)
@@ -67,19 +64,11 @@ export function applyAccentColor(color: string) {
   const b = parseInt(v.slice(5, 7), 16)
   root.style.setProperty('--accent', v)
   root.style.setProperty('--accent-soft', `rgba(${r}, ${g}, ${b}, 0.14)`)
-  try {
-    localStorage.setItem(ACCENT_STORAGE_KEY, v)
-  } catch {
-    // 同上
-  }
+  storageSet(ACCENT_STORAGE_KEY, v)
 }
 
-try {
-  const cachedAccent = localStorage.getItem(ACCENT_STORAGE_KEY)
-  if (cachedAccent) applyAccentColor(cachedAccent)
-} catch {
-  // 同上
-}
+const cachedAccent = storageGet(ACCENT_STORAGE_KEY)
+if (cachedAccent) applyAccentColor(cachedAccent)
 
 /* ---------- 站点品牌（标题/Logo） ----------
  * 登录前由 /api/auth/status 下发，登录后由 settings 同步；
@@ -198,16 +187,8 @@ const DENSITIES: LayoutDensity[] = ['loose', 'standard', 'compact']
 export function applyLayoutDensity(density: LayoutDensity) {
   const v: LayoutDensity = DENSITIES.includes(density) ? density : 'standard'
   document.documentElement.dataset.density = v
-  try {
-    localStorage.setItem(DENSITY_STORAGE_KEY, v)
-  } catch {
-    // 隐私模式等场景忽略
-  }
+  storageSet(DENSITY_STORAGE_KEY, v)
 }
 
-try {
-  const cachedDensity = localStorage.getItem(DENSITY_STORAGE_KEY) as LayoutDensity | null
-  if (cachedDensity && DENSITIES.includes(cachedDensity)) applyLayoutDensity(cachedDensity)
-} catch {
-  // 同上
-}
+const cachedDensity = storageGet(DENSITY_STORAGE_KEY) as LayoutDensity | null
+if (cachedDensity && DENSITIES.includes(cachedDensity)) applyLayoutDensity(cachedDensity)

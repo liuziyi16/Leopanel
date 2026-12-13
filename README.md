@@ -55,7 +55,7 @@ docker compose up -d --build
 |---|---|---|
 | `LEOPANEL_PORT` | `3003` | 监听端口 |
 | `LEOPANEL_DATA_DIR` | `./data`（容器内 `/data`） | 数据目录 |
-| `LEOPANEL_MASTER_KEY` | 空 | 主密钥（base64 32 字节或任意口令）；未设置时凭据保存禁用，配置页会提示。换/丢密钥 = 已存凭据需重新填写 |
+| `LEOPANEL_MASTER_KEY` | 空 | 主密钥：推荐 base64 32 字节随机值（如上 `openssl rand -base64 32`）；也可填口令（建议 ≥16 位，经 scrypt 派生，旧版 SHA-256 派生的已存凭据仍可解密、下次保存凭据时自动升级）。未设置时凭据保存禁用，配置页会提示。换/丢密钥 = 已存凭据需重新填写 |
 | `DOCKER_SOCKET` | `/var/run/docker.sock` | Docker API socket 路径 |
 | `TZ` | `Asia/Shanghai` | 时区 |
 

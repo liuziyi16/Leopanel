@@ -101,19 +101,27 @@ function cardStep(): number {
   return card.offsetWidth + gap
 }
 
+/** 同屏可见卡数：1x1 一张，2x 尺寸两张；圆点按可达的起始位（页）计 */
+const visibleCount = computed(() => (props.instance.size === '1x1' ? 1 : 2))
+const pageCount = computed(() =>
+  Math.max(0, tokenCards.value.length - visibleCount.value + 1),
+)
+function clampIdx(idx: number): number {
+  return Math.max(0, Math.min(Math.max(0, pageCount.value - 1), idx))
+}
+
 function onScroll() {
   const el = strip.value
   const step = cardStep()
   if (!el || !step) return
-  const idx = Math.round(el.scrollLeft / step)
-  activeIdx.value = Math.max(0, Math.min(tokenCards.value.length - 1, idx))
+  activeIdx.value = clampIdx(Math.round(el.scrollLeft / step))
 }
 
 function goTo(idx: number) {
   const el = strip.value
   const step = cardStep()
   if (!el || !step) return
-  el.scrollTo({ left: idx * step, behavior: 'smooth' })
+  el.scrollTo({ left: clampIdx(idx) * step, behavior: 'smooth' })
 }
 
 /* 鼠标拖拽滑动（触摸走原生滚动） */
@@ -159,10 +167,16 @@ function onWheel(e: WheelEvent) {
   }
 }
 
-watch(tokenCards, () => {
-  activeIdx.value = 0
-  if (strip.value) strip.value.scrollLeft = 0
-})
+// 轮询刷新（数值变化、key 集不变）不重置位置；仅 key 集变化时钳制到可达范围
+watch(
+  () => tokenCards.value.map((c) => c.key).join(','),
+  (keys, prevKeys) => {
+    if (keys === prevKeys) return
+    activeIdx.value = clampIdx(activeIdx.value)
+    const step = cardStep()
+    if (strip.value && step) strip.value.scrollLeft = activeIdx.value * step
+  },
+)
 onBeforeUnmount(endDrag)
 </script>
 
@@ -225,13 +239,13 @@ onBeforeUnmount(endDrag)
           <div class="strip-nav">
             <div class="dots" role="tablist" aria-label="用量时间窗">
               <button
-                v-for="(card, i) in tokenCards"
-                :key="card.key"
+                v-for="i in pageCount"
+                :key="tokenCards[i - 1]?.key ?? i"
                 type="button"
                 class="dot-btn"
-                :class="{ active: i === activeIdx }"
-                :aria-label="card.label"
-                @click="goTo(i)"
+                :class="{ active: i - 1 === activeIdx }"
+                :aria-label="tokenCards[i - 1]?.label"
+                @click="goTo(i - 1)"
               />
             </div>
             <span class="foot faint small">

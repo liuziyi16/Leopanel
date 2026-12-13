@@ -165,9 +165,9 @@ func TestGroupPartialUpdateAndCardValidation(t *testing.T) {
 	code, out = doReq(t, "POST", ts.URL+"/api/cards",
 		`{"groupId":1,"name":"NocoDB","lanUrl":"http://192.168.1.10:8090",
 		  "containerName":"nocodb","size":"2x2","iconStyle":"image",
-		  "customUrl":"/api/card-icon/abc.png"}`, hdr)
+		  "customUrl":"https://example.com/nocodb"}`, hdr)
 	if code != 200 || out["containerName"] != "nocodb" || out["size"] != "2x2" ||
-		out["iconStyle"] != "image" || out["customUrl"] != "/api/card-icon/abc.png" {
+		out["iconStyle"] != "image" || out["customUrl"] != "https://example.com/nocodb" {
 		t.Fatalf("create card: %d %v", code, out)
 	}
 	// Defaults: size 1x2, empty extras.

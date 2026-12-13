@@ -34,6 +34,7 @@ import type {
   LayoutDensity,
   SearchEngine,
   Settings,
+  SettingsInput,
   ThemeMode,
   TokenScope,
   WallpaperRefresh,
@@ -123,19 +124,49 @@ onMounted(() => {
   loadServices()
 })
 
-/** 主题即时生效，并立即存后端（用已加载的设置快照，避免把未保存的其他改动一并提交） */
-async function onThemeChange(theme: ThemeMode) {
-  form.theme = theme
-  setTheme(theme)
-  const s = loaded.value
-  if (!s) return
-  try {
-    const updated = await api.putSettings({ ...settingsToInput(s), theme })
-    loaded.value = updated
-    setPanelSettings(updated)
-  } catch (e) {
-    toast.error(`主题保存失败：${errorText(e)}`)
+/* ---------- 即时保存串行队列 ----------
+ * 主题/强调色/健康开关/密度/周起始点击即存：串行排队防并发覆盖，
+ * 响应仅在仍是最新一次时回写 form+全局应用（旧响应只更新 confirmed 基线，
+ * 供下一次排队保存作底）；失败且仍是最新时回滚 form+已应用+localStorage。 */
+let instantSeq = 0
+let instantQueue: Promise<void> = Promise.resolve()
+
+function syncInstantForm(s: Settings) {
+  form.theme = s.theme
+  form.accentColor = s.accentColor ?? ''
+  form.cardHealthCheck = s.cardHealthCheck ?? true
+  form.layoutDensity = s.layoutDensity ?? 'standard'
+  form.calendarWeekStart = s.calendarWeekStart ?? 'monday'
+}
+function applyInstantApplied(s: Settings) {
+  setTheme(s.theme) // 含 localStorage
+  applyAccentColor(s.accentColor ?? '') // 含 localStorage
+  applyLayoutDensity(s.layoutDensity ?? 'standard') // 含 localStorage
+  setPanelSettings(s)
+}
+
+function enqueueInstantSave(patch: Partial<SettingsInput>, label: string): Promise<void> {
+  const seq = ++instantSeq
+  const run = async () => {
+    const base = loaded.value
+    if (!base) return
+    try {
+      const updated = await api.putSettings({ ...settingsToInput(base), ...patch })
+      loaded.value = updated
+      if (seq === instantSeq) {
+        syncInstantForm(updated)
+        applyInstantApplied(updated)
+      }
+    } catch (e) {
+      if (seq === instantSeq && loaded.value) {
+        syncInstantForm(loaded.value)
+        applyInstantApplied(loaded.value)
+      }
+      toast.error(`${label}保存失败：${errorText(e)}`)
+    }
   }
+  instantQueue = instantQueue.then(run, run)
+  return instantQueue
 }
 
 const accentPresets: { value: string; label: string }[] = [
@@ -149,83 +180,56 @@ const accentPresets: { value: string; label: string }[] = [
   { value: '#65a30d', label: '草绿' },
 ]
 
-/** 强调色即时生效并立即存后端（同主题的做法） */
-async function onAccentChange(color: string) {
-  form.accentColor = color
-  applyAccentColor(color)
-  const s = loaded.value
-  if (!s) return
-  try {
-    const updated = await api.putSettings({ ...settingsToInput(s), accentColor: color })
-    loaded.value = updated
-    setPanelSettings(updated)
-  } catch (e) {
-    toast.error(`强调色保存失败：${errorText(e)}`)
-  }
-}
-
-/** 健康状态点全局开关：即时存后端 */
-async function onCardHealthCheckChange(enabled: boolean) {
-  form.cardHealthCheck = enabled
-  const s = loaded.value
-  if (!s) return
-  try {
-    const updated = await api.putSettings({
-      ...settingsToInput(s),
-      cardHealthCheck: enabled,
-    })
-    loaded.value = updated
-    setPanelSettings(updated)
-  } catch (e) {
-    toast.error(`保存失败：${errorText(e)}`)
-  }
-}
-
 const densities: { value: LayoutDensity; label: string }[] = [
   { value: 'loose', label: '宽松' },
   { value: 'standard', label: '标准' },
   { value: 'compact', label: '紧凑' },
 ]
 
-/** 布局密度：即时生效并立即存后端（同主题的做法） */
-async function onDensityChange(density: LayoutDensity) {
-  form.layoutDensity = density
-  applyLayoutDensity(density)
-  const s = loaded.value
-  if (!s) return
-  try {
-    const updated = await api.putSettings({ ...settingsToInput(s), layoutDensity: density })
-    loaded.value = updated
-    setPanelSettings(updated)
-  } catch (e) {
-    toast.error(`布局密度保存失败：${errorText(e)}`)
-  }
-}
-
 const weekStarts: { value: CalendarWeekStart; label: string }[] = [
   { value: 'monday', label: '周一' },
   { value: 'sunday', label: '周日' },
 ]
 
+/** 主题即时生效，并立即存后端（串行队列，见上） */
+function onThemeChange(theme: ThemeMode) {
+  form.theme = theme
+  setTheme(theme)
+  void enqueueInstantSave({ theme }, '主题')
+}
+
+/** 强调色即时生效并立即存后端 */
+function onAccentChange(color: string) {
+  form.accentColor = color
+  applyAccentColor(color)
+  void enqueueInstantSave({ accentColor: color }, '强调色')
+}
+
+/** 健康状态点全局开关：即时存后端 */
+function onCardHealthCheckChange(enabled: boolean) {
+  form.cardHealthCheck = enabled
+  void enqueueInstantSave({ cardHealthCheck: enabled }, '')
+}
+
+/** 布局密度：即时生效并立即存后端 */
+function onDensityChange(density: LayoutDensity) {
+  form.layoutDensity = density
+  applyLayoutDensity(density)
+  void enqueueInstantSave({ layoutDensity: density }, '布局密度')
+}
+
 /** 日历一周起始：立即存后端，日历小组件下次刷新生效 */
-async function onWeekStartChange(weekStart: CalendarWeekStart) {
+function onWeekStartChange(weekStart: CalendarWeekStart) {
   form.calendarWeekStart = weekStart
-  const s = loaded.value
-  if (!s) return
-  try {
-    const updated = await api.putSettings({
-      ...settingsToInput(s),
-      calendarWeekStart: weekStart,
-    })
-    loaded.value = updated
-    setPanelSettings(updated)
-  } catch (e) {
-    toast.error(`保存失败：${errorText(e)}`)
-  }
+  void enqueueInstantSave({ calendarWeekStart: weekStart }, '')
 }
 
 async function save() {
+  if (saving.value) return
   saving.value = true
+  // 与即时保存同一串行队列，避免整表保存与即时保存互相覆盖
+  const seq = ++instantSeq
+  const run = async () => {
   try {
     const updated = await api.putSettings({
       weatherCity: form.weatherCity.trim() || '北京',
@@ -253,6 +257,7 @@ async function save() {
       calendarWeekStart: form.calendarWeekStart,
     })
     loaded.value = updated
+    if (seq !== instantSeq) return // 已有更新的即时保存排队，以其结果为准
     form.customCss = updated.customCss ?? ''
     form.siteTitle = updated.siteTitle ?? ''
     form.siteLogo = updated.siteLogo ?? ''
@@ -276,6 +281,9 @@ async function save() {
   } finally {
     saving.value = false
   }
+  }
+  instantQueue = instantQueue.then(run, run)
+  await instantQueue
 }
 
 async function changePassword() {

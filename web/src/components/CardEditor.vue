@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { api } from '../api'
 import { errorText, toast } from '../composables/useToast'
-import { normalizeUrl } from '../utils'
+import { isImeComposing, normalizeUrl } from '../utils'
 import { widgetApi, type ContainerInfo } from '../widget-api'
 import Modal from './Modal.vue'
 import NavCard from './NavCard.vue'
@@ -17,11 +17,16 @@ import type {
   IconifyIcon,
 } from '../types'
 
-const props = defineProps<{
-  card: Card | null
-  groups: Group[]
-  defaultGroupId: number | null
-}>()
+const props = withDefaults(
+  defineProps<{
+    card: Card | null
+    groups: Group[]
+    defaultGroupId: number | null
+    /** 父级保存中（防重复提交，保存结束/失败后解除） */
+    saving?: boolean
+  }>(),
+  { saving: false },
+)
 const emit = defineEmits<{
   save: [input: CardInput, id: number | null]
   close: []
@@ -46,6 +51,7 @@ const form = reactive<CardInput>({
   healthCheckOff: false,
 })
 const error = ref('')
+const submitting = ref(false)
 const autoIcon = ref(true)
 /** 正在抓图标的来源：'lan' | 'wan' | 'custom' | 'auto' | '' */
 const fetchingIcon = ref('')
@@ -79,6 +85,7 @@ function inferIconTab(card: Card | null): IconStyleTab {
 watch(
   () => props.card,
   (card) => {
+    submitting.value = false
     error.value = ''
     autoIcon.value = !card?.icon || card.icon.startsWith('/api/site-icon')
     iconStash.text = ''
@@ -336,7 +343,14 @@ async function onUploadFile(e: Event) {
   }
 }
 
+watch(
+  () => props.saving,
+  (saving, was) => {
+    if (was && !saving) submitting.value = false
+  },
+)
 async function submit() {
+  if (submitting.value || props.saving) return
   if (!form.name.trim()) {
     error.value = '请填写标题'
     return
@@ -345,6 +359,7 @@ async function submit() {
     error.value = '请选择所属分组'
     return
   }
+  submitting.value = true
   // 在线图标 + 自动获取开启且还没图标时，保存前抓一次；
   // 抓取失败不阻塞保存，卡片显示时还会自动重试并回落首字母。
   if (iconTab.value === 'online' && autoIcon.value && !form.icon.trim()) {
@@ -385,7 +400,7 @@ const sizes: { value: CardSize; label: string }[] = [
 
 <template>
   <Modal wide :title="card ? '修改项目' : '添加卡片'" @close="emit('close')">
-    <form class="editor" @submit.prevent="submit">
+    <form class="editor" @submit.prevent="submit" @keydown.enter="isImeComposing($event) && $event.preventDefault()">
       <!-- 效果预览 -->
       <div class="preview-area">
         <span class="preview-label">效果预览（仅供参考）</span>
@@ -521,7 +536,7 @@ const sizes: { value: CardSize; label: string }[] = [
             <input
               v-model="iconifyQuery"
               placeholder="或搜 Iconify 在线图标，如 home / server / docker"
-              @keydown.enter.prevent="searchIconify"
+              @keydown.enter.prevent="!isImeComposing($event) && searchIconify()"
             />
             <button
               type="button"
@@ -721,7 +736,10 @@ const sizes: { value: CardSize; label: string }[] = [
           删除
         </button>
         <button type="button" class="btn" @click="emit('close')">取消</button>
-        <button type="submit" class="btn btn-primary">保存</button>
+        <button type="submit" class="btn btn-primary" :disabled="submitting || saving">
+          <span v-if="submitting || saving" class="spinner" />
+          保存
+        </button>
       </div>
     </form>
   </Modal>

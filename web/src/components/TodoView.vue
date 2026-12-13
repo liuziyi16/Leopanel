@@ -15,6 +15,7 @@ import {
   type TodoUpdateInput,
   type TodoView,
 } from '../todo-api'
+import { isImeComposing } from '../utils'
 import ConfirmDialog from './ConfirmDialog.vue'
 
 // 待办整页（微软 To Do 精简版）：左清单导航 + 主列表 + 详情侧栏。
@@ -82,14 +83,21 @@ function findInTree(roots: Todo[], id: number): Todo | null {
   return null
 }
 
+let loadListsSeq = 0
 async function loadLists() {
+  const seq = ++loadListsSeq
   const res = await todoApi.lists()
+  if (seq !== loadListsSeq) return
   lists.value = res.lists
   smart.value = res.smart
 }
 
+let loadTodosSeq = 0
 async function loadTodos() {
-  const res = await todoApi.list(view.value)
+  const seq = ++loadTodosSeq
+  const forView = view.value
+  const res = await todoApi.list(forView)
+  if (seq !== loadTodosSeq || view.value !== forView) return // 过期响应丢弃
   todos.value = res.todos
   // 详情快照与最新树同步；任务已不在当前视图时保留快照继续编辑
   if (selectedId.value !== null) {
@@ -253,12 +261,19 @@ async function submitQuickAdd() {
   })
 }
 
+const togglingIds = new Set<number>()
 async function toggleDone(todo: Todo) {
-  await run(async () => {
-    const res = await todoApi.toggle(todo.id)
-    if (res.next) toast.success(`已完成，下一条 ${fmtDue(res.next.dueAt)}`)
-    await reloadAll()
-  })
+  if (togglingIds.has(todo.id)) return
+  togglingIds.add(todo.id)
+  try {
+    await run(async () => {
+      const res = await todoApi.toggle(todo.id)
+      if (res.next) toast.success(`已完成，下一条 ${fmtDue(res.next.dueAt)}`)
+      await reloadAll()
+    })
+  } finally {
+    togglingIds.delete(todo.id)
+  }
 }
 
 async function toggleStar(todo: Todo) {
@@ -275,6 +290,15 @@ function select(todo: Todo, depth: number) {
   detailDepth.value = depth + 1
 }
 
+function pruneFromTree(roots: Todo[], id: number): boolean {
+  const idx = roots.findIndex((t) => t.id === id)
+  if (idx >= 0) {
+    roots.splice(idx, 1)
+    return true
+  }
+  return roots.some((t) => pruneFromTree(t.children, id))
+}
+
 async function removeTodo(todo: Todo) {
   await run(async () => {
     await todoApi.remove(todo.id)
@@ -284,6 +308,11 @@ async function removeTodo(todo: Todo) {
     }
     toast.success('已移入回收站')
     await reloadAll()
+    // 详情不在当前视图树里时，手动把已删子任务从详情快照摘掉
+    if (detail.value && !findInTree(todos.value, detail.value.id)) {
+      pruneFromTree(detail.value.children, todo.id)
+      detail.value = { ...detail.value, children: [...detail.value.children] }
+    }
   })
 }
 
@@ -361,11 +390,14 @@ async function onDrop(todo: Todo, e: DragEvent) {
 /* ---------- 清单管理 ---------- */
 
 const listEditor = ref<{ id: number | null; name: string; color: string } | null>(null)
+const savingList = ref(false)
 const pendingDeleteList = ref<TodoList | null>(null)
 
 async function saveList() {
   const ed = listEditor.value
-  if (!ed || !ed.name.trim()) return
+  if (!ed || !ed.name.trim() || savingList.value) return
+  savingList.value = true
+  try {
   await run(async () => {
     if (ed.id === null) {
       const created = await todoApi.createList(ed.name.trim(), ed.color)
@@ -378,6 +410,9 @@ async function saveList() {
       await loadLists()
     }
   })
+  } finally {
+    savingList.value = false
+  }
 }
 
 async function deleteList() {
@@ -478,12 +513,21 @@ async function onRepeatChange() {
 async function addSubtask(parentId: number, title: string) {
   if (!title.trim()) return
   await run(async () => {
-    await todoApi.create({ title: title.trim(), parentId })
+    const created = await todoApi.create({ title: title.trim(), parentId })
     await reloadAll()
-    // 父任务不在当前视图时，手动把新子任务并入详情快照
+    // 详情不在当前视图树里时，手动把新子任务并入详情快照的父节点
     if (detail.value && !findInTree(todos.value, detail.value.id)) {
-      const fresh = findInTree(todos.value, parentId)
-      if (!fresh) toast.info('子任务已添加（切换到所属清单可查看）')
+      const parent =
+        detail.value.id === parentId
+          ? detail.value
+          : findInTree(detail.value.children, parentId)
+      if (parent) {
+        if (!parent.children.some((c) => c.id === created.id))
+          parent.children = [...parent.children, { ...created, children: created.children ?? [] }]
+        detail.value = { ...detail.value, children: [...detail.value.children] }
+      } else {
+        toast.info('子任务已添加（切换到所属清单可查看）')
+      }
     }
   })
 }
@@ -555,7 +599,7 @@ const smartItems = computed(() => [
         </div>
       </nav>
 
-      <form v-if="listEditor" class="list-editor" @submit.prevent="saveList">
+      <form v-if="listEditor" class="list-editor" @submit.prevent="saveList" @keydown.enter="isImeComposing($event) && $event.preventDefault()">
         <input v-model="listEditor.name" placeholder="清单名称" autofocus />
         <div class="color-row">
           <button
@@ -571,7 +615,12 @@ const smartItems = computed(() => [
         </div>
         <div class="list-editor-foot">
           <button type="button" class="btn btn-ghost btn-sm" @click="listEditor = null">取消</button>
-          <button type="submit" class="btn btn-primary btn-sm" :disabled="!listEditor.name.trim()">
+          <button
+            type="submit"
+            class="btn btn-primary btn-sm"
+            :disabled="!listEditor.name.trim() || savingList"
+          >
+            <span v-if="savingList" class="spinner" />
             保存
           </button>
         </div>
@@ -616,7 +665,7 @@ const smartItems = computed(() => [
         <input
           v-model="quickAdd"
           placeholder="添加任务，回车创建"
-          @keydown.enter="submitQuickAdd"
+          @keydown.enter="!isImeComposing($event) && submitQuickAdd()"
         />
       </div>
 
@@ -747,7 +796,7 @@ const smartItems = computed(() => [
           class="detail-title"
           :class="{ done: !!detail.doneAt }"
           @blur="saveTitle"
-          @keydown.enter="($event.target as HTMLInputElement).blur()"
+          @keydown.enter="!isImeComposing($event) && ($event.target as HTMLInputElement).blur()"
         />
         <button
           class="star-btn big"
@@ -899,7 +948,7 @@ const smartItems = computed(() => [
                 v-model="addingUnder.text"
                 placeholder="子任务标题，回车添加"
                 autofocus
-                @keydown.enter="submitAddingUnder"
+                @keydown.enter="!isImeComposing($event) && submitAddingUnder()"
                 @keydown.esc="addingUnder = null"
               />
             </li>
@@ -910,7 +959,7 @@ const smartItems = computed(() => [
           <input
             v-model="newSubtask"
             placeholder="添加子任务，回车创建"
-            @keydown.enter="submitNewSubtask"
+            @keydown.enter="!isImeComposing($event) && submitNewSubtask()"
           />
         </div>
         <p v-else class="faint small">已到最深 {{ MAX_DEPTH }} 级，不能再加子任务</p>

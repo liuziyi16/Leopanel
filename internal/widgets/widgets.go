@@ -227,6 +227,9 @@ func normalizeProbeURL(s string) (string, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return "", fmt.Errorf("invalid url %q", s)
 	}
+	if u.User != nil {
+		return "", fmt.Errorf("url must not contain credentials: %q", s)
+	}
 	return u.String(), nil
 }
 
@@ -276,8 +279,16 @@ type Engine struct {
 	deps     *Deps
 	timeout  time.Duration
 
-	mu    sync.Mutex
-	cache map[string]cacheEntry
+	mu      sync.Mutex
+	cache   map[string]cacheEntry
+	flights map[string]*widgetFlight
+}
+
+// widgetFlight is one in-flight fetch; concurrent Data calls for the
+// same key wait on it instead of duplicating the upstream fetch.
+type widgetFlight struct {
+	done   chan struct{}
+	result Result
 }
 
 func NewEngine(deps *Deps) *Engine {
@@ -293,6 +304,7 @@ func NewEngineWithRegistry(registry *Registry, deps *Deps) *Engine {
 		deps:     deps,
 		timeout:  8 * time.Second,
 		cache:    map[string]cacheEntry{},
+		flights:  map[string]*widgetFlight{},
 	}
 }
 
@@ -316,17 +328,48 @@ func (e *Engine) Data(ctx context.Context, inst store.WidgetInstance, force bool
 	}
 	key := cacheKey(inst.ID, w.ID, params)
 
+	e.mu.Lock()
 	if !force {
-		e.mu.Lock()
 		if entry, hit := e.cache[key]; hit && e.deps.now().Before(entry.expires) {
 			e.mu.Unlock()
 			return entry.result
 		}
-		e.mu.Unlock()
 	}
+	if flight, flying := e.flights[key]; flying {
+		// Singleflight: join the in-flight fetch (also for force —
+		// a refresh already running is the freshest data there is).
+		e.mu.Unlock()
+		select {
+		case <-flight.done:
+			return flight.result
+		case <-ctx.Done():
+			return Result{Ok: false, Error: ctx.Err().Error(),
+				FetchedAt: e.deps.now().UTC().Format(time.RFC3339)}
+		}
+	}
+	flight := &widgetFlight{done: make(chan struct{})}
+	e.flights[key] = flight
+	e.mu.Unlock()
 
-	fetchCtx, cancel := context.WithTimeout(ctx, e.timeout)
+	go e.runFetch(flight, key, w, params, ctx)
+	select {
+	case <-flight.done:
+		return flight.result
+	case <-ctx.Done():
+		// The fetch continues detached and still lands in the cache;
+		// this caller just stops waiting.
+		return Result{Ok: false, Error: ctx.Err().Error(),
+			FetchedAt: e.deps.now().UTC().Format(time.RFC3339)}
+	}
+}
+
+// runFetch executes one widget fetch on a detached context (caller
+// cancellation must not poison the cache with a cancelled error) and
+// publishes the result to the cache and any waiting callers.
+func (e *Engine) runFetch(flight *widgetFlight, key string, w *Widget, params map[string]any, ctx context.Context) {
+	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), e.timeout)
 	data, fetchErr := w.Fetch(fetchCtx, e.deps, params)
+	cancelled := fetchCtx.Err() == context.Canceled
 	cancel()
 
 	now := e.deps.now()
@@ -337,7 +380,7 @@ func (e *Engine) Data(ctx context.Context, inst store.WidgetInstance, force bool
 	}
 	// Errors are cached too (same TTL): a dead upstream should not be
 	// hammered by every homepage poll, and recovery shows within one
-	// refresh interval.
+	// refresh interval. A cancelled fetch is not a verdict: skip.
 	ttl := w.RefreshSec
 	if v := paramInt(params, "refreshSec", 0); v > 0 {
 		ttl = v
@@ -349,9 +392,13 @@ func (e *Engine) Data(ctx context.Context, inst store.WidgetInstance, force bool
 		ttl = 300
 	}
 	e.mu.Lock()
-	e.cache[key] = cacheEntry{result: result, expires: now.Add(time.Duration(ttl) * time.Second)}
+	if !cancelled {
+		e.cache[key] = cacheEntry{result: result, expires: now.Add(time.Duration(ttl) * time.Second)}
+	}
+	delete(e.flights, key)
+	flight.result = result
+	close(flight.done)
 	e.mu.Unlock()
-	return result
 }
 
 func cacheKey(instanceID int64, widgetID string, params map[string]any) string {

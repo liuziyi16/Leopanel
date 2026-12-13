@@ -72,15 +72,9 @@ func (s *Server) buildBackup() (backupFile, error) {
 	if err := s.st.EnsureWidgetTables(); err != nil {
 		return backupFile{}, err
 	}
-	groups, err := s.st.ListGroups()
-	if err != nil {
-		return backupFile{}, err
-	}
-	cards, err := s.st.ListCards()
-	if err != nil {
-		return backupFile{}, err
-	}
-	instances, err := s.st.ListWidgetInstances()
+	// One read transaction: the export is a consistent snapshot even
+	// if the panel is edited while it is being built.
+	groups, cards, instances, err := s.st.BackupSnapshot()
 	if err != nil {
 		return backupFile{}, err
 	}
@@ -146,6 +140,10 @@ type backupImportRequest struct {
 // frontend parses the chosen file first to preview counts; the server
 // re-validates everything before touching the database.
 func (s *Server) handleBackupImport(w http.ResponseWriter, r *http.Request) {
+	if !isJSONContentType(r) {
+		writeError(w, http.StatusUnsupportedMediaType, "content_type_must_be_application_json")
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxBackupBytes)
 	var req backupImportRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -161,17 +159,28 @@ func (s *Server) handleBackupImport(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.st.ApplyBackup(data, req.Mode == "replace"); err != nil {
+	// Origin binding (same rule as PUT /api/settings): an imported
+	// qweatherHost that differs from the stored one must not inherit
+	// the stored QWeather key — backups never carry keys, so the key
+	// is cleared and re-entered against the new host.
+	oldQweatherHost := strings.TrimSpace(s.settingOr(setQweatherHost, ""))
+	result, err := s.st.ApplyBackup(data, req.Mode == "replace")
+	if err != nil {
 		storeError(w, err)
 		return
 	}
+	if newHost, ok := data.Settings[setQweatherHost]; ok &&
+		!strings.EqualFold(strings.TrimSpace(newHost), oldQweatherHost) {
+		_ = s.st.SetSetting(setQweatherKeyEnc, "")
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":             true,
-		"mode":           req.Mode,
-		"groups":         len(data.Groups),
-		"cards":          len(data.Cards),
-		"widgets":        len(data.Widgets),
-		"skippedWidgets": skippedWidgets,
+		"ok":                true,
+		"mode":              req.Mode,
+		"groups":            result.Groups,
+		"cards":             result.Cards,
+		"widgets":           result.Widgets,
+		"skippedWidgets":    skippedWidgets,
+		"skippedDuplicates": result.SkippedDuplicates,
 	})
 }
 
@@ -196,7 +205,9 @@ func (s *Server) validateBackup(file backupFile) (store.BackupData, int, error) 
 	groupIDs := map[int64]bool{}
 	for _, g := range file.Groups {
 		g.Name = strings.TrimSpace(g.Name)
-		if g.Name == "" || len([]rune(g.Name)) > 100 {
+		// Generous cap: bookmark imports flatten folder paths into
+		// group names, and an exported backup must stay re-importable.
+		if g.Name == "" || len([]rune(g.Name)) > 2000 {
 			return out, 0, fmt.Errorf("分组名无效：%q", g.Name)
 		}
 		if g.ID <= 0 || groupIDs[g.ID] {
@@ -331,7 +342,7 @@ func validateBackupSettings(in backupSettings) (map[string]string, error) {
 		oneOf("wallpaperRefresh", "open", "hourly", "daily")); err != nil {
 		return nil, err
 	}
-	if err := setStr(setWallpaperURL, in.WallpaperURL, nil); err != nil {
+	if err := setStr(setWallpaperURL, in.WallpaperURL, validateWallpaperURL); err != nil {
 		return nil, err
 	}
 	if in.WallpaperBlur != nil {

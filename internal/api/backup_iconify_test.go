@@ -208,17 +208,19 @@ func TestBackupExportImportRoundTrip(t *testing.T) {
 		t.Fatalf("bad version want 400, got %d", code)
 	}
 
-	// Merge: groups/cards/widgets appended with new ids.
+	// Merge: re-importing the panel's own export dedupes by
+	// group name + URL/container instead of appending copies.
 	code, out := doJSON(t, http.MethodPost, ts.URL+"/api/backup/import", cookie,
 		importBody("merge", file))
-	if code != 200 || int(out["cards"].(float64)) != exportedCards {
+	if code != 200 || int(out["cards"].(float64)) != 0 ||
+		int(out["skippedDuplicates"].(float64)) != exportedCards {
 		t.Fatalf("merge import: %d %v", code, out)
 	}
 	_, cardsBody, _ := getWithCookie(t, ts.URL+"/api/cards", cookie)
 	var cards []map[string]any
 	json.Unmarshal(cardsBody, &cards)
-	if len(cards) != exportedCards*2 {
-		t.Fatalf("after merge cards = %d, want %d", len(cards), exportedCards*2)
+	if len(cards) != exportedCards {
+		t.Fatalf("after merge cards = %d, want %d (deduped)", len(cards), exportedCards)
 	}
 	ids := map[float64]bool{}
 	for _, c := range cards {

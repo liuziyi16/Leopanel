@@ -89,18 +89,27 @@ export function useCardMenu(
   function onDocScroll() {
     closeMenu()
   }
+  let attached = false
+  function attach() {
+    if (attached) return
+    attached = true
+    document.addEventListener('pointerdown', onDocPointerDown, true)
+    document.addEventListener('keydown', onDocKey, true)
+    window.addEventListener('scroll', onDocScroll, true)
+    window.addEventListener('resize', closeMenu)
+  }
+  /** 摘除全部 document/window 监听（菜单关闭与组件卸载都走这里，防泄漏） */
+  function detach() {
+    if (!attached) return
+    attached = false
+    document.removeEventListener('pointerdown', onDocPointerDown, true)
+    document.removeEventListener('keydown', onDocKey, true)
+    window.removeEventListener('scroll', onDocScroll, true)
+    window.removeEventListener('resize', closeMenu)
+  }
   watch(menu, (m) => {
-    if (m) {
-      document.addEventListener('pointerdown', onDocPointerDown, true)
-      document.addEventListener('keydown', onDocKey, true)
-      window.addEventListener('scroll', onDocScroll, true)
-      window.addEventListener('resize', closeMenu)
-    } else {
-      document.removeEventListener('pointerdown', onDocPointerDown, true)
-      document.removeEventListener('keydown', onDocKey, true)
-      window.removeEventListener('scroll', onDocScroll, true)
-      window.removeEventListener('resize', closeMenu)
-    }
+    if (m) attach()
+    else detach()
   })
 
   let longPressTimer: ReturnType<typeof setTimeout> | null = null
@@ -150,6 +159,7 @@ export function useCardMenu(
   }
 
   onUnmounted(() => {
+    detach()
     menu.value = null
     cancelLongPress()
   })
@@ -163,5 +173,6 @@ export function useCardMenu(
     onPointerMove,
     onPointerUp,
     consumeSuppressClick,
+    detach,
   }
 }

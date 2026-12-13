@@ -148,7 +148,7 @@ func fetchBytes(ctx context.Context, client *http.Client, rawURL string, maxByte
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return nil, "", "", err
+		return nil, "", "", errors.New("地址无效")
 	}
 	req.Header.Set("User-Agent", "Leopanel/1.0 (+https://github.com/liuziyi16/Leopanel)")
 	if accept != "" {
@@ -156,7 +156,9 @@ func fetchBytes(ctx context.Context, client *http.Client, rawURL string, maxByte
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, "", "", err
+		// Strip the URL: custom wallpaper/icon addresses can carry
+		// signed query tokens, and callers echo this error.
+		return nil, "", "", stripURLError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -165,7 +167,7 @@ func fetchBytes(ctx context.Context, client *http.Client, rawURL string, maxByte
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
-		return nil, "", "", err
+		return nil, "", "", stripURLError(err)
 	}
 	if int64(len(body)) > maxBytes {
 		return nil, "", "", fmt.Errorf("响应超过大小上限（%d 字节）", maxBytes)
@@ -282,6 +284,12 @@ func serveCachedImage(w http.ResponseWriter, r *http.Request, dir string, meta m
 	sum := sha256.Sum256(body)
 	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
 	w.Header().Set("Content-Type", meta.ContentType)
+	// Cached images are upstream-controlled bytes served from the
+	// panel origin: an SVG favicon/wallpaper must never execute
+	// script here when navigated to directly. nosniff stops a
+	// mislabeled payload being reinterpreted as HTML.
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("ETag", etag)
 	w.Header().Set("Cache-Control", cacheControl)
 	if stale {
@@ -419,30 +427,50 @@ func (s *Server) handleWallpaper(w http.ResponseWriter, r *http.Request) {
 	dir := s.wallpaperDir()
 	metaPath := filepath.Join(dir, "meta.json")
 
-	s.mediaMu.Lock()
-	defer s.mediaMu.Unlock()
-
-	meta, haveCache := readMediaMeta(metaPath)
-	if haveCache && !wallpaperStale(cfg, meta, s.now()) {
-		if serveCachedImage(w, r, dir, meta, "private, max-age=3600", false) {
+	for {
+		meta, haveCache := readMediaMeta(metaPath)
+		if haveCache && !wallpaperStale(cfg, meta, s.now()) {
+			if serveCachedImage(w, r, dir, meta, "private, max-age=3600", false) {
+				return
+			}
+			haveCache = false
+		}
+		flight, leader := s.mediaFlight("wallpaper")
+		if !leader {
+			select {
+			case <-flight:
+				// Leader fetched; if the cache is still stale for
+				// this config (refresh=open), serve what it got
+				// instead of fetching again in a loop.
+				if meta, ok := readMediaMeta(metaPath); ok &&
+					serveCachedImage(w, r, dir, meta, "private, max-age=300", false) {
+					return
+				}
+				continue
+			case <-r.Context().Done():
+				return
+			}
+		}
+		fetchCtx, cancel := context.WithTimeout(
+			context.WithoutCancel(r.Context()), 30*time.Second)
+		fresh, err := s.fetchWallpaper(fetchCtx, cfg)
+		cancel()
+		s.finishMediaFlight("wallpaper", flight)
+		if err != nil {
+			if haveCache && serveCachedImage(w, r, dir, meta, "private, max-age=300", true) {
+				return
+			}
+			writeError(w, http.StatusBadGateway, "壁纸获取失败: "+err.Error())
 			return
 		}
-		haveCache = false
-	}
-	fresh, err := s.fetchWallpaper(r.Context(), cfg)
-	if err != nil {
-		if haveCache && serveCachedImage(w, r, dir, meta, "private, max-age=300", true) {
-			return
+		cacheControl := "private, max-age=3600"
+		if cfg.Refresh == "open" {
+			cacheControl = "private, no-cache"
 		}
-		writeError(w, http.StatusBadGateway, "壁纸获取失败: "+err.Error())
+		if !serveCachedImage(w, r, dir, fresh, cacheControl, false) {
+			writeError(w, http.StatusInternalServerError, "壁纸缓存读取失败")
+		}
 		return
-	}
-	cacheControl := "private, max-age=3600"
-	if cfg.Refresh == "open" {
-		cacheControl = "private, no-cache"
-	}
-	if !serveCachedImage(w, r, dir, fresh, cacheControl, false) {
-		writeError(w, http.StatusInternalServerError, "壁纸缓存读取失败")
 	}
 }
 
@@ -535,9 +563,18 @@ func discoverIconCandidates(pageURL *url.URL, html []byte) []iconCandidate {
 		add(attrs["href"], score)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Score > out[j].Score })
+	// Cap candidates: a page declaring hundreds of icons must not
+	// turn one icon request into hundreds of upstream fetches.
+	const maxIconCandidates = 8
+	if len(out) > maxIconCandidates {
+		out = out[:maxIconCandidates]
+	}
 
 	origin := &url.URL{Scheme: pageURL.Scheme, Host: pageURL.Host}
 	for _, path := range []string{"/apple-touch-icon.png", "/favicon.png", "/favicon.ico"} {
+		if len(out) >= maxIconCandidates {
+			break
+		}
 		add(origin.ResolveReference(&url.URL{Path: path}).String(), -1000)
 	}
 	return out
@@ -572,6 +609,9 @@ func (s *Server) fetchSiteIcon(ctx context.Context, target *url.URL) (mediaMeta,
 		}
 	}
 
+	if len(candidates) > 8 {
+		candidates = candidates[:8]
+	}
 	var lastErr error
 	for _, cand := range candidates {
 		body, _, declared, ferr := fetchBytes(ctx, client, cand.URL, maxIconBytes, "image/*")
@@ -611,6 +651,34 @@ func (s *Server) fetchSiteIcon(ctx context.Context, target *url.URL) (mediaMeta,
 	return mediaMeta{}, lastErr
 }
 
+// mediaFlight joins or starts a per-key fetch flight. It returns
+// (flight, true) for the leader, which must call finishMediaFlight;
+// followers get (flight, false) and wait on the channel. This keeps
+// mediaMu for cache bookkeeping only — never held across network I/O,
+// so one slow icon fetch cannot block every other media request.
+func (s *Server) mediaFlight(key string) (chan struct{}, bool) {
+	s.mediaMu.Lock()
+	defer s.mediaMu.Unlock()
+	if s.mediaFlights == nil {
+		s.mediaFlights = map[string]chan struct{}{}
+	}
+	if flight, ok := s.mediaFlights[key]; ok {
+		return flight, false
+	}
+	flight := make(chan struct{})
+	s.mediaFlights[key] = flight
+	return flight, true
+}
+
+func (s *Server) finishMediaFlight(key string, flight chan struct{}) {
+	s.mediaMu.Lock()
+	if s.mediaFlights[key] == flight {
+		delete(s.mediaFlights, key)
+	}
+	s.mediaMu.Unlock()
+	close(flight)
+}
+
 // siteIcon resolves (cache-first) the icon for target. force bypasses the
 // TTL. Failures fall back to a stale cache; repeated failures are
 // negative-cached briefly so a dead service is not hammered per card.
@@ -619,37 +687,63 @@ func (s *Server) siteIcon(ctx context.Context, target *url.URL, force bool) (med
 	dir := s.iconsDir()
 	metaPath := filepath.Join(dir, key+".json")
 
-	s.mediaMu.Lock()
-	defer s.mediaMu.Unlock()
-
-	meta, haveCache := readMediaMeta(metaPath)
-	if haveCache && !force {
-		if fetched, err := time.Parse(time.RFC3339, meta.FetchedAt); err == nil &&
-			s.now().Sub(fetched) < iconCacheTTL {
-			return meta, false, nil
+	for {
+		s.mediaMu.Lock()
+		meta, haveCache := readMediaMeta(metaPath)
+		if haveCache && !force {
+			if fetched, err := time.Parse(time.RFC3339, meta.FetchedAt); err == nil &&
+				s.now().Sub(fetched) < iconCacheTTL {
+				s.mediaMu.Unlock()
+				return meta, false, nil
+			}
 		}
-	}
-	if !force {
-		if failedAt, ok := s.iconFailures[key]; ok && s.now().Sub(failedAt) < iconFailTTL {
+		if !force {
+			if failedAt, ok := s.iconFailures[key]; ok && s.now().Sub(failedAt) < iconFailTTL {
+				s.mediaMu.Unlock()
+				if haveCache {
+					return meta, true, nil
+				}
+				return mediaMeta{}, false, errors.New("站点图标获取失败（稍后重试）")
+			}
+		}
+		s.mediaMu.Unlock()
+
+		flight, leader := s.mediaFlight("icon:" + key)
+		if !leader {
+			select {
+			case <-flight:
+				force = false // leader refreshed (or failed): re-check cache
+				continue
+			case <-ctx.Done():
+				return mediaMeta{}, false, ctx.Err()
+			}
+		}
+		// Leader: fetch without holding mediaMu, detached from this
+		// caller's cancellation so followers still get a verdict.
+		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+		fresh, err := s.fetchSiteIcon(fetchCtx, target)
+		cancelled := fetchCtx.Err() == context.Canceled
+		cancel()
+		s.mediaMu.Lock()
+		if err != nil && !cancelled {
+			if s.iconFailures == nil {
+				s.iconFailures = map[string]time.Time{}
+			}
+			s.iconFailures[key] = s.now()
+		}
+		if err == nil {
+			delete(s.iconFailures, key)
+		}
+		s.mediaMu.Unlock()
+		s.finishMediaFlight("icon:"+key, flight)
+		if err != nil {
 			if haveCache {
 				return meta, true, nil
 			}
-			return mediaMeta{}, false, errors.New("站点图标获取失败（稍后重试）")
+			return mediaMeta{}, false, err
 		}
+		return fresh, false, nil
 	}
-	fresh, err := s.fetchSiteIcon(ctx, target)
-	if err != nil {
-		if s.iconFailures == nil {
-			s.iconFailures = map[string]time.Time{}
-		}
-		s.iconFailures[key] = s.now()
-		if haveCache {
-			return meta, true, nil
-		}
-		return mediaMeta{}, false, err
-	}
-	delete(s.iconFailures, key)
-	return fresh, false, nil
 }
 
 // handleSiteIcon: GET /api/site-icon?url=<site> serves the cached/fetched

@@ -2,6 +2,7 @@
 // 下载器详情弹窗（qBittorrent / Transmission 共用）：运行概览四格、传输趋势（打开期间
 // 5s 轮询累积采样）、种子分布、运行状态、任务管理（搜索 + 状态页签 + 种子列表）。
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { ApiError } from '../api'
 import { errorText } from '../composables/useToast'
 import {
   SERVICE_TYPE_LABELS,
@@ -30,6 +31,8 @@ const loading = ref(true)
 const refreshing = ref(false)
 const loadError = ref('')
 let timer: number | undefined
+let disposed = false
+let loadInFlight = false
 
 interface SpeedSample {
   dl: number
@@ -40,9 +43,12 @@ const windowSize = ref<40 | 120>(40)
 const MAX_SAMPLES = 120
 
 async function load(manual = false) {
+  if (disposed || loadInFlight) return
+  loadInFlight = true
   if (manual) refreshing.value = true
   try {
     const d = await serviceApi.downloaderDetail(props.id)
+    if (disposed) return
     detail.value = d
     loadError.value = ''
     if (d.online) {
@@ -51,12 +57,22 @@ async function load(manual = false) {
       )
     }
   } catch (e) {
+    if (disposed) return
+    if (e instanceof ApiError && e.status === 401) stopPolling()
     // 已有数据时保留旧画面并在顶部提示；首次失败整页报错可重试
     loadError.value = errorText(e)
   } finally {
-    loading.value = false
-    refreshing.value = false
+    loadInFlight = false
+    if (!disposed) {
+      loading.value = false
+      refreshing.value = false
+    }
   }
+}
+function stopPolling() {
+  disposed = true
+  if (timer) window.clearInterval(timer)
+  timer = undefined
 }
 
 onMounted(() => {
@@ -65,9 +81,7 @@ onMounted(() => {
     if (!document.hidden) load()
   }, 5 * 1000)
 })
-onUnmounted(() => {
-  if (timer) window.clearInterval(timer)
-})
+onUnmounted(stopPolling)
 
 const title = computed(() => `下载器监控 - ${props.name}`)
 const typeLabel = computed(() => SERVICE_TYPE_LABELS[props.type] ?? props.type)

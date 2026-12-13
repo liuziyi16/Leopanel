@@ -2,7 +2,9 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/liuziyi16/leopanel/internal/store"
@@ -227,8 +229,101 @@ func validateCardInput(req cardRequest) (store.Card, error) {
 	return card, nil
 }
 
-// validateCardExtras checks size/iconStyle enums and field caps.
-// Shared by REST validation and MCP partial updates.
+// maxCardURLLength caps card address/icon fields.
+const maxCardURLLength = 2048
+
+// validateCardURL checks one card address field (lan/wan/custom).
+// Empty is allowed (address kind unused); non-empty must be an
+// http(s) URL with a host and no embedded credentials. Anything else
+// (javascript:, data:, file:, ftp:, protocol-relative, userinfo) is
+// rejected at write time so a stored card can never become a
+// click-jacking/script URL in the panel, whoever wrote it (REST, MCP
+// write token, backup import, Docker wizard — all funnel through
+// validateCardInput/validateCardExtras).
+func validateCardURL(field, value string) error {
+	if value == "" {
+		return nil
+	}
+	if len(value) > maxCardURLLength {
+		return fmt.Errorf("%s 过长（最多 %d 字符）", field, maxCardURLLength)
+	}
+	if strings.ContainsAny(value, " \t\r\n") {
+		return fmt.Errorf("%s 不是有效的 http(s) 地址", field)
+	}
+	u, err := url.Parse(value)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("%s 只支持 http(s) 地址", field)
+	}
+	if u.User != nil {
+		return fmt.Errorf("%s 不能包含账号密码", field)
+	}
+	return nil
+}
+
+// validateCardIcon checks the card icon against its style, mirroring
+// validatePanelIcon but also allowing the panel's own site-icon
+// endpoint (the card editor stores /api/site-icon?url=… references):
+//   - text (or inferred text): short emoji/text, never a URL
+//   - image/online (or inferred URL): http(s) image URL without
+//     userinfo, or a panel-relative /api/… path
+func validateCardIcon(icon, style string) error {
+	if icon == "" {
+		return nil
+	}
+	if len(icon) > maxCardURLLength {
+		return errors.New("图标地址过长")
+	}
+	isURL := strings.HasPrefix(icon, "/") ||
+		strings.HasPrefix(strings.ToLower(icon), "http://") ||
+		strings.HasPrefix(strings.ToLower(icon), "https://")
+	if style == "text" || (style == "" && !isURL) {
+		if len([]rune(icon)) > 16 {
+			return errors.New("文字图标最多 16 字")
+		}
+		for _, r := range icon {
+			if r < 0x20 || r == 0x7f {
+				return errors.New("文字图标不能包含控制字符")
+			}
+		}
+		return nil
+	}
+	// image / online (or inferred URL).
+	if strings.HasPrefix(icon, "/") {
+		if !strings.HasPrefix(icon, "/api/") || hasDotDotSegment(icon) ||
+			strings.ContainsAny(icon, "\\\r\n\x00 ") {
+			return errors.New("图标地址无效（站内图标须为 /api/… 路径）")
+		}
+		return nil
+	}
+	u, err := url.Parse(icon)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") ||
+		u.Host == "" || u.User != nil || strings.ContainsAny(icon, " \t\r\n") {
+		return errors.New("图标地址不是有效的 http(s) 图片地址")
+	}
+	return nil
+}
+
+// hasDotDotSegment reports whether the path part of a panel-relative
+// reference contains a ".." segment (browsers would normalize
+// /api/../x to /x, escaping the intended prefix). The query string
+// is exempt: /api/site-icon?url=… legitimately carries dots.
+func hasDotDotSegment(ref string) bool {
+	path := ref
+	if i := strings.IndexAny(path, "?#"); i >= 0 {
+		path = path[:i]
+	}
+	for _, seg := range strings.Split(path, "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+// validateCardExtras checks size/iconStyle enums, address/icon URL
+// schemes and field caps. Shared by REST validation (via
+// validateCardInput, hence also backup import and the Docker wizard)
+// and MCP partial updates, so every write path is covered.
 func validateCardExtras(card store.Card) error {
 	switch card.Size {
 	case "", "1x1", "1x2", "2x2":
@@ -243,8 +338,17 @@ func validateCardExtras(card store.Card) error {
 	if len([]rune(card.ContainerName)) > 128 {
 		return errors.New("containerName 过长（最多 128 字）")
 	}
-	if len(card.CustomURL) > 2048 {
-		return errors.New("customUrl 过长")
+	for _, addr := range []struct{ field, value string }{
+		{"lanUrl", card.LanURL},
+		{"wanUrl", card.WanURL},
+		{"customUrl", card.CustomURL},
+	} {
+		if err := validateCardURL(addr.field, addr.value); err != nil {
+			return err
+		}
+	}
+	if err := validateCardIcon(card.Icon, card.IconStyle); err != nil {
+		return err
 	}
 	if !validCardOpenMode(card.OpenMode) {
 		return errors.New("openMode 必须是 new / current / window 或空（跟随全局）")

@@ -23,6 +23,8 @@ func FetchEmbySessions(ctx context.Context, baseURL string, auth Auth) ([]NowPla
 		return nil, fmt.Errorf("Emby 需要 API Key")
 	}
 	var sessions []struct {
+		ID             string `json:"Id"`
+		DeviceID       string `json:"DeviceId"`
 		UserName       string `json:"UserName"`
 		NowPlayingItem *struct {
 			ID           string `json:"Id"`
@@ -49,7 +51,8 @@ func FetchEmbySessions(ctx context.Context, baseURL string, auth Auth) ([]NowPla
 		if s.NowPlayingItem.SeriesName != "" {
 			title = s.NowPlayingItem.SeriesName + " · " + title
 		}
-		np := NowPlaying{User: s.UserName, Title: title, ItemID: s.NowPlayingItem.ID}
+		np := NowPlaying{User: s.UserName, Title: title, ItemID: s.NowPlayingItem.ID,
+			SessionID: s.ID, DeviceID: s.DeviceID}
 		if s.PlayState != nil {
 			np.Paused = s.PlayState.IsPaused
 			if s.NowPlayingItem.RunTimeTicks > 0 {

@@ -207,6 +207,25 @@ func validWallpaperSource(v string) bool {
 	return v == "off" || v == "bing" || v == "random" || v == "custom"
 }
 
+// validateWallpaperURL checks a custom wallpaper address: empty is
+// allowed (non-custom sources), otherwise an http(s) URL with a host,
+// no embedded credentials, length-capped. Shared by PUT /api/settings
+// and backup import so both apply identical rules.
+func validateWallpaperURL(v string) error {
+	if v == "" {
+		return nil
+	}
+	if len(v) > 2048 {
+		return errString("wallpaperUrl 过长（最多 2048 字符）")
+	}
+	u, err := url.Parse(v)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") ||
+		u.Host == "" || u.User != nil || strings.ContainsAny(v, " \t\r\n") {
+		return errString("wallpaperUrl 不是有效的 http(s) 图片地址")
+	}
+	return nil
+}
+
 func validWallpaperRefresh(v string) bool {
 	return v == "open" || v == "hourly" || v == "daily"
 }
@@ -295,13 +314,13 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 type settingsRequest struct {
-	WeatherCity     string `json:"weatherCity"`
-	WeatherProvider string `json:"weatherProvider"`
+	WeatherCity     *string `json:"weatherCity"`
+	WeatherProvider *string `json:"weatherProvider"`
 	GaodeKey        string `json:"gaodeKey"`
 	QweatherKey     string `json:"qweatherKey"`
-	QweatherHost    string `json:"qweatherHost"`
-	Theme           string `json:"theme"`
-	LanCidrs        string `json:"lanCidrs"`
+	QweatherHost    *string `json:"qweatherHost"`
+	Theme           *string `json:"theme"`
+	LanCidrs        *string `json:"lanCidrs"`
 	// Pointers: omitted wallpaper fields preserve current values, so older
 	// clients / partial updates do not silently reset the background.
 	WallpaperSource  *string `json:"wallpaperSource"`
@@ -334,7 +353,10 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "master_key_not_set")
 		return
 	}
-	provider := strings.TrimSpace(req.WeatherProvider)
+	provider := strings.TrimSpace(s.settingOr(setWeatherProvider, "openmeteo"))
+	if req.WeatherProvider != nil {
+		provider = strings.TrimSpace(*req.WeatherProvider)
+	}
 	if provider == "" {
 		provider = "openmeteo"
 	}
@@ -342,7 +364,10 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "weatherProvider 无效")
 		return
 	}
-	theme := strings.TrimSpace(req.Theme)
+	theme := strings.TrimSpace(s.settingOr(setTheme, "system"))
+	if req.Theme != nil {
+		theme = strings.TrimSpace(*req.Theme)
+	}
 	if theme == "" {
 		theme = "system"
 	}
@@ -350,17 +375,27 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "theme 无效")
 		return
 	}
-	lanCidrs := strings.TrimSpace(req.LanCidrs)
+	lanCidrs := strings.TrimSpace(s.settingOr(setLanCidrs, ""))
+	if req.LanCidrs != nil {
+		lanCidrs = strings.TrimSpace(*req.LanCidrs)
+	}
 	if _, err := netmode.ParseCIDRs(lanCidrs); err != nil {
 		writeError(w, http.StatusBadRequest, "lanCidrs 无效: "+err.Error())
 		return
 	}
-	qweatherHost, err := weather.NormalizeQweatherHost(req.QweatherHost)
+	qweatherHostRaw := s.settingOr(setQweatherHost, "")
+	if req.QweatherHost != nil {
+		qweatherHostRaw = *req.QweatherHost
+	}
+	qweatherHost, err := weather.NormalizeQweatherHost(qweatherHostRaw)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	city := strings.TrimSpace(req.WeatherCity)
+	city := strings.TrimSpace(s.settingOr(setWeatherCity, "北京"))
+	if req.WeatherCity != nil {
+		city = strings.TrimSpace(*req.WeatherCity)
+	}
 	if city == "" {
 		city = "北京"
 	}
@@ -397,12 +432,9 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "wallpaperDim 须在 0..80 之间")
 		return
 	}
-	if wp.URL != "" {
-		u, err := url.Parse(wp.URL)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
-			writeError(w, http.StatusBadRequest, "wallpaperUrl 不是有效的 http(s) 图片地址")
-			return
-		}
+	if err := validateWallpaperURL(wp.URL); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	if wp.Source == "custom" && wp.URL == "" {
 		writeError(w, http.StatusBadRequest, "自定义壁纸需要填写图片 URL")
@@ -515,12 +547,22 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		setLayoutDensity:     layoutDensity,
 		setCalendarWeekStart: calendarWeekStart,
 	}
+	// Origin binding: the stored QWeather key is bound to the stored
+	// host. Changing (or clearing) the host while leaving the key
+	// field blank clears the stored key instead of sending it to the
+	// new host on the next weather fetch. Supplying a fresh key with
+	// the new host works as before. (Gaode's host is hardcoded, so
+	// its key has no origin to move.)
+	if strings.TrimSpace(req.QweatherKey) == "" &&
+		!strings.EqualFold(qweatherHost, strings.TrimSpace(s.settingOr(setQweatherHost, ""))) {
+		updates[setQweatherKeyEnc] = ""
+	}
 	for key, plain := range map[string]string{
 		setGaodeKeyEnc:    strings.TrimSpace(req.GaodeKey),
 		setQweatherKeyEnc: strings.TrimSpace(req.QweatherKey),
 	} {
 		if plain == "" {
-			continue // keep existing
+			continue // keep existing (unless cleared above)
 		}
 		enc, err := s.box.Encrypt(plain)
 		if err != nil {

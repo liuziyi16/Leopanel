@@ -44,25 +44,54 @@ const (
 // listContainersCached serves GET /api/containers from a short
 // server-side cache: card status polling plus the docker widget would
 // otherwise each fan out list+per-container stats calls on docker.sock
-// every few seconds. The mutex is held across the fetch, which also
-// deduplicates concurrent cache misses into one upstream round.
+// every few seconds. Concurrent misses coalesce into one fetch
+// (singleflight) without holding the mutex across it, and the fetch
+// runs on a detached context so one client disconnecting cannot
+// poison the cache with a cancelled error for everyone else.
 func (s *Server) listContainersCached(ctx context.Context) ([]widgets.Container, error) {
-	s.containersMu.Lock()
-	defer s.containersMu.Unlock()
-	ttl := containersCacheTTL
-	if s.containersCache.err != nil {
-		ttl = containersErrorCacheTTL
+	for {
+		s.containersMu.Lock()
+		ttl := containersCacheTTL
+		if s.containersCache.err != nil {
+			ttl = containersErrorCacheTTL
+		}
+		if !s.containersCache.at.IsZero() && s.now().Sub(s.containersCache.at) < ttl {
+			containers, err := s.containersCache.containers, s.containersCache.err
+			s.containersMu.Unlock()
+			return containers, err
+		}
+		if s.containersFlight != nil {
+			flight := s.containersFlight
+			s.containersMu.Unlock()
+			select {
+			case <-flight:
+				continue // re-check cache filled by the leader
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		flight := make(chan struct{})
+		s.containersFlight = flight
+		s.containersMu.Unlock()
+
+		fetch := s.containersFetch
+		if fetch == nil {
+			fetch = widgets.ListContainersWithStats
+		}
+		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		containers, err := fetch(fetchCtx, s.dockerSocket)
+		cancelled := fetchCtx.Err() == context.Canceled
+		cancel()
+
+		s.containersMu.Lock()
+		if !cancelled {
+			s.containersCache = containersCacheEntry{at: s.now(), containers: containers, err: err}
+		}
+		s.containersFlight = nil
+		close(flight)
+		s.containersMu.Unlock()
+		return containers, err
 	}
-	if !s.containersCache.at.IsZero() && s.now().Sub(s.containersCache.at) < ttl {
-		return s.containersCache.containers, s.containersCache.err
-	}
-	fetch := s.containersFetch
-	if fetch == nil {
-		fetch = widgets.ListContainersWithStats
-	}
-	containers, err := fetch(ctx, s.dockerSocket)
-	s.containersCache = containersCacheEntry{at: s.now(), containers: containers, err: err}
-	return containers, err
 }
 
 func (s *Server) invalidateContainersCache() {

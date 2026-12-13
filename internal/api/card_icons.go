@@ -41,6 +41,11 @@ func (s *Server) handleUploadCardIcon(w http.ResponseWriter, r *http.Request) {
 	// Cap the whole body a little above the file limit for multipart
 	// framing; the file itself is checked exactly below.
 	r.Body = http.MaxBytesReader(w, r.Body, maxIconBytes+(64<<10))
+	defer func() {
+		if r.MultipartForm != nil {
+			r.MultipartForm.RemoveAll()
+		}
+	}()
 	if err := r.ParseMultipartForm(maxIconBytes); err != nil {
 		writeError(w, http.StatusBadRequest, "上传解析失败（文件需 ≤1MB）")
 		return

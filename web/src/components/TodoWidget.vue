@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
+import { ApiError } from '../api'
 import { fmtDue, isOverdue, todoApi, type TodoSummary } from '../todo-api'
 
 // 首页待办小组件：今日/逾期计数 + 前几条。点击任意处 emit('open')，
@@ -8,13 +9,37 @@ const emit = defineEmits<{ open: [] }>()
 
 const summary = ref<TodoSummary | null>(null)
 const failed = ref(false)
+let timer: number | undefined
+let disposed = false
+let inFlight = false
 
-onMounted(async () => {
+async function load() {
+  if (disposed || inFlight) return
+  inFlight = true
   try {
-    summary.value = await todoApi.summary()
-  } catch {
-    failed.value = true
+    const next = await todoApi.summary()
+    if (disposed) return
+    summary.value = next
+    failed.value = false
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) {
+      disposed = true
+      if (timer) window.clearInterval(timer)
+    }
+    if (!summary.value) failed.value = true // 有旧数据保留显示
+  } finally {
+    inFlight = false
   }
+}
+onMounted(() => {
+  void load()
+  timer = window.setInterval(() => {
+    if (!document.hidden) void load()
+  }, 60_000)
+})
+onUnmounted(() => {
+  disposed = true
+  if (timer) window.clearInterval(timer)
 })
 </script>
 

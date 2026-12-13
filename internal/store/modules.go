@@ -22,9 +22,14 @@ type Cert struct {
 	CheckedAt string   `json:"checkedAt"`
 }
 
-// DaysLeft computes whole days until expiry (floor). Negative when expired.
+// DaysLeft computes days until expiry, rounded up (ceil): a cert
+// expiring in 23 hours has 1 day left, not 0 — floor would report
+// "0 days" for almost a full day before actual expiry and trigger
+// the expiring-soon alert a day early. Negative once expired
+// (ceil: expired an hour ago is 0, a day ago is -1... exactly -24h
+// is -1).
 func DaysLeft(notAfter, now time.Time) int {
-	return int(math.Floor(notAfter.Sub(now).Hours() / 24))
+	return int(math.Ceil(notAfter.Sub(now).Hours() / 24))
 }
 
 func (c *Cert) fillDaysLeft(now time.Time) {

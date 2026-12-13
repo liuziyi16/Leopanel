@@ -34,6 +34,9 @@ func todoReq(t *testing.T, h http.Handler, cookie *http.Cookie, method, path str
 		json.NewEncoder(&buf).Encode(body)
 	}
 	req := httptest.NewRequest(method, path, &buf)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if cookie != nil {
 		req.AddCookie(cookie)
 	}

@@ -1,8 +1,11 @@
 package store
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // BackupData is the validated payload of a config export/import
@@ -17,23 +20,131 @@ type BackupData struct {
 	Settings map[string]string
 }
 
-// ApplyBackup writes a backup in one transaction. In replace mode the
-// existing groups/cards/widgets are deleted first; in merge mode the
-// imported rows are appended with fresh ids (group references are
-// remapped, sort order preserved after the existing rows). Settings
-// are upserted in both modes. Card.GroupID must reference an exported
-// group id; anything else aborts the whole import.
-func (s *Store) ApplyBackup(data BackupData, replace bool) error {
+// BackupSnapshot reads groups/cards/widget instances in a single
+// read transaction so an export cannot mix states from before and
+// after a concurrent edit (e.g. a card pointing at a group that is
+// not in the export).
+func (s *Store) BackupSnapshot() (groups []Group, cards []Card, widgets []WidgetInstance, err error) {
 	if err := s.EnsureWidgetTables(); err != nil {
-		return err
+		return nil, nil, nil, err
+	}
+	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		// Some drivers reject options; fall back to a plain tx,
+		// which still gives one consistent snapshot in SQLite.
+		tx, err = s.db.Begin()
+		if err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	defer tx.Rollback()
+
+	groups = []Group{}
+	rows, err := tx.Query(`SELECT ` + groupCols + ` FROM groups ORDER BY sort, id`)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for rows.Next() {
+		g, err := scanGroup(rows.Scan)
+		if err != nil {
+			rows.Close()
+			return nil, nil, nil, err
+		}
+		groups = append(groups, g)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, nil, nil, err
+	}
+	rows.Close()
+
+	cards = []Card{}
+	rows, err = tx.Query(`SELECT ` + cardCols + ` FROM cards ORDER BY group_id, sort, id`)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for rows.Next() {
+		c, err := scanCard(rows.Scan)
+		if err != nil {
+			rows.Close()
+			return nil, nil, nil, err
+		}
+		cards = append(cards, c)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, nil, nil, err
+	}
+	rows.Close()
+
+	widgets = []WidgetInstance{}
+	rows, err = tx.Query(`SELECT ` + widgetInstanceCols + ` FROM widget_instances ORDER BY sort, id`)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for rows.Next() {
+		inst, err := scanWidgetInstance(rows)
+		if err != nil {
+			rows.Close()
+			return nil, nil, nil, err
+		}
+		widgets = append(widgets, inst)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, nil, nil, err
+	}
+	rows.Close()
+	return groups, cards, widgets, tx.Commit()
+}
+
+// BackupResult reports what an import actually wrote.
+type BackupResult struct {
+	Groups            int
+	Cards             int
+	Widgets           int
+	SkippedDuplicates int
+}
+
+// backupCardKey is the merge-dedupe identity of a card within its
+// group: container binding wins, then the first non-empty URL
+// (normalized), then the name for URL-less cards.
+func backupCardKey(groupName string, c Card) string {
+	if name := strings.TrimSpace(c.ContainerName); name != "" {
+		return groupName + "\x00container\x00" + name
+	}
+	for _, raw := range []string{c.LanURL, c.WanURL, c.CustomURL} {
+		if u := strings.TrimSpace(raw); u != "" {
+			return groupName + "\x00url\x00" +
+				strings.TrimSuffix(strings.ToLower(u), "/")
+		}
+	}
+	return groupName + "\x00name\x00" + strings.TrimSpace(c.Name)
+}
+
+// ApplyBackup writes a backup in one transaction. In replace mode the
+// existing groups/cards/widgets are deleted first; in merge mode
+// imported groups reuse a same-name existing group and cards that
+// duplicate an existing (or earlier-in-file) card — same group name +
+// container/URL — are skipped and counted instead of piling up on
+// every re-import. Settings are upserted in both modes. Card.GroupID
+// must reference an exported group id; anything else aborts the
+// whole import.
+func (s *Store) ApplyBackup(data BackupData, replace bool) (BackupResult, error) {
+	var result BackupResult
+	if err := s.EnsureWidgetTables(); err != nil {
+		return result, err
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
-		return err
+		return result, err
 	}
 	defer tx.Rollback()
 
 	groupSortOffset, widgetSortOffset := 0, 0
+	existingGroupByName := map[string]int64{}
+	seenCards := map[string]bool{}
+	boundContainers := map[string]bool{}
 	if replace {
 		// Cards cascade with groups, but delete explicitly so the
 		// intent survives any future FK change.
@@ -43,25 +154,75 @@ func (s *Store) ApplyBackup(data BackupData, replace bool) error {
 			`DELETE FROM widget_instances`,
 		} {
 			if _, err := tx.Exec(stmt); err != nil {
-				return err
+				return result, err
 			}
 		}
 	} else {
 		var maxSort int
 		if err := tx.QueryRow(
 			`SELECT COALESCE(MAX(sort), -1) FROM groups`).Scan(&maxSort); err != nil {
-			return err
+			return result, err
 		}
 		groupSortOffset = maxSort + 1
 		if err := tx.QueryRow(
 			`SELECT COALESCE(MAX(sort), -1) FROM widget_instances`).Scan(&maxSort); err != nil {
-			return err
+			return result, err
 		}
 		widgetSortOffset = maxSort + 1
+
+		rows, err := tx.Query(`SELECT id, name FROM groups ORDER BY sort, id`)
+		if err != nil {
+			return result, err
+		}
+		groupNameByID := map[int64]string{}
+		for rows.Next() {
+			var id int64
+			var name string
+			if err := rows.Scan(&id, &name); err != nil {
+				rows.Close()
+				return result, err
+			}
+			groupNameByID[id] = name
+			if _, ok := existingGroupByName[name]; !ok {
+				existingGroupByName[name] = id
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return result, err
+		}
+		rows.Close()
+
+		rows, err = tx.Query(`SELECT ` + cardCols + ` FROM cards`)
+		if err != nil {
+			return result, err
+		}
+		for rows.Next() {
+			c, err := scanCard(rows.Scan)
+			if err != nil {
+				rows.Close()
+				return result, err
+			}
+			seenCards[backupCardKey(groupNameByID[c.GroupID], c)] = true
+			if name := strings.TrimSpace(c.ContainerName); name != "" {
+				boundContainers[name] = true
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return result, err
+		}
+		rows.Close()
 	}
 
 	groupIDs := make(map[int64]int64, len(data.Groups))
+	groupNames := make(map[int64]string, len(data.Groups))
 	for _, g := range data.Groups {
+		groupNames[g.ID] = g.Name
+		if existingID, ok := existingGroupByName[g.Name]; ok && !replace {
+			groupIDs[g.ID] = existingID
+			continue
+		}
 		collapsed, hideTitle := 0, 0
 		if g.Collapsed {
 			collapsed = 1
@@ -74,16 +235,30 @@ func (s *Store) ApplyBackup(data BackupData, replace bool) error {
 			g.Name, g.Sort+groupSortOffset, collapsed, g.Icon, g.IconStyle, hideTitle,
 			NormalizeDisplayMode(g.DisplayMode))
 		if err != nil {
-			return err
+			return result, err
 		}
 		id, _ := res.LastInsertId()
 		groupIDs[g.ID] = id
+		if !replace {
+			existingGroupByName[g.Name] = id
+		}
+		result.Groups++
 	}
 
 	for _, c := range data.Cards {
 		groupID, ok := groupIDs[c.GroupID]
 		if !ok {
-			return fmt.Errorf("card %q references unknown group %d", c.Name, c.GroupID)
+			return result, fmt.Errorf("card %q references unknown group %d", c.Name, c.GroupID)
+		}
+		key := backupCardKey(groupNames[c.GroupID], c)
+		container := strings.TrimSpace(c.ContainerName)
+		if seenCards[key] || (container != "" && boundContainers[container]) {
+			result.SkippedDuplicates++
+			continue
+		}
+		seenCards[key] = true
+		if container != "" {
+			boundContainers[container] = true
 		}
 		size := c.Size
 		if size == "" {
@@ -95,8 +270,9 @@ func (s *Store) ApplyBackup(data BackupData, replace bool) error {
 			groupID, c.Name, c.Icon, c.LanURL, c.WanURL, c.Note, c.Sort,
 			c.ContainerName, size, c.IconStyle, c.CustomURL, c.OpenMode,
 			boolInt(c.HealthCheckOff)); err != nil {
-			return err
+			return result, err
 		}
+		result.Cards++
 	}
 
 	for _, inst := range data.Widgets {
@@ -116,15 +292,19 @@ func (s *Store) ApplyBackup(data BackupData, replace bool) error {
 		if _, err := tx.Exec(`INSERT INTO widget_instances(widget_id, params_json, sort, enabled, size)
 			VALUES(?, ?, ?, ?, ?)`,
 			inst.WidgetID, string(paramsJSON), inst.Sort+widgetSortOffset, enabled, size); err != nil {
-			return err
+			return result, err
 		}
+		result.Widgets++
 	}
 
 	for key, value := range data.Settings {
 		if _, err := tx.Exec(`INSERT INTO settings(key, value) VALUES(?, ?)
 			ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value); err != nil {
-			return err
+			return result, err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return result, err
+	}
+	return result, nil
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -39,22 +40,51 @@ func FetchMagpie(ctx context.Context, baseURL, gatewayKey string) MagpieUsage {
 		headers["Authorization"] = "Bearer " + gatewayKey
 	}
 	c := client(base, false, nil)
-	var errs []string
+	// Periods + quotas are independent: fetch concurrently instead
+	// of five sequential round trips (each up to the 5s client
+	// timeout when magpie is down).
+	type fetchResult struct {
+		period string // "" = quotas
+		raw    json.RawMessage
+		err    error
+	}
+	results := make(chan fetchResult, 5)
+	var wg sync.WaitGroup
 	for _, period := range []string{"today", "7d", "30d", "all"} {
+		wg.Add(1)
+		go func(period string) {
+			defer wg.Done()
+			var raw json.RawMessage
+			err := doJSON(ctx, c, http.MethodGet,
+				base+"/v1/magpie/usage?period="+period, headers, nil, "", &raw)
+			results <- fetchResult{period: period, raw: raw, err: err}
+		}(period)
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
 		var raw json.RawMessage
-		if err := doJSON(ctx, c, http.MethodGet,
-			base+"/v1/magpie/usage?period="+period, headers, nil, "", &raw); err != nil {
-			errs = append(errs, fmt.Sprintf("usage(%s): %v", period, err))
+		err := doJSON(ctx, c, http.MethodGet, base+"/v1/magpie/quotas/cards",
+			headers, nil, "", &raw)
+		results <- fetchResult{raw: raw, err: err}
+	}()
+	wg.Wait()
+	close(results)
+	var errs []string
+	for res := range results {
+		if res.err != nil {
+			if res.period == "" {
+				errs = append(errs, fmt.Sprintf("quotas: %v", res.err))
+			} else {
+				errs = append(errs, fmt.Sprintf("usage(%s): %v", res.period, res.err))
+			}
 			continue
 		}
-		out.Usage[period] = raw
-	}
-	var quotasRaw json.RawMessage
-	if err := doJSON(ctx, c, http.MethodGet, base+"/v1/magpie/quotas/cards",
-		headers, nil, "", &quotasRaw); err != nil {
-		errs = append(errs, fmt.Sprintf("quotas: %v", err))
-	} else {
-		out.Quotas = normalizeQuotas(quotasRaw)
+		if res.period == "" {
+			out.Quotas = normalizeQuotas(res.raw)
+		} else {
+			out.Usage[res.period] = res.raw
+		}
 	}
 	out.OK = len(out.Usage) > 0 || string(out.Quotas) != "[]"
 	if len(errs) > 0 {

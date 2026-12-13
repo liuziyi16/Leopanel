@@ -1,17 +1,39 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { api } from '../api'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { api, ApiError } from '../api'
 import type { Alerts } from '../types'
 
 const emit = defineEmits<{ navigate: [tab: 'certs' | 'github'] }>()
 const alerts = ref<Alerts | null>(null)
+let timer: number | undefined
+let disposed = false
+let inFlight = false
 
-onMounted(async () => {
+async function load() {
+  if (disposed || inFlight) return
+  inFlight = true
   try {
-    alerts.value = await api.alerts()
-  } catch {
-    alerts.value = null
+    const next = await api.alerts()
+    if (!disposed) alerts.value = next
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) {
+      disposed = true
+      if (timer) window.clearInterval(timer)
+    }
+    // 失败保留旧提醒，不闪烁消失
+  } finally {
+    inFlight = false
   }
+}
+onMounted(() => {
+  void load()
+  timer = window.setInterval(() => {
+    if (!document.hidden) void load()
+  }, 60_000)
+})
+onUnmounted(() => {
+  disposed = true
+  if (timer) window.clearInterval(timer)
 })
 
 const hasAlerts = computed(

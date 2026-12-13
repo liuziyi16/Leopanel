@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { api } from '../api'
+import { api, ApiError } from '../api'
 import type { WeatherData } from '../types'
 import { weatherIcon, weatherText } from '../utils'
 
@@ -8,14 +8,28 @@ const weather = ref<WeatherData | null>(null)
 const open = ref(false)
 const root = ref<HTMLElement | null>(null)
 let timer: number | undefined
+let disposed = false
+let loadInFlight = false
+function stopPolling() {
+  disposed = true
+  if (timer) window.clearInterval(timer)
+  timer = undefined
+}
 
 async function load() {
+  if (disposed || loadInFlight) return
+  loadInFlight = true
   try {
     const res = await api.weather()
-    // 契约：失败时 200 返回 {error}，胶囊隐藏
-    weather.value = 'error' in res ? null : res
-  } catch {
-    weather.value = null
+    if (disposed) return
+    // 契约：失败时 200 返回 {error}；已有旧数据则保留不消失，首次失败才隐藏
+    if (!('error' in res)) weather.value = res
+    else if (!weather.value) weather.value = null
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) stopPolling()
+    if (!weather.value) weather.value = null
+  } finally {
+    loadInFlight = false
   }
 }
 
@@ -31,7 +45,7 @@ onMounted(() => {
   document.addEventListener('click', onDocClick)
 })
 onUnmounted(() => {
-  if (timer) window.clearInterval(timer)
+  stopPolling()
   document.removeEventListener('click', onDocClick)
 })
 

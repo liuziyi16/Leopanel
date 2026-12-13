@@ -46,7 +46,12 @@ export function setUnauthorizedHandler(fn: () => void) {
   unauthorizedHandler = fn
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+/** 统一 401 处理：widget/service/todo 等子 API 共用同一入口跳登录页 */
+export function notifyUnauthorized() {
+  unauthorizedHandler?.()
+}
+
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response
   try {
     res = await fetch(path, {
@@ -72,7 +77,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!res.ok) {
     if (res.status === 401 && !path.startsWith('/api/auth/')) {
-      unauthorizedHandler?.()
+      notifyUnauthorized()
     }
     const msg =
       data && typeof data === 'object' && 'error' in data
@@ -243,7 +248,7 @@ export const api = {
   exportBackup: async (): Promise<{ blob: Blob; filename: string }> => {
     const res = await fetch('/api/backup/export', { credentials: 'same-origin' })
     if (!res.ok) {
-      if (res.status === 401) unauthorizedHandler?.()
+      if (res.status === 401) notifyUnauthorized()
       throw new ApiError(res.status, `导出失败（${res.status}）`)
     }
     const match = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')

@@ -57,6 +57,9 @@ func (s *Store) EnsureServiceTables() error {
 	if _, err := s.db.Exec(serviceSchema); err != nil {
 		return err
 	}
+	if err := addMissingColumns(s.db, "integrations", "emby_play_history"); err != nil {
+		return err
+	}
 	serviceTablesDone[s] = true
 	return nil
 }
@@ -244,6 +247,7 @@ func (s *Store) StartPlaySession(integrationID int64, user, title string, at tim
 	if err != nil {
 		return 0, err
 	}
+	s.prunePlayHistory(at)
 	return res.LastInsertId()
 }
 
@@ -293,6 +297,37 @@ func (s *Store) PlayHistory(days int) ([]PlayHistoryItem, error) {
 		out = append(out, it)
 	}
 	return out, rows.Err()
+}
+
+// PlayHistoryTotals sums plays/seconds over ALL rows in the window
+// (PlayHistory's item list is capped at 50 aggregated rows, so totals
+// derived from it would undercount busy libraries).
+func (s *Store) PlayHistoryTotals(days int) (totalSeconds int64, totalPlays int, err error) {
+	if err := s.EnsureServiceTables(); err != nil {
+		return 0, 0, err
+	}
+	since := time.Now().UTC().AddDate(0, 0, -days).Format(time.RFC3339)
+	err = s.db.QueryRow(`SELECT COALESCE(SUM(played_seconds), 0), COUNT(*)
+		FROM emby_play_history WHERE started_at >= ?`, since).
+		Scan(&totalSeconds, &totalPlays)
+	return totalSeconds, totalPlays, err
+}
+
+// prunePlayHistory bounds the history table: rows older than a year
+// go, and the table is capped at maxPlayHistoryRows (oldest first).
+// Called on insert; both deletes are indexed/cheap at this scale.
+const maxPlayHistoryRows = 100000
+
+func (s *Store) prunePlayHistory(now time.Time) {
+	cutoff := now.UTC().AddDate(-1, 0, 0).Format(time.RFC3339)
+	s.db.Exec(`DELETE FROM emby_play_history WHERE started_at < ?`, cutoff)
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM emby_play_history`).Scan(&n); err == nil &&
+		n > maxPlayHistoryRows {
+		s.db.Exec(`DELETE FROM emby_play_history WHERE id IN
+			(SELECT id FROM emby_play_history ORDER BY started_at, id LIMIT ?)`,
+			n-maxPlayHistoryRows)
+	}
 }
 
 // SaveMagpieCache persists a magpie usage snapshot for the magpie-usage

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import type { Card, Group } from '../types'
+import { isImeComposing } from '../utils'
 import { widgetApi } from '../widget-api'
 
 /**
@@ -152,6 +153,7 @@ function pick(item: Item | undefined) {
 }
 
 function onKeydown(e: KeyboardEvent) {
+  if (isImeComposing(e)) return // IME 选词回车不触发打开/移动
   if (e.key === 'ArrowDown') {
     e.preventDefault()
     move(1)

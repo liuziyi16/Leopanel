@@ -45,6 +45,9 @@ func newServiceTestServer(t *testing.T, withBox bool) (*Server, http.Handler, *h
 func doServiceReq(t *testing.T, h http.Handler, cookie *http.Cookie, method, path, body string) (int, string) {
 	t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	req.AddCookie(cookie)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)

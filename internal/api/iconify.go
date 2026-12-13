@@ -130,7 +130,7 @@ func (s *Server) iconifySearch(ctx context.Context, q string) ([]string, int, er
 	req.Header.Set("Accept", "application/json")
 	resp, err := s.iconifyHTTPClient().Do(req)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, stripURLError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -205,7 +205,7 @@ func (s *Server) fetchIconifySVG(ctx context.Context, name string) ([]byte, erro
 	req.Header.Set("Accept", "image/svg+xml")
 	resp, err := s.iconifyHTTPClient().Do(req)
 	if err != nil {
-		return nil, err
+		return nil, stripURLError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

@@ -29,24 +29,47 @@ const loadError = ref('')
 const form = reactive({ url: '', key: '' })
 const saving = ref(false)
 let timer: number | undefined
+let disposed = false
+let usageInFlight = false
+let configInFlight = false
+function stopPolling() {
+  disposed = true
+  if (timer) window.clearInterval(timer)
+  timer = undefined
+}
 
 async function loadConfig() {
+  if (disposed || configInFlight) return
+  configInFlight = true
   try {
     const c = await serviceApi.getMagpieConfig()
+    if (disposed) return
     config.value = c
     form.url = c.url || ''
     form.key = ''
   } catch (e) {
-    toast.error(errorText(e))
+    if (disposed) return
+    if (e instanceof ApiError && e.status === 401) stopPolling()
+    else toast.error(errorText(e))
+  } finally {
+    configInFlight = false
   }
 }
 
 async function loadUsage() {
+  if (disposed || usageInFlight) return
+  usageInFlight = true
   try {
-    usage.value = await serviceApi.magpieUsage()
+    const next = await serviceApi.magpieUsage()
+    if (disposed) return
+    usage.value = next
     loadError.value = ''
   } catch (e) {
-    loadError.value = errorText(e)
+    if (disposed) return
+    if (e instanceof ApiError && e.status === 401) stopPolling()
+    loadError.value = errorText(e) // 保留旧 usage 数据
+  } finally {
+    usageInFlight = false
   }
 }
 
@@ -57,6 +80,7 @@ async function load() {
 }
 
 async function refresh() {
+  if (refreshing.value) return
   refreshing.value = true
   await loadUsage()
   refreshing.value = false
@@ -68,9 +92,7 @@ onMounted(() => {
     if (!document.hidden) loadUsage()
   }, 60 * 1000)
 })
-onUnmounted(() => {
-  if (timer) window.clearInterval(timer)
-})
+onUnmounted(stopPolling)
 
 async function saveConfig() {
   saving.value = true

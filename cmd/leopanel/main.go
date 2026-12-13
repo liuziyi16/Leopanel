@@ -39,7 +39,7 @@ func main() {
 	}
 	if box == nil {
 		log.Printf("警告: 未设置 LEOPANEL_MASTER_KEY，第三方凭据（天气 Key 等）保存功能已禁用；" +
-			"设置该环境变量（base64 32 字节或任意口令）后重启即可启用。")
+			"设置该环境变量（base64 32 字节随机值，或 ≥16 位口令）后重启即可启用。")
 	}
 
 	st, err := store.Open(dataDir)
@@ -48,21 +48,19 @@ func main() {
 	}
 	defer st.Close()
 
+	// Schema init failures are fatal: continuing would serve a panel
+	// whose writes fail one request at a time with no clear cause.
 	if err := st.EnsureServiceTables(); err != nil {
-		log.Printf("服务集成表初始化失败: %v", err)
+		log.Fatalf("服务集成表初始化失败: %v", err)
 	}
 	if err := st.EnsureTodoTables(); err != nil {
-		log.Printf("待办表初始化失败: %v", err)
+		log.Fatalf("待办表初始化失败: %v", err)
 	}
 	if err := st.EnsureWidgetTables(); err != nil {
-		log.Printf("小组件表初始化失败: %v", err)
+		log.Fatalf("小组件表初始化失败: %v", err)
 	}
 	srv := api.New(st, box, dockerSocket)
-	httpServer := &http.Server{
-		Addr:              ":" + port,
-		Handler:           srv.Handler(),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
+	httpServer := newHTTPServer(":"+port, srv.Handler())
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -103,5 +101,23 @@ func pollLoop(ctx context.Context, st *store.Store, srv *api.Server) {
 		case <-githubTicker.C:
 			srv.Github().RefreshAll(ctx)
 		}
+	}
+}
+
+// newHTTPServer builds the HTTP server with bounded timeouts.
+// WriteTimeout is generous because two handlers are legitimately
+// slow: dead-link checks run up to ~5 minutes across many cards and
+// container actions up to ~35s. ReadTimeout covers reading the whole
+// request (largest legitimate body is a 10MB bookmark upload on a
+// LAN); IdleTimeout reaps keep-alive connections.
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       2 * time.Minute,
+		WriteTimeout:      6 * time.Minute,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20,
 	}
 }

@@ -1,5 +1,6 @@
 import { computed, ref } from 'vue'
 import type { ThemeMode } from '../types'
+import { storageGet, storageSet } from '../utils'
 
 const STORAGE_KEY = 'leopanel-theme'
 
@@ -20,7 +21,7 @@ function apply() {
 
 /** 应用启动时调用：读本地缓存（防闪烁，index.html 内联脚本已先行设置） */
 export function initTheme() {
-  const saved = localStorage.getItem(STORAGE_KEY)
+  const saved = storageGet(STORAGE_KEY)
   if (saved === 'light' || saved === 'dark' || saved === 'system') {
     mode.value = saved
   }
@@ -39,7 +40,7 @@ export function initTheme() {
 /** 设置主题：即时生效 + 本地缓存；后端持久化由调用方走 settings 接口 */
 export function setTheme(m: ThemeMode) {
   mode.value = m
-  localStorage.setItem(STORAGE_KEY, m)
+  storageSet(STORAGE_KEY, m)
   apply()
 }
 

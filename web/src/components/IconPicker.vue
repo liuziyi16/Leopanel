@@ -3,6 +3,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { api } from '../api'
 import { errorText, toast } from '../composables/useToast'
 import type { CardIcon, CardIconStyle, IconifyIcon } from '../types'
+import { isImeComposing } from '../utils'
 import PanelIcon from './PanelIcon.vue'
 
 /**
@@ -141,7 +142,7 @@ async function searchIconify() {
 </script>
 
 <template>
-  <div class="icon-picker">
+  <div class="icon-picker" @keydown.enter="isImeComposing($event) && $event.preventDefault()">
     <div class="picker-head">
       <div class="segmented" role="group" aria-label="图标风格">
         <button type="button" :class="{ active: tab === 'text' }" @click="switchTab('text')">
@@ -227,7 +228,7 @@ async function searchIconify() {
         <input
           v-model="iconifyQuery"
           placeholder="搜 Iconify 在线图标，如 home / server / docker"
-          @keydown.enter.prevent="searchIconify"
+          @keydown.enter.prevent="!isImeComposing($event) && searchIconify()"
         />
         <button
           type="button"

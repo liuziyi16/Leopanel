@@ -39,12 +39,60 @@ export function formatStars(n: number): string {
   return String(n)
 }
 
-/** 用户填的地址可能没写协议，补 http:// */
+/** 用户填的地址可能没写协议，补 http://。协议白名单：仅 http/https，
+ * javascript:/data:/file: 等一律返回 ''，所有打开/跳转/iframe 入口共用。 */
 export function normalizeUrl(url: string): string {
-  const u = url.trim()
+  // 去掉浏览器会忽略的 tab/换行，防止 "java\tscript:" 之类绕过
+  const u = (url ?? '').replace(/[\t\r\n]/g, '').trim()
   if (!u) return ''
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(u)) return u
-  return `http://${u}`
+  let candidate: string
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(u)
+  if (scheme) {
+    const proto = scheme[1].toLowerCase()
+    // host:port 形态（如 localhost:3000、192.168.1.1:8080）不是协议
+    const looksLikeHostPort = /^[^/:\s]+:\d+(?:[/?#]|$)/.test(u)
+    if (proto !== 'http' && proto !== 'https') {
+      if (!looksLikeHostPort) return ''
+      candidate = `http://${u}`
+    } else {
+      if (!/^https?:\/\//i.test(u)) return ''
+      candidate = u
+    }
+  } else if (u.startsWith('//')) {
+    candidate = `http:${u}`
+  } else {
+    candidate = `http://${u}`
+  }
+  try {
+    const parsed = new URL(candidate)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return ''
+    if (!parsed.hostname) return ''
+  } catch {
+    return ''
+  }
+  return candidate
+}
+
+/** localStorage 安全访问：隐私模式/配额/被禁用时不抛错 */
+export function storageGet(key: string): string | null {
+  try { return localStorage.getItem(key) } catch { return null }
+}
+export function storageSet(key: string, value: string): void {
+  try { localStorage.setItem(key, value) } catch { /* ignore */ }
+}
+export function storageRemove(key: string): void {
+  try { localStorage.removeItem(key) } catch { /* ignore */ }
+}
+export function sessionGet(key: string): string | null {
+  try { return sessionStorage.getItem(key) } catch { return null }
+}
+export function sessionSet(key: string, value: string): void {
+  try { sessionStorage.setItem(key, value) } catch { /* ignore */ }
+}
+
+/** IME 组字中的回车（选词确认）不应触发提交；229 是部分浏览器组字 keyCode */
+export function isImeComposing(e: KeyboardEvent): boolean {
+  return e.isComposing || e.keyCode === 229
 }
 
 /** WMO 天气码 -> 图标 emoji（前端兜底映射） */

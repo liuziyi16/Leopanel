@@ -130,8 +130,8 @@ func parseBookmarks(data []byte) bookmarkParseResult {
 			href := bookmarkHref(attrs)
 			rawURL := strings.TrimSpace(html.UnescapeString(href))
 			u, err := url.Parse(rawURL)
-			if rawURL == "" || err != nil ||
-				(u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			if rawURL == "" || len(rawURL) > maxCardURLLength || err != nil ||
+				(u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
 				result.InvalidLinks++
 				continue
 			}
@@ -264,6 +264,14 @@ func readBookmarkUpload(w http.ResponseWriter, r *http.Request) (bookmarkParseRe
 
 // handleBookmarksPreview: POST /api/bookmarks/preview (multipart).
 func (s *Server) handleBookmarksPreview(w http.ResponseWriter, r *http.Request) {
+	// ParseMultipartForm spills large uploads to temp files; always
+	// remove them (readBookmarkUpload cannot: import still reads form
+	// values after it returns).
+	defer func() {
+		if r.MultipartForm != nil {
+			r.MultipartForm.RemoveAll()
+		}
+	}()
 	parsed, ok := readBookmarkUpload(w, r)
 	if !ok {
 		return
@@ -307,6 +315,11 @@ func normalizeBookmarkURL(raw string) string {
 // groups (reusing a same-name group with the same displayMode),
 // links become cards appended in file order.
 func (s *Server) handleBookmarksImport(w http.ResponseWriter, r *http.Request) {
+	defer func() {
+		if r.MultipartForm != nil {
+			r.MultipartForm.RemoveAll()
+		}
+	}()
 	parsed, ok := readBookmarkUpload(w, r)
 	if !ok {
 		return

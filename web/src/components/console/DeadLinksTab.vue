@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api } from '../../api'
 import { errorText, toast } from '../../composables/useToast'
 import type {
@@ -97,68 +97,102 @@ function kindsPayload(): DeadLinkKind[] | undefined {
     : [...selectedKinds.value]
 }
 
+let disposed = false
+let checkSeq = 0
+onUnmounted(() => {
+  disposed = true
+  checkSeq++ // 取消在途检测的后续批次/合并/提示
+})
+
+/** 检测开始时各卡地址快照：合并时过滤已删/已改地址的卡片结果 */
+let urlSnapshot = new Map<number, Record<string, string>>()
+function snapshotUrls() {
+  urlSnapshot = new Map(
+    cards.value.map((c) => [
+      c.id,
+      { lan: c.lanUrl ?? '', wan: c.wanUrl ?? '', custom: c.customUrl ?? '' },
+    ]),
+  )
+}
 function mergeResults(incoming: DeadLinkResult[]) {
   const map = new Map(results.value.map((r) => [`${r.cardId}:${r.kind}`, r]))
-  for (const r of incoming) map.set(`${r.cardId}:${r.kind}`, r)
+  for (const r of incoming) {
+    const card = cards.value.find((c) => c.id === r.cardId)
+    if (!card) continue // 已删除
+    const snap = urlSnapshot.get(r.cardId)?.[r.kind]
+    const current =
+      r.kind === 'lan' ? card.lanUrl : r.kind === 'wan' ? card.wanUrl : card.customUrl
+    if (snap !== undefined && (current ?? '') !== snap) continue // 已编辑地址，旧结果作废
+    map.set(`${r.cardId}:${r.kind}`, r)
+  }
   results.value = [...map.values()]
 }
 
 async function checkAll() {
-  if (checking.value) return
+  if (checking.value || recheckingKey.value) return // 与单条复检互斥
   if (!selectedKinds.value.length) {
     toast.info('至少勾选一种地址类型')
     return
   }
+  checking.value = true // 入口即置位，loadCards 期间防重入
+  const seq = ++checkSeq
+  try {
   await loadCards()
+  if (disposed || seq !== checkSeq) return
   if (loadError.value) return
   const targets = targetCards.value
   if (!targets.length) {
     toast.info('所选分组里没有卡片')
     return
   }
-  checking.value = true
+  snapshotUrls()
   hasRun.value = true
   results.value = []
   progressDone.value = 0
   progressTotal.value = targets.length
   const kinds = kindsPayload()
-  try {
     for (let i = 0; i < targets.length; i += BATCH_SIZE) {
+      if (disposed || seq !== checkSeq) return
       const batch = targets.slice(i, i + BATCH_SIZE)
       const res = await api.checkDeadLinks({
         cardIds: batch.map((c) => c.id),
         ...(kinds ? { kinds } : {}),
       })
+      if (disposed || seq !== checkSeq) return
       healthCheckEnabled.value = res.healthCheckEnabled
       lastCheckedAt.value = res.checkedAt
       mergeResults(res.results ?? [])
       progressDone.value += batch.length
     }
+    if (disposed || seq !== checkSeq) return
     const dead = results.value.filter((r) => r.status !== 'ok').length
     toast.success(
       dead ? `检测完成：${dead} 个地址异常` : '检测完成：全部地址正常',
     )
   } catch (e) {
-    toast.error(`检测失败：${errorText(e)}`)
+    if (!disposed && seq === checkSeq) toast.error(`检测失败：${errorText(e)}`)
   } finally {
-    checking.value = false
+    if (seq === checkSeq) checking.value = false
   }
 }
 
 async function recheckRow(row: DeadLinkResult) {
   const key = `${row.cardId}:${row.kind}`
-  if (recheckingKey.value) return
+  if (recheckingKey.value || checking.value) return // 与全量检测互斥
   recheckingKey.value = key
+  const seq = checkSeq
+  snapshotUrls()
   try {
     const res = await api.checkDeadLinks({
       cardIds: [row.cardId],
       kinds: [row.kind as DeadLinkKind],
     })
+    if (disposed || seq !== checkSeq) return
     healthCheckEnabled.value = res.healthCheckEnabled
     if (res.results?.length) mergeResults(res.results)
     else results.value = results.value.filter((r) => `${r.cardId}:${r.kind}` !== key)
   } catch (e) {
-    toast.error(`复检失败：${errorText(e)}`)
+    if (!disposed) toast.error(`复检失败：${errorText(e)}`)
   } finally {
     recheckingKey.value = ''
   }
@@ -217,7 +251,10 @@ function openEditor(row: DeadLinkResult) {
   editingCard.value = card
 }
 
+const savingCard = ref(false)
 async function saveCard(input: CardInput, id: number | null) {
+  if (savingCard.value) return
+  savingCard.value = true
   try {
     if (id === null) {
       const created = await api.createCard(input)
@@ -233,6 +270,8 @@ async function saveCard(input: CardInput, id: number | null) {
     toast.success('已保存，可重新检测确认')
   } catch (e) {
     toast.error(errorText(e))
+  } finally {
+    savingCard.value = false
   }
 }
 
@@ -429,6 +468,7 @@ async function confirmDelete() {
       :card="editingCard"
       :groups="groups"
       :default-group-id="editingCard.groupId"
+      :saving="savingCard"
       @save="saveCard"
       @close="editingCard = null"
       @remove="

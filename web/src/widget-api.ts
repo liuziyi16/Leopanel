@@ -1,4 +1,4 @@
-import { ApiError } from './api'
+import { request } from './api'
 
 /** 小组件系统 API 契约（与后端 internal/widgets + internal/api/widgets.go 对应） */
 
@@ -169,37 +169,7 @@ export interface ContainersResponse {
 
 export type ContainerAction = 'start' | 'stop' | 'restart'
 
-/* ---------- 请求层（与 api.ts 同口径，独立文件避免改整合文件） ---------- */
-
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  let res: Response
-  try {
-    res = await fetch(path, {
-      credentials: 'same-origin',
-      headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,
-      ...init,
-    })
-  } catch {
-    throw new ApiError(0, '网络请求失败，请检查连接')
-  }
-  const text = await res.text()
-  let data: unknown = null
-  if (text) {
-    try {
-      data = JSON.parse(text)
-    } catch {
-      data = null
-    }
-  }
-  if (!res.ok) {
-    const msg =
-      data && typeof data === 'object' && 'error' in data
-        ? String((data as { error: unknown }).error)
-        : `请求失败（${res.status}）`
-    throw new ApiError(res.status, msg)
-  }
-  return data as T
-}
+/* ---------- 请求层复用 api.ts request（401 统一处理） ---------- */
 
 function post<T>(path: string, body?: unknown): Promise<T> {
   return request<T>(path, {

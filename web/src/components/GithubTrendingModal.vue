@@ -10,6 +10,7 @@ import {
   type TrendingItem,
   type TrendingPeriod,
 } from '../service-api'
+import { normalizeUrl } from '../utils'
 import Modal from './Modal.vue'
 
 const props = defineProps<{
@@ -222,7 +223,7 @@ onMounted(() => {
           </span>
           <div class="rank-main">
             <div class="rank-head">
-              <a :href="item.url" target="_blank" rel="noopener" class="repo-link">
+              <a :href="normalizeUrl(item.url) || undefined" target="_blank" rel="noopener" class="repo-link">
                 {{ item.fullName }}
               </a>
               <span class="stars" title="Star">★ {{ formatCountK(item.stars) }}</span>

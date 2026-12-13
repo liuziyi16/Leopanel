@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -41,28 +42,83 @@ type Auth struct {
 	APIKey   string `json:"apiKey,omitempty"`
 	Username string `json:"username,omitempty"`
 	Password string `json:"password,omitempty"`
+	// Explicit clear flags (edit form): blank means "keep", so
+	// removing a credential — e.g. dropping a qB API key to switch
+	// back to username/password — needs an explicit signal. Merge
+	// applies clears first, then overlays non-empty fields, and the
+	// flags never survive into the merged (stored) value.
+	ClearToken    bool `json:"clearToken,omitempty"`
+	ClearAPIKey   bool `json:"clearApiKey,omitempty"`
+	ClearUsername bool `json:"clearUsername,omitempty"`
+	ClearPassword bool `json:"clearPassword,omitempty"`
+	ClearAll      bool `json:"clearAuth,omitempty"`
 }
 
 // UnmarshalJSON also accepts api_key / key spellings from the frontend.
 func (a *Auth) UnmarshalJSON(data []byte) error {
-	var raw map[string]string
+	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
-	a.Token = strings.TrimSpace(raw["token"])
-	a.APIKey = strings.TrimSpace(firstNonEmpty(raw["apiKey"], raw["api_key"], raw["key"]))
-	a.Username = strings.TrimSpace(raw["username"])
-	a.Password = raw["password"] // passwords may legitimately contain spaces
+	str := func(keys ...string) string {
+		for _, k := range keys {
+			var v string
+			if msg, ok := raw[k]; ok && json.Unmarshal(msg, &v) == nil && v != "" {
+				return v
+			}
+		}
+		return ""
+	}
+	boolean := func(keys ...string) bool {
+		for _, k := range keys {
+			var v bool
+			if msg, ok := raw[k]; ok && json.Unmarshal(msg, &v) == nil && v {
+				return true
+			}
+		}
+		return false
+	}
+	a.Token = strings.TrimSpace(str("token"))
+	a.APIKey = strings.TrimSpace(str("apiKey", "api_key", "key"))
+	a.Username = strings.TrimSpace(str("username"))
+	a.Password = str("password") // passwords may legitimately contain spaces
+	a.ClearToken = boolean("clearToken")
+	a.ClearAPIKey = boolean("clearApiKey", "clearAPIKey", "clear_api_key")
+	a.ClearUsername = boolean("clearUsername")
+	a.ClearPassword = boolean("clearPassword")
+	a.ClearAll = boolean("clearAuth", "clearAll")
 	return nil
 }
 
-// Empty reports whether no credential field is set.
-func (a Auth) Empty() bool {
-	return a.Token == "" && a.APIKey == "" && a.Username == "" && a.Password == ""
+// HasClear reports whether any explicit clear flag is set.
+func (a Auth) HasClear() bool {
+	return a.ClearToken || a.ClearAPIKey || a.ClearUsername ||
+		a.ClearPassword || a.ClearAll
 }
 
-// Merge overlays non-empty fields of next onto a (edit form: blank = keep).
+// Empty reports whether no credential field (and no clear flag) is
+// set. A clear-only payload is not empty: it is an edit instruction.
+func (a Auth) Empty() bool {
+	return a.Token == "" && a.APIKey == "" && a.Username == "" &&
+		a.Password == "" && !a.HasClear()
+}
+
+// Merge overlays non-empty fields of next onto a (edit form: blank =
+// keep), honoring next's explicit clear flags first so a credential
+// can be removed or switched (clearApiKey + username/password).
 func (a Auth) Merge(next Auth) Auth {
+	if next.ClearAll || next.ClearToken {
+		a.Token = ""
+	}
+	if next.ClearAll || next.ClearAPIKey {
+		a.APIKey = ""
+	}
+	if next.ClearAll || next.ClearUsername {
+		a.Username = ""
+	}
+	if next.ClearAll || next.ClearPassword {
+		a.Password = ""
+	}
 	if next.Token != "" {
 		a.Token = next.Token
 	}
@@ -75,6 +131,8 @@ func (a Auth) Merge(next Auth) Auth {
 	if next.Password != "" {
 		a.Password = next.Password
 	}
+	a.ClearToken, a.ClearAPIKey = false, false
+	a.ClearUsername, a.ClearPassword, a.ClearAll = false, false, false
 	return a
 }
 
@@ -105,6 +163,10 @@ type NowPlaying struct {
 	Progress float64 `json:"progress"`
 	Paused   bool    `json:"-"`
 	ItemID   string  `json:"-"`
+	// SessionID/DeviceID identify the playback session/device for
+	// play-history diffing; not shown on cards.
+	SessionID string `json:"-"`
+	DeviceID  string `json:"-"`
 }
 
 // Result is the outcome of one status fetch. On failure Online=false
@@ -207,9 +269,11 @@ func doJSON(ctx context.Context, c *http.Client, method, rawURL string,
 		io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		switch resp.StatusCode {
 		case http.StatusUnauthorized, http.StatusForbidden:
-			return fmt.Errorf("认证失败（上游返回 %d），请检查凭据", resp.StatusCode)
+			return &httpStatusError{Code: resp.StatusCode,
+				Msg: fmt.Sprintf("认证失败（上游返回 %d），请检查凭据", resp.StatusCode)}
 		default:
-			return fmt.Errorf("上游返回 %d", resp.StatusCode)
+			return &httpStatusError{Code: resp.StatusCode,
+				Msg: fmt.Sprintf("上游返回 %d", resp.StatusCode)}
 		}
 	}
 	if out == nil {
@@ -220,6 +284,23 @@ func doJSON(ctx context.Context, c *http.Client, method, rawURL string,
 		return fmt.Errorf("上游响应不是合法 JSON")
 	}
 	return nil
+}
+
+// httpStatusError carries the upstream status code so callers can
+// react (qB re-login on 403) without string matching.
+type httpStatusError struct {
+	Code int
+	Msg  string
+}
+
+func (e *httpStatusError) Error() string { return e.Msg }
+
+func statusCodeOf(err error) int {
+	var se *httpStatusError
+	if errors.As(err, &se) {
+		return se.Code
+	}
+	return 0
 }
 
 func friendlyNetError(err error) error {

@@ -31,13 +31,48 @@ import (
 
 var statusCache = services.NewCache[services.Result](30 * time.Second)
 
+// serviceFlights coalesces concurrent fetches for the same cache key
+// (status poller + homepage poll + detail drawer can all ask at once).
+var serviceFlights = struct {
+	sync.Mutex
+	m map[string]chan struct{}
+}{m: map[string]chan struct{}{}}
+
+// joinServiceFlight returns (flight, leader). Followers wait on the
+// channel, then re-read the cache the leader filled.
+func joinServiceFlight(key string) (chan struct{}, bool) {
+	serviceFlights.Lock()
+	defer serviceFlights.Unlock()
+	if flight, ok := serviceFlights.m[key]; ok {
+		return flight, false
+	}
+	flight := make(chan struct{})
+	serviceFlights.m[key] = flight
+	return flight, true
+}
+
+func finishServiceFlight(key string, flight chan struct{}) {
+	serviceFlights.Lock()
+	if serviceFlights.m[key] == flight {
+		delete(serviceFlights.m, key)
+	}
+	serviceFlights.Unlock()
+	close(flight)
+}
+
 // downloaderStatusCache is shorter-lived: speeds on downloader cards
 // go stale fast, and qB/Transmission status calls are cheap.
 var downloaderStatusCache = services.NewCache[services.Result](10 * time.Second)
 
+// downloaderDetailCache: the detail drawer polls while open; 5s of
+// server cache keeps that from becoming a qB login+list per poll
+// (the qB session itself is also cached in the services package).
+var downloaderDetailCache = services.NewCache[services.DownloaderDetail](5 * time.Second)
+
 func clearStatusCaches() {
 	statusCache.Clear()
 	downloaderStatusCache.Clear()
+	downloaderDetailCache.Clear()
 }
 
 // registerServiceRoutes mounts all service-integration + magpie routes.
@@ -73,10 +108,13 @@ type integrationView struct {
 }
 
 func viewOf(in store.Integration) integrationView {
-	cfg := json.RawMessage(in.ConfigJSON)
-	if len(cfg) == 0 || !json.Valid(cfg) {
-		cfg = json.RawMessage("{}")
+	// Re-normalize through parseConfig so config stored before unknown
+	// fields were dropped cannot echo stray plaintext back to clients.
+	cfgJSON, _, err := parseConfig(json.RawMessage(in.ConfigJSON))
+	if err != nil {
+		cfgJSON = "{}"
 	}
+	cfg := json.RawMessage(cfgJSON)
 	return integrationView{
 		ID: in.ID, Type: in.Type, Name: in.Name, URL: in.URL,
 		OpenURL: in.OpenURL, Enabled: in.Enabled, Sort: in.Sort,
@@ -97,7 +135,10 @@ type serviceRequest struct {
 }
 
 // parseConfig validates the raw config object; returns it normalized
-// (unknown fields preserved) plus the parsed struct for adapters.
+// plus the parsed struct for adapters. Unknown fields are DROPPED,
+// not preserved: config is stored and echoed in plaintext, so a
+// credential mistakenly (or maliciously) placed there must not be
+// persisted or reflected. Only the known Config fields survive.
 func parseConfig(raw json.RawMessage) (string, services.Config, error) {
 	var cfg services.Config
 	if len(raw) == 0 || string(raw) == "null" {
@@ -106,7 +147,11 @@ func parseConfig(raw json.RawMessage) (string, services.Config, error) {
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return "", cfg, fmt.Errorf("config 不合法")
 	}
-	return string(raw), cfg, nil
+	normalized, err := json.Marshal(cfg)
+	if err != nil {
+		return "", cfg, fmt.Errorf("config 不合法")
+	}
+	return string(normalized), cfg, nil
 }
 
 // validateServiceInput checks type/name/url/openUrl/config. Returns the
@@ -256,29 +301,46 @@ func (s *Server) handleUpdateService(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	// Auth: blank fields keep existing. Providing any credential while
-	// no master key is set is a hard error, not a silent drop.
+	// Auth: blank fields keep existing — but only while the service
+	// stays on the same origin. Stored credentials are bound to the
+	// stored URL's origin: moving to a different scheme/host/port
+	// without supplying fresh credentials clears them (hasAuth=false
+	// in the response) instead of leaking them to the new host, and
+	// a partial credential set is never merged with stored fields
+	// across an origin change. Providing any credential while no
+	// master key is set is a hard error, not a silent drop.
 	authEnc := existing.AuthEnc
+	originChanged := !sameOrigin(existing.URL, base)
 	if !req.Auth.Empty() {
 		if s.box == nil {
 			writeError(w, http.StatusBadRequest, "master_key_not_set")
 			return
 		}
-		stored, err := s.decryptAuth(existing)
-		if err != nil {
-			// Stored blob unreadable (key rotated): the freshly
-			// provided credentials replace it wholesale.
-			stored = services.Auth{}
+		merged := req.Auth
+		if !originChanged {
+			stored, err := s.decryptAuth(existing)
+			if err != nil {
+				// Stored blob unreadable (key rotated): the freshly
+				// provided credentials replace it wholesale.
+				stored = services.Auth{}
+			}
+			merged = stored.Merge(req.Auth)
 		}
-		merged := stored.Merge(req.Auth)
 		if err := services.RequireAuth(req.Type, merged); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		var err error
 		if authEnc, err = s.encryptAuth(merged); err != nil {
 			writeError(w, http.StatusInternalServerError, "internal_error")
 			return
 		}
+	} else if originChanged {
+		// Blank auth + new origin: drop the stored credentials. The
+		// integration is saved unauthenticated (RequireAuth is not
+		// applied) so the move itself succeeds and the user re-enters
+		// credentials against the new host.
+		authEnc = ""
 	} else if existing.AuthEnc == "" {
 		if err := services.RequireAuth(req.Type, req.Auth); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
@@ -338,18 +400,28 @@ func (s *Server) handleTestService(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
+	var existing *store.Integration
 	if req.ID > 0 {
-		existing, err := s.st.GetIntegration(req.ID)
+		storedIntegration, err := s.st.GetIntegration(req.ID)
 		if err != nil {
 			storeError(w, err)
 			return
 		}
-		stored, err := s.decryptAuth(existing)
-		if err != nil && req.Auth.Empty() {
-			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
-			return
+		existing = &storedIntegration
+		// Origin binding: stored credentials are only merged in when
+		// the probed URL stays on the stored origin (or is not
+		// overridden). Testing a different origin requires the caller
+		// to supply the full credential set; stored secrets are never
+		// sent to a host they were not saved for.
+		probedURL := strings.TrimSpace(req.URL)
+		if probedURL == "" || sameOrigin(existing.URL, probedURL) {
+			stored, err := s.decryptAuth(*existing)
+			if err != nil && req.Auth.Empty() {
+				writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+			req.Auth = stored.Merge(req.Auth)
 		}
-		req.Auth = stored.Merge(req.Auth)
 		if req.Type == "" {
 			req.Type = existing.Type
 		}
@@ -373,7 +445,9 @@ func (s *Server) handleTestService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result := services.Fetch(r.Context(), req.Type, base, req.Auth, cfg)
-	if req.ID > 0 {
+	if existing != nil && sameOrigin(existing.URL, base) {
+		// Only a probe of the stored origin says anything about the
+		// stored integration's health.
 		s.st.SetIntegrationHealth(req.ID, result.Online, result.Error)
 	}
 	resp := map[string]any{"ok": result.Online}
@@ -388,7 +462,12 @@ func (s *Server) handleTestService(w http.ResponseWriter, r *http.Request) {
 // --- status cards ---
 
 type serviceCard struct {
-	ID      int64           `json:"id"`
+	ID int64 `json:"id"`
+	// Key uniquely identifies a display card: HA integrations split
+	// into several cards that share the integration ID, so the
+	// frontend list key must include the chunk.
+	Key     string          `json:"key"`
+	Chunk   int             `json:"chunk"`
 	Type    string          `json:"type"`
 	Name    string          `json:"name"`
 	OpenURL string          `json:"openUrl"`
@@ -399,7 +478,10 @@ type serviceCard struct {
 }
 
 // fetchIntegration returns the (possibly cached) status for one
-// integration and records health on fresh fetches.
+// integration and records health on fresh fetches. Concurrent misses
+// for the same integration coalesce into one upstream fetch, which
+// runs detached from any single caller: a client disconnect must not
+// record the service as offline or cache a cancelled error.
 func (s *Server) fetchIntegration(ctx context.Context, in store.Integration) services.Result {
 	sum := sha256.Sum256([]byte(in.Type + "|" + in.URL + "|" + in.ConfigJSON + "|" + in.AuthEnc))
 	key := strconv.FormatInt(in.ID, 10) + "|" + hex.EncodeToString(sum[:8])
@@ -407,23 +489,42 @@ func (s *Server) fetchIntegration(ctx context.Context, in store.Integration) ser
 	if services.IsDownloaderType(in.Type) {
 		cache = downloaderStatusCache
 	}
-	if cached, ok := cache.Get(key); ok {
-		return cached
+	for {
+		if cached, ok := cache.Get(key); ok {
+			return cached
+		}
+		flight, leader := joinServiceFlight("status|" + key)
+		if !leader {
+			select {
+			case <-flight:
+				continue
+			case <-ctx.Done():
+				return services.Result{Online: false, Error: ctx.Err().Error(),
+					Stats: []services.Stat{}, Extra: map[string]any{}}
+			}
+		}
+		auth, err := s.decryptAuth(in)
+		var result services.Result
+		cancelled := false
+		if err != nil {
+			result = services.Result{Online: false, Error: err.Error(),
+				Stats: []services.Stat{}, Extra: map[string]any{}}
+		} else {
+			_, cfg, _ := parseConfig(json.RawMessage(in.ConfigJSON))
+			fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+			result = services.Fetch(fetchCtx, in.Type, in.URL, auth, cfg)
+			cancelled = fetchCtx.Err() == context.Canceled
+			cancel()
+		}
+		if !cancelled {
+			cache.Set(key, result)
+			if err := s.st.SetIntegrationHealth(in.ID, result.Online, result.Error); err != nil {
+				log.Printf("services: health update %d: %v", in.ID, err)
+			}
+		}
+		finishServiceFlight("status|"+key, flight)
+		return result
 	}
-	auth, err := s.decryptAuth(in)
-	var result services.Result
-	if err != nil {
-		result = services.Result{Online: false, Error: err.Error(),
-			Stats: []services.Stat{}, Extra: map[string]any{}}
-	} else {
-		_, cfg, _ := parseConfig(json.RawMessage(in.ConfigJSON))
-		result = services.Fetch(ctx, in.Type, in.URL, auth, cfg)
-	}
-	cache.Set(key, result)
-	if err := s.st.SetIntegrationHealth(in.ID, result.Online, result.Error); err != nil {
-		log.Printf("services: health update %d: %v", in.ID, err)
-	}
-	return result
 }
 
 // cardsFor expands one integration result into display cards: HA splits
@@ -434,7 +535,8 @@ func cardsFor(in store.Integration, result services.Result) []serviceCard {
 		openURL = in.URL
 	}
 	base := serviceCard{
-		ID: in.ID, Type: in.Type, Name: in.Name, OpenURL: openURL,
+		ID: in.ID, Key: strconv.FormatInt(in.ID, 10) + "-0",
+		Type: in.Type, Name: in.Name, OpenURL: openURL,
 		Online: result.Online, Error: result.Error,
 		Stats: result.Stats, Extra: result.Extra,
 	}
@@ -454,6 +556,8 @@ func cardsFor(in store.Integration, result services.Result) []serviceCard {
 			end = len(result.Stats)
 		}
 		card := base
+		card.Chunk = i / 4
+		card.Key = fmt.Sprintf("%d-%d", in.ID, card.Chunk)
 		card.Stats = result.Stats[i:end]
 		card.Extra = map[string]any{"chunk": i / 4}
 		if i > 0 {
@@ -511,21 +615,57 @@ func (s *Server) handleDownloaderDetail(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "该集成不是下载器（仅 qb / transmission）")
 		return
 	}
+	sum := sha256.Sum256([]byte(in.Type + "|" + in.URL + "|" + in.ConfigJSON + "|" + in.AuthEnc))
+	cacheKey := strconv.FormatInt(in.ID, 10) + "|" + hex.EncodeToString(sum[:8])
 	var detail services.DownloaderDetail
-	auth, err := s.decryptAuth(in)
-	if err != nil {
-		detail = services.DownloaderDetail{
-			Online: false, Error: err.Error(),
-			FreeSpaceBytes: -1, DHT: -1, Torrents: []services.TorrentInfo{},
+	for {
+		if cached, ok := downloaderDetailCache.Get(cacheKey); ok {
+			detail = cached
+			break
 		}
-	} else {
-		_, cfg, _ := parseConfig(json.RawMessage(in.ConfigJSON))
-		detail = services.FetchDownloaderDetail(r.Context(), in.Type, in.URL, auth, cfg)
+		flight, leader := joinServiceFlight("detail|" + cacheKey)
+		if !leader {
+			select {
+			case <-flight:
+				continue
+			case <-r.Context().Done():
+				return
+			}
+		}
+		auth, err := s.decryptAuth(in)
+		cancelled := false
+		if err != nil {
+			detail = services.DownloaderDetail{
+				Online: false, Error: err.Error(),
+				FreeSpaceBytes: -1, DHT: -1, Torrents: []services.TorrentInfo{},
+			}
+		} else {
+			_, cfg, _ := parseConfig(json.RawMessage(in.ConfigJSON))
+			fetchCtx, cancel := context.WithTimeout(
+				context.WithoutCancel(r.Context()), 20*time.Second)
+			detail = services.FetchDownloaderDetail(fetchCtx, in.Type, in.URL, auth, cfg)
+			cancelled = fetchCtx.Err() == context.Canceled
+			cancel()
+		}
+		detail.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		if !cancelled {
+			// Offline details get a shorter negative TTL so a fixed
+			// service recovers quickly but a dead one is not hammered.
+			if detail.Online {
+				downloaderDetailCache.Set(cacheKey, detail)
+			} else {
+				downloaderDetailCache.SetWithTTL(cacheKey, detail, 2*time.Second)
+			}
+		}
+		finishServiceFlight("detail|"+cacheKey, flight)
+		break
 	}
 	detail.ID = in.ID
 	detail.Type = in.Type
 	detail.Name = in.Name
-	detail.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	if detail.UpdatedAt == "" {
+		detail.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	}
 	writeJSON(w, http.StatusOK, detail)
 }
 
@@ -546,11 +686,12 @@ func (s *Server) handleEmbyHistory(w http.ResponseWriter, r *http.Request) {
 		storeError(w, err)
 		return
 	}
-	var totalSeconds int64
-	totalPlays := 0
-	for _, it := range items {
-		totalSeconds += it.PlayedSeconds
-		totalPlays += it.Plays
+	// Totals cover every row in the window, not just the top-50
+	// aggregated items returned for display.
+	totalSeconds, totalPlays, err := s.st.PlayHistoryTotals(days)
+	if err != nil {
+		storeError(w, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"days": days, "totalSeconds": totalSeconds,
@@ -595,7 +736,11 @@ func (s *Server) pollEmbyHistory(ctx context.Context, now time.Time) {
 			continue // keep previous snapshot; retry next frame
 		}
 		for _, np := range sessions {
-			key := fmt.Sprintf("%d|%s|%s|%s", in.ID, np.User, np.ItemID, np.Title)
+			// Session/device identity distinguishes two devices (or
+			// two sessions) playing the same item for the same user,
+			// which user+item+title alone would merge into one row.
+			key := fmt.Sprintf("%d|%s|%s|%s|%s|%s", in.ID, np.SessionID,
+				np.DeviceID, np.User, np.ItemID, np.Title)
 			seen[key] = true
 			if prev, ok := playSessions[key]; ok && now.Sub(prev.lastSeen) <= 45*time.Second {
 				if !prev.paused {

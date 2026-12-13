@@ -1,7 +1,6 @@
 // 服务集成（HA / qBittorrent / Transmission / Emby）+ magpie 用量 + Emby 播放记录
-// + GitHub 趋势榜的类型与 API。与后端契约对应；不改 types.ts / api.ts
-// （api.ts 的 request 未导出，这里自带一层同口径请求）。
-import { ApiError } from './api'
+// + GitHub 趋势榜的类型与 API。与后端契约对应；请求复用 api.ts（401 统一）。
+import { request } from './api'
 
 export type ServiceType = 'ha' | 'qb' | 'transmission' | 'emby'
 
@@ -100,6 +99,8 @@ export interface ServiceStatusCard {
   extra?: {
     nowPlaying?: NowPlaying[]
     downloader?: DownloaderExtra
+    /** HA 实体分片序号（每 4 个实体一张续卡），后端 cardsFor 下发 */
+    chunk?: number
   } | null
 }
 
@@ -268,36 +269,6 @@ export function formatCountK(n: number): string {
     return `${v >= 100 ? Math.round(v) : v.toFixed(1).replace(/\.0$/, '')}k`
   }
   return String(n)
-}
-
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  let res: Response
-  try {
-    res = await fetch(path, {
-      credentials: 'same-origin',
-      headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,
-      ...init,
-    })
-  } catch {
-    throw new ApiError(0, '网络请求失败，请检查连接')
-  }
-  const text = await res.text()
-  let data: unknown = null
-  if (text) {
-    try {
-      data = JSON.parse(text)
-    } catch {
-      data = null
-    }
-  }
-  if (!res.ok) {
-    const msg =
-      data && typeof data === 'object' && 'error' in data
-        ? String((data as { error: unknown }).error)
-        : `请求失败（${res.status}）`
-    throw new ApiError(res.status, msg)
-  }
-  return data as T
 }
 
 function post<T>(path: string, body?: unknown): Promise<T> {

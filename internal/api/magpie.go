@@ -51,17 +51,23 @@ func (s *Server) handlePutMagpieConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		req.URL = normalized
 	}
+	storedURL := s.settingOr(setMagpieURL, "")
 	if err := s.st.SetSetting(setMagpieURL, req.URL); err != nil {
 		storeError(w, err)
 		return
 	}
-	if req.URL == "" {
-		// Clearing the URL clears the stored key with it.
+	if req.URL == "" || (req.Key == "" && !sameOrigin(storedURL, req.URL)) {
+		// Clearing the URL clears the stored key with it. So does
+		// moving to a different origin with a blank key field: the
+		// stored Gateway Key is bound to the stored origin and must
+		// not be sent to the new host (hasKey=false in the response;
+		// re-enter the key against the new address). Same-origin
+		// edits with a blank key keep it, as before.
 		if err := s.st.SetSetting(setMagpieKeyEnc, ""); err != nil {
 			storeError(w, err)
 			return
 		}
-	} else if req.Key != "" { // blank key = keep existing
+	} else if req.Key != "" { // blank key = keep existing (same origin)
 		enc, err := s.box.Encrypt(req.Key)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "internal_error")
@@ -110,17 +116,36 @@ func (s *Server) handleMagpieUsage(w http.ResponseWriter, r *http.Request) {
 	}
 	sum := sha256.Sum256([]byte(url + "|" + key))
 	cacheKey := hex.EncodeToString(sum[:8])
-	if cached, ok := magpieCache.Get(cacheKey); ok && cached.OK {
-		writeJSON(w, http.StatusOK, cached)
+	for {
+		// Negative results are cached briefly too: a down magpie
+		// must not be re-fetched (5 upstream calls) on every poll.
+		if cached, ok := magpieCache.Get(cacheKey); ok {
+			writeJSON(w, http.StatusOK, cached)
+			return
+		}
+		flight, leader := joinServiceFlight("magpie|" + cacheKey)
+		if !leader {
+			select {
+			case <-flight:
+				continue
+			case <-r.Context().Done():
+				return
+			}
+		}
+		usage := services.FetchMagpie(r.Context(), url, key)
+		if r.Context().Err() == nil {
+			if usage.OK {
+				magpieCache.Set(cacheKey, usage)
+				// Persist a snapshot for the magpie-usage home widget.
+				if raw, err := json.Marshal(usage); err == nil {
+					_ = s.st.SaveMagpieCache("usage", string(raw), usage.FetchedAt)
+				}
+			} else {
+				magpieCache.SetWithTTL(cacheKey, usage, 30*time.Second)
+			}
+		}
+		finishServiceFlight("magpie|"+cacheKey, flight)
+		writeJSON(w, http.StatusOK, usage)
 		return
 	}
-	usage := services.FetchMagpie(r.Context(), url, key)
-	if usage.OK {
-		magpieCache.Set(cacheKey, usage)
-		// Persist a snapshot for the magpie-usage home widget.
-		if raw, err := json.Marshal(usage); err == nil {
-			_ = s.st.SaveMagpieCache("usage", string(raw), usage.FetchedAt)
-		}
-	}
-	writeJSON(w, http.StatusOK, usage)
 }

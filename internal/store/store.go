@@ -3,8 +3,11 @@
 package store
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"time"
@@ -146,9 +149,13 @@ func Open(dataDir string) (*Store, error) {
 	return s, nil
 }
 
-// additiveColumns are columns added after the first release. The schema
-// const covers fresh databases; existing ones get them via ALTER TABLE
-// (SQLite has no ADD COLUMN IF NOT EXISTS, so probe PRAGMA table_info).
+// additiveColumns are columns added after the first release (or columns
+// of tables created lazily by Ensure* functions, which may exist in an
+// older shape). The schema consts cover fresh databases; existing ones
+// get missing columns via ALTER TABLE (SQLite has no ADD COLUMN IF NOT
+// EXISTS, so probe PRAGMA table_info). Tables that do not exist yet are
+// skipped — their Ensure* function creates them in current shape and
+// then re-runs the additive pass for its tables.
 var additiveColumns = []struct{ table, column, decl string }{
 	{"groups", "collapsed", "INTEGER NOT NULL DEFAULT 0"},
 	{"groups", "icon", "TEXT NOT NULL DEFAULT ''"},
@@ -161,10 +168,68 @@ var additiveColumns = []struct{ table, column, decl string }{
 	{"cards", "custom_url", "TEXT NOT NULL DEFAULT ''"},
 	{"cards", "open_mode", "TEXT NOT NULL DEFAULT ''"},
 	{"cards", "health_check_off", "INTEGER NOT NULL DEFAULT 0"},
+	// todos / todo_lists (EnsureTodoTables)
+	{"todo_lists", "color", "TEXT NOT NULL DEFAULT '#2563eb'"},
+	{"todo_lists", "sort", "INTEGER NOT NULL DEFAULT 0"},
+	{"todos", "list_id", "INTEGER NOT NULL DEFAULT 0"},
+	{"todos", "parent_id", "INTEGER NOT NULL DEFAULT 0"},
+	{"todos", "note", "TEXT NOT NULL DEFAULT ''"},
+	{"todos", "important", "INTEGER NOT NULL DEFAULT 0"},
+	{"todos", "my_day_date", "TEXT NOT NULL DEFAULT ''"},
+	{"todos", "due_at", "TEXT NOT NULL DEFAULT ''"},
+	{"todos", "repeat_rule", "TEXT NOT NULL DEFAULT ''"},
+	{"todos", "remind", "INTEGER NOT NULL DEFAULT 0"},
+	{"todos", "done_at", "TEXT NOT NULL DEFAULT ''"},
+	{"todos", "deleted_at", "TEXT NOT NULL DEFAULT ''"},
+	{"todos", "sort", "INTEGER NOT NULL DEFAULT 0"},
+	{"todos", "created_at", "TEXT NOT NULL DEFAULT ''"},
+	{"todos", "spawned_from", "INTEGER NOT NULL DEFAULT 0"},
+	// integrations / emby_play_history (EnsureServiceTables)
+	{"integrations", "open_url", "TEXT NOT NULL DEFAULT ''"},
+	{"integrations", "enabled", "INTEGER NOT NULL DEFAULT 1"},
+	{"integrations", "sort", "INTEGER NOT NULL DEFAULT 0"},
+	{"integrations", "auth_enc", "TEXT NOT NULL DEFAULT ''"},
+	{"integrations", "config_json", "TEXT NOT NULL DEFAULT '{}'"},
+	{"integrations", "last_ok_at", "TEXT NOT NULL DEFAULT ''"},
+	{"integrations", "last_error", "TEXT NOT NULL DEFAULT ''"},
+	{"integrations", "created_at", "TEXT NOT NULL DEFAULT ''"},
+	{"integrations", "updated_at", "TEXT NOT NULL DEFAULT ''"},
+	{"emby_play_history", "user", "TEXT NOT NULL DEFAULT ''"},
+	{"emby_play_history", "title", "TEXT NOT NULL DEFAULT ''"},
+	{"emby_play_history", "played_seconds", "INTEGER NOT NULL DEFAULT 0"},
+	{"emby_play_history", "started_at", "TEXT NOT NULL DEFAULT ''"},
+	{"emby_play_history", "updated_at", "TEXT NOT NULL DEFAULT ''"},
+	// widget_instances (EnsureWidgetTables)
+	{"widget_instances", "params_json", "TEXT NOT NULL DEFAULT '{}'"},
+	{"widget_instances", "sort", "INTEGER NOT NULL DEFAULT 0"},
+	{"widget_instances", "enabled", "INTEGER NOT NULL DEFAULT 1"},
+	{"widget_instances", "size", "TEXT NOT NULL DEFAULT '1x1'"},
 }
 
-func migrate(db *sql.DB) error {
+// addMissingColumns applies additiveColumns for the given tables
+// (all tables when none are named), skipping tables that do not exist.
+func addMissingColumns(db *sql.DB, tables ...string) error {
+	want := map[string]bool{}
+	for _, t := range tables {
+		want[t] = true
+	}
+	exists := map[string]bool{}
 	for _, c := range additiveColumns {
+		if len(want) > 0 && !want[c.table] {
+			continue
+		}
+		if _, checked := exists[c.table]; !checked {
+			var n int
+			err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`,
+				c.table).Scan(&n)
+			if err != nil {
+				return err
+			}
+			exists[c.table] = n > 0
+		}
+		if !exists[c.table] {
+			continue
+		}
 		rows, err := db.Query(`PRAGMA table_info(` + c.table + `)`)
 		if err != nil {
 			return err
@@ -196,6 +261,42 @@ func migrate(db *sql.DB) error {
 		}
 	}
 	return nil
+}
+
+func migrate(db *sql.DB) error {
+	if err := addMissingColumns(db); err != nil {
+		return err
+	}
+	ensureContainerUniqueIndex(db)
+	return nil
+}
+
+// ensureContainerUniqueIndex creates the partial unique index on
+// cards(container_name) so one container binds to at most one card
+// (wizard/autobind races then conflict instead of duplicating). If the
+// existing data already has duplicate bindings the index is skipped
+// (logged) rather than failing startup or silently clearing bindings;
+// it is retried on every startup, so fixing the duplicates by hand
+// lets it land later.
+func ensureContainerUniqueIndex(db *sql.DB) {
+	var dupes int
+	err := db.QueryRow(`SELECT COUNT(*) FROM (
+		SELECT container_name FROM cards
+		WHERE TRIM(container_name) <> ''
+		GROUP BY container_name HAVING COUNT(*) > 1)`).Scan(&dupes)
+	if err != nil {
+		log.Printf("store: container unique index check failed: %v", err)
+		return
+	}
+	if dupes > 0 {
+		log.Printf("store: %d container name(s) bound to multiple cards; "+
+			"skipping unique index on cards(container_name) until duplicates are resolved", dupes)
+		return
+	}
+	if _, err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_cards_container_name
+		ON cards(container_name) WHERE container_name <> ''`); err != nil {
+		log.Printf("store: create container unique index failed: %v", err)
+	}
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -251,6 +352,20 @@ func (s *Store) SetMeta(key, value string) error {
 	return err
 }
 
+// SetMetaIfAbsent atomically sets key only when it is absent or empty,
+// reporting whether this call won. It makes first-run setup race-free:
+// two concurrent setup requests cannot both claim the password.
+func (s *Store) SetMetaIfAbsent(key, value string) (bool, error) {
+	res, err := s.db.Exec(`INSERT INTO meta(key, value) VALUES(?, ?)
+		ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE meta.value=''`,
+		key, value)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 func (s *Store) Setting(key string) (string, error) {
 	var v string
 	err := s.db.QueryRow(`SELECT value FROM settings WHERE key=?`, key).Scan(&v)
@@ -268,10 +383,21 @@ func (s *Store) SetSetting(key, value string) error {
 
 // --- sessions ---
 
+// Sessions are stored as SHA-256 hashes of the cookie token, never the
+// token itself: a leaked database does not yield usable session cookies
+// (same treatment as API tokens). Callers keep passing the plaintext
+// token; hashing happens here. Sessions issued before this change hold
+// plaintext rows and simply stop validating (one forced re-login).
+
+func hashSessionToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
 func (s *Store) CreateSession(token string, ttl time.Duration) error {
 	now := time.Now().UTC()
 	_, err := s.db.Exec(`INSERT INTO sessions(token, created_at, expires_at) VALUES(?, ?, ?)`,
-		token, now.Format(time.RFC3339), now.Add(ttl).Format(time.RFC3339))
+		hashSessionToken(token), now.Format(time.RFC3339), now.Add(ttl).Format(time.RFC3339))
 	return err
 }
 
@@ -279,26 +405,27 @@ func (s *Store) SessionValid(token string) bool {
 	if token == "" {
 		return false
 	}
+	hashed := hashSessionToken(token)
 	var expires string
-	err := s.db.QueryRow(`SELECT expires_at FROM sessions WHERE token=?`, token).Scan(&expires)
+	err := s.db.QueryRow(`SELECT expires_at FROM sessions WHERE token=?`, hashed).Scan(&expires)
 	if err != nil {
 		return false
 	}
 	exp, err := time.Parse(time.RFC3339, expires)
 	if err != nil || time.Now().UTC().After(exp) {
-		s.db.Exec(`DELETE FROM sessions WHERE token=?`, token)
+		s.db.Exec(`DELETE FROM sessions WHERE token=?`, hashed)
 		return false
 	}
 	return true
 }
 
 func (s *Store) DeleteSession(token string) error {
-	_, err := s.db.Exec(`DELETE FROM sessions WHERE token=?`, token)
+	_, err := s.db.Exec(`DELETE FROM sessions WHERE token=?`, hashSessionToken(token))
 	return err
 }
 
 // DeleteOtherSessions invalidates every session except keep (password change).
 func (s *Store) DeleteOtherSessions(keep string) error {
-	_, err := s.db.Exec(`DELETE FROM sessions WHERE token<>?`, keep)
+	_, err := s.db.Exec(`DELETE FROM sessions WHERE token<>?`, hashSessionToken(keep))
 	return err
 }

@@ -115,11 +115,13 @@ func magpieUsageWidget() *Widget {
 			return struct {
 				Configured bool   `json:"configured"`
 				FetchedAt  string `json:"fetchedAt"`
+				Stale      bool   `json:"stale"`
 				Entries    any    `json:"entries"`
 				Note       string `json:"note"`
 			}{
 				Configured: cache.Configured,
 				FetchedAt:  cache.FetchedAt,
+				Stale:      cache.Stale,
 				Entries:    cache.Entries,
 				Note:       "用量详情见控制台用量 tab",
 			}, nil

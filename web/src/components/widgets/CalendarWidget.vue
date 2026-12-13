@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { ApiError } from '../../api'
 import { panelSettings } from '../../composables/useSettings'
+import { isImeComposing } from '../../utils'
 import { errorText, toast } from '../../composables/useToast'
 import { toLunar } from '../../lunar'
 import { dueDateStr, todayStr, todoApi, type Todo } from '../../todo-api'
@@ -97,25 +99,49 @@ function flatten(list: Todo[], out: Todo[] = []): Todo[] {
   return out
 }
 
+let todosInFlight = false
+let disposed = false
 async function loadTodos() {
+  if (disposed || todosInFlight) return
+  todosInFlight = true
   try {
     const [planned, myDay] = await Promise.all([
       todoApi.list('planned'),
       todoApi.list('myday'),
     ])
+    if (disposed) return
     const byId = new Map<number, Todo>()
     for (const t of [...flatten(planned.todos), ...flatten(myDay.todos)]) {
       if (!t.doneAt && !t.deletedAt) byId.set(t.id, t)
     }
     todos.value = [...byId.values()]
-  } catch {
-    // 待办拉不到时日历照常显示，只是没有圆点
-    todos.value = []
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) {
+      disposed = true
+      if (refreshTimer) window.clearInterval(refreshTimer)
+    }
+    // 待办拉不到时保留旧圆点；首次失败则无圆点照常显示日历
   } finally {
-    todosLoaded.value = true
+    todosInFlight = false
+    if (!disposed) todosLoaded.value = true
   }
 }
-onMounted(loadTodos)
+let refreshTimer: number | undefined
+onMounted(() => {
+  void loadTodos()
+  refreshTimer = window.setInterval(() => {
+    if (!document.hidden) void loadTodos()
+  }, 60_000)
+})
+onUnmounted(() => {
+  disposed = true
+  if (refreshTimer) window.clearInterval(refreshTimer)
+})
+// 小组件数据轮询 tick（data 信封变化）时同步刷新待办圆点
+watch(
+  () => props.data,
+  () => void loadTodos(),
+)
 
 const todosByDate = computed(() => {
   const map = new Map<string, Todo[]>()
@@ -152,7 +178,7 @@ const cells = computed<Cell[]>(() => {
       isToday: key === todayKey,
       lunarLabel: showLunar.value ? (toLunar(date)?.label ?? '') : '',
       todoCount: dayTodos.length,
-      hasOverdue: dayTodos.some((t) => t.dueAt && dueDateStr(t.dueAt) < todayKey),
+      hasOverdue: dayTodos.some((t) => t.dueAt && dueDateStr(t.dueAt) === key && key < todayKey),
     })
   }
   return out
@@ -160,11 +186,11 @@ const cells = computed<Cell[]>(() => {
 
 const monthTodoCount = computed(() => {
   const prefix = `${viewYear.value}-${String(viewMonth.value + 1).padStart(2, '0')}-`
-  let n = 0
+  const ids = new Set<number>() // 同一待办 due+myDay 同月只计一次
   for (const [date, list] of todosByDate.value) {
-    if (date.startsWith(prefix)) n += list.length
+    if (date.startsWith(prefix)) for (const t of list) ids.add(t.id)
   }
-  return n
+  return ids.size
 })
 
 /* ---------- 点选日期：当天待办 + 快速添加 ---------- */
@@ -280,7 +306,7 @@ function onRefresh() {
           </div>
           <div v-if="!selectedTodos.length" class="faint small">这一天没有待办</div>
         </div>
-        <form class="quick-add" @submit.prevent="quickAdd">
+        <form class="quick-add" @submit.prevent="quickAdd" @keydown.enter="isImeComposing($event) && $event.preventDefault()">
           <input
             v-model="quickTitle"
             placeholder="添加待办到这一天…"

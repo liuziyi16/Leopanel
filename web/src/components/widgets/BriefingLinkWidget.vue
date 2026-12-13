@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { toast } from '../../composables/useToast'
 import type { BriefingLinkData, WidgetInstance } from '../../widget-api'
+import { normalizeUrl } from '../../utils'
 import WidgetShell from './WidgetShell.vue'
 import { paramText } from './format'
 
@@ -16,7 +17,9 @@ const emit = defineEmits<{ refresh: [] }>()
 const title = computed(
   () => props.data?.title || paramText(props.instance.params, 'title', '简报'),
 )
-const url = computed(() => props.data?.url || paramText(props.instance.params, 'url', ''))
+const url = computed(() =>
+  normalizeUrl(props.data?.url || paramText(props.instance.params, 'url', '')),
+)
 const status = computed<'ok' | 'bad' | 'none'>(() =>
   props.data ? (props.data.ok ? 'ok' : 'bad') : 'none',
 )
