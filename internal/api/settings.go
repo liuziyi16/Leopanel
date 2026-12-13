@@ -40,10 +40,12 @@ func (s *Server) settingOr(key, fallback string) string {
 	return v
 }
 
-func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
+// settingsViewOf is the sanitized settings view (no key material),
+// shared by the REST handler and the MCP get_settings tool.
+func (s *Server) settingsViewOf() settingsView {
 	gaodeEnc, _ := s.st.Setting(setGaodeKeyEnc)
 	qweatherEnc, _ := s.st.Setting(setQweatherKeyEnc)
-	writeJSON(w, http.StatusOK, settingsView{
+	return settingsView{
 		WeatherCity:     s.settingOr(setWeatherCity, "北京"),
 		WeatherProvider: s.settingOr(setWeatherProvider, "openmeteo"),
 		HasGaodeKey:     gaodeEnc != "",
@@ -52,7 +54,11 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		Theme:           s.settingOr(setTheme, "system"),
 		LanCidrs:        s.settingOr(setLanCidrs, ""),
 		MasterKeySet:    s.box != nil,
-	})
+	}
+}
+
+func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.settingsViewOf())
 }
 
 type settingsRequest struct {

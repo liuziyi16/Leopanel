@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { api, ApiError } from '../api'
+import ConfirmDialog from './ConfirmDialog.vue'
 import { setTheme } from '../composables/useTheme'
 import { errorText, toast } from '../composables/useToast'
-import type { Settings, ThemeMode, WeatherProvider } from '../types'
+import type { ApiToken, Settings, ThemeMode, TokenScope, WeatherProvider } from '../types'
+import { formatDateTime, relativeTime } from '../utils'
 
 const emit = defineEmits<{ logout: [] }>()
 
@@ -44,7 +46,10 @@ async function load() {
     loading.value = false
   }
 }
-onMounted(load)
+onMounted(() => {
+  load()
+  loadTokens()
+})
 
 /** 主题即时生效，并立即存后端（用已加载的设置快照，避免把未保存的其他改动一并提交） */
 async function onThemeChange(theme: ThemeMode) {
@@ -117,6 +122,103 @@ async function changePassword() {
     pwdBusy.value = false
   }
 }
+
+// --- API Token / MCP ---
+const tokens = ref<ApiToken[]>([])
+const tokensLoading = ref(true)
+const tokenForm = reactive({ name: '', scope: 'write' as TokenScope, expiresIn: 0 })
+const tokenBusy = ref(false)
+const createdToken = ref('')
+const revokeTarget = ref<ApiToken | null>(null)
+const revokeBusy = ref(false)
+
+const mcpEndpoint = computed(() => `${window.location.origin}/mcp`)
+const mcpConfigExample = computed(() =>
+  JSON.stringify(
+    {
+      mcpServers: {
+        leopanel: {
+          type: 'http',
+          url: mcpEndpoint.value,
+          headers: { Authorization: 'Bearer <你的 API Token>' },
+        },
+      },
+    },
+    null,
+    2,
+  ),
+)
+const curlExample = computed(
+  () =>
+    `curl -X POST ${mcpEndpoint.value} \\\n` +
+    `  -H "Authorization: Bearer <你的 API Token>" \\\n` +
+    `  -H "Content-Type: application/json" \\\n` +
+    `  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`,
+)
+
+async function loadTokens() {
+  tokensLoading.value = true
+  try {
+    tokens.value = await api.listTokens()
+  } catch (e) {
+    toast.error(errorText(e))
+  } finally {
+    tokensLoading.value = false
+  }
+}
+
+async function createToken() {
+  if (!tokenForm.name.trim()) {
+    toast.error('请填写 Token 名称')
+    return
+  }
+  tokenBusy.value = true
+  try {
+    const created = await api.createToken(tokenForm.name.trim(), tokenForm.scope, tokenForm.expiresIn)
+    createdToken.value = created.token
+    tokenForm.name = ''
+    await loadTokens()
+  } catch (e) {
+    toast.error(errorText(e))
+  } finally {
+    tokenBusy.value = false
+  }
+}
+
+async function revokeToken() {
+  if (!revokeTarget.value) return
+  revokeBusy.value = true
+  try {
+    await api.deleteToken(revokeTarget.value.id)
+    revokeTarget.value = null
+    toast.success('Token 已吊销')
+    await loadTokens()
+  } catch (e) {
+    toast.error(errorText(e))
+  } finally {
+    revokeBusy.value = false
+  }
+}
+
+async function copyText(text: string, label: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    toast.success(`${label}已复制`)
+  } catch {
+    toast.error('复制失败，请手动选中复制')
+  }
+}
+
+function tokenExpired(t: ApiToken): boolean {
+  return !!t.expiresAt && new Date(t.expiresAt).getTime() < Date.now()
+}
+
+const expiryOptions = [
+  { value: 0, label: '永不过期' },
+  { value: 30, label: '30 天' },
+  { value: 90, label: '90 天' },
+  { value: 365, label: '1 年' },
+]
 
 const providers: { value: WeatherProvider; label: string }[] = [
   { value: 'openmeteo', label: 'Open-Meteo' },
@@ -234,6 +336,116 @@ const themes: { value: ThemeMode; label: string }[] = [
       </div>
 
       <section class="glass panel">
+        <h2>API Token 与 MCP</h2>
+        <p class="faint small" style="margin: 0 0 14px">
+          给智能体/脚本用的长期凭据：可通过 REST API 或内置 MCP 服务端管理卡片、分组、证书、GitHub
+          监控与端口。只读 Token 只能查询，读写 Token 可增删改。明文只在创建时显示一次，库里只存哈希。
+        </p>
+
+        <div v-if="createdToken" class="token-created">
+          <div class="small" style="margin-bottom: 6px">
+            新 Token 已创建，<strong>只显示这一次</strong>，请立即保存：
+          </div>
+          <div class="token-plain mono">{{ createdToken }}</div>
+          <div class="token-created-actions">
+            <button class="btn btn-sm" @click="copyText(createdToken, 'Token')">复制 Token</button>
+            <button class="btn btn-sm btn-ghost" @click="createdToken = ''">我已保存，关闭</button>
+          </div>
+        </div>
+
+        <div v-if="tokensLoading" class="empty-state"><span class="spinner" /> 加载中…</div>
+        <div v-else-if="tokens.length" class="table-wrap" style="margin-bottom: 16px">
+          <table class="data">
+            <thead>
+              <tr>
+                <th>名称</th>
+                <th>前缀</th>
+                <th>权限</th>
+                <th>创建 / 过期</th>
+                <th>最后使用</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="t in tokens" :key="t.id">
+                <td>{{ t.name }}</td>
+                <td class="mono small">{{ t.prefix }}…</td>
+                <td>
+                  <span class="chip" :class="t.scope === 'write' ? 'amber' : 'green'">
+                    {{ t.scope === 'write' ? '读写' : '只读' }}
+                  </span>
+                </td>
+                <td class="small muted">
+                  {{ formatDateTime(t.createdAt) }}
+                  <span v-if="t.expiresAt">
+                    / {{ tokenExpired(t) ? '已过期' : formatDateTime(t.expiresAt) + ' 过期' }}
+                  </span>
+                </td>
+                <td class="small muted">
+                  {{ t.lastUsedAt ? relativeTime(t.lastUsedAt) : '从未使用' }}
+                </td>
+                <td style="text-align: right">
+                  <button class="btn btn-sm btn-danger" @click="revokeTarget = t">吊销</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-else class="faint small" style="margin: 0 0 16px">还没有 Token，在下面创建一个。</p>
+
+        <div class="form-row">
+          <label class="field">
+            <span>名称</span>
+            <input v-model="tokenForm.name" placeholder="如 Hermes / Muse" />
+          </label>
+          <label class="field">
+            <span>过期时间</span>
+            <select v-model.number="tokenForm.expiresIn" class="select-input">
+              <option v-for="o in expiryOptions" :key="o.value" :value="o.value">
+                {{ o.label }}
+              </option>
+            </select>
+          </label>
+        </div>
+        <div class="row" style="margin-bottom: 14px">
+          <span class="row-label">权限范围</span>
+          <div class="segmented">
+            <button :class="{ active: tokenForm.scope === 'read' }" @click="tokenForm.scope = 'read'">
+              只读
+            </button>
+            <button
+              :class="{ active: tokenForm.scope === 'write' }"
+              @click="tokenForm.scope = 'write'"
+            >
+              读写
+            </button>
+          </div>
+        </div>
+        <div class="save-row" style="margin-bottom: 20px">
+          <button class="btn btn-primary" :disabled="tokenBusy" @click="createToken">
+            <span v-if="tokenBusy" class="spinner" />
+            创建 Token
+          </button>
+        </div>
+
+        <h3 class="sub-title">MCP 接入</h3>
+        <p class="faint small" style="margin: 0 0 10px">
+          端点 <span class="mono">{{ mcpEndpoint }}</span
+          >（Streamable HTTP，JSON-RPC 2.0），用上面的 Token 做 Bearer 认证。Claude Code / Hermes
+          等 MCP 客户端配置示例：
+        </p>
+        <pre class="code-block mono">{{ mcpConfigExample }}</pre>
+        <div class="save-row" style="margin-bottom: 14px">
+          <button class="btn btn-sm" @click="copyText(mcpConfigExample, 'MCP 配置')">复制配置</button>
+        </div>
+        <p class="faint small" style="margin: 0 0 10px">curl 验证（列出全部工具）：</p>
+        <pre class="code-block mono">{{ curlExample }}</pre>
+        <div class="save-row" style="margin-bottom: 0">
+          <button class="btn btn-sm" @click="copyText(curlExample, 'curl 示例')">复制 curl</button>
+        </div>
+      </section>
+
+      <section class="glass panel">
         <h2>账号</h2>
         <form @submit.prevent="changePassword">
           <div class="form-row">
@@ -263,6 +475,16 @@ const themes: { value: ThemeMode; label: string }[] = [
         </form>
       </section>
     </template>
+
+    <ConfirmDialog
+      v-if="revokeTarget"
+      title="吊销 Token"
+      :message="`确定吊销「${revokeTarget.name}」（${revokeTarget.prefix}…）吗？使用它的智能体/脚本将立即失效。`"
+      confirm-text="吊销"
+      :busy="revokeBusy"
+      @confirm="revokeToken"
+      @cancel="revokeTarget = null"
+    />
   </div>
 </template>
 
@@ -307,6 +529,51 @@ const themes: { value: ThemeMode; label: string }[] = [
   display: flex;
   justify-content: flex-end;
   margin-bottom: 16px;
+}
+.sub-title {
+  margin: 0 0 10px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.token-created {
+  background: rgba(217, 119, 6, 0.1);
+  border: 1px solid rgba(217, 119, 6, 0.35);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  margin-bottom: 16px;
+}
+.token-plain {
+  word-break: break-all;
+  font-size: 13px;
+  padding: 8px 10px;
+  background: var(--chip-bg);
+  border-radius: var(--radius-sm);
+  margin-bottom: 10px;
+}
+.token-created-actions {
+  display: flex;
+  gap: 8px;
+}
+.select-input {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--chip-bg);
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+}
+.code-block {
+  font-size: 12.5px;
+  line-height: 1.55;
+  padding: 12px 14px;
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow-x: auto;
+  margin: 0 0 10px;
+  white-space: pre;
 }
 .account-actions {
   display: flex;

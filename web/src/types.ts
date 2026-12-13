@@ -172,3 +172,20 @@ export interface Alerts {
   certExpiring: { domain: string; label: string; daysLeft: number }[]
   githubNew: { fullName: string; latestTag: string }[]
 }
+
+export type TokenScope = 'read' | 'write'
+
+export interface ApiToken {
+  id: number
+  name: string
+  prefix: string
+  scope: TokenScope
+  createdAt: string
+  expiresAt: string
+  lastUsedAt: string
+}
+
+/** 创建响应含明文 token，仅此一次 */
+export interface CreatedToken extends Omit<ApiToken, 'lastUsedAt'> {
+  token: string
+}

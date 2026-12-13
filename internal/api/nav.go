@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -108,7 +109,8 @@ type cardRequest struct {
 	Note    string `json:"note"`
 }
 
-func (req cardRequest) validate(w http.ResponseWriter) (store.Card, bool) {
+// validateCardInput is shared by the REST handlers and MCP tools.
+func validateCardInput(req cardRequest) (store.Card, error) {
 	card := store.Card{
 		GroupID: req.GroupID,
 		Name:    strings.TrimSpace(req.Name),
@@ -118,14 +120,12 @@ func (req cardRequest) validate(w http.ResponseWriter) (store.Card, bool) {
 		Note:    strings.TrimSpace(req.Note),
 	}
 	if card.Name == "" {
-		writeError(w, http.StatusBadRequest, "卡片名不能为空")
-		return card, false
+		return card, errors.New("卡片名不能为空")
 	}
 	if card.GroupID <= 0 {
-		writeError(w, http.StatusBadRequest, "groupId 无效")
-		return card, false
+		return card, errors.New("groupId 无效")
 	}
-	return card, true
+	return card, nil
 }
 
 func (s *Server) handleCreateCard(w http.ResponseWriter, r *http.Request) {
@@ -133,8 +133,9 @@ func (s *Server) handleCreateCard(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	card, ok := req.validate(w)
-	if !ok {
+	card, err := validateCardInput(req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	created, err := s.st.CreateCard(card)
@@ -154,8 +155,9 @@ func (s *Server) handleUpdateCard(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	card, ok := req.validate(w)
-	if !ok {
+	card, err := validateCardInput(req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	card.ID = id

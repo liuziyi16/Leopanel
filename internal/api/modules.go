@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"sort"
 	"strings"
@@ -205,7 +206,8 @@ type manualPortRequest struct {
 	Note  string `json:"note"`
 }
 
-func (req manualPortRequest) validate(w http.ResponseWriter) (store.ManualPort, bool) {
+// validateManualPort is shared by the REST handlers and MCP tools.
+func validateManualPort(req manualPortRequest) (store.ManualPort, error) {
 	m := store.ManualPort{
 		Name:  strings.TrimSpace(req.Name),
 		Port:  req.Port,
@@ -216,18 +218,15 @@ func (req manualPortRequest) validate(w http.ResponseWriter) (store.ManualPort, 
 		m.Proto = "tcp"
 	}
 	if m.Name == "" {
-		writeError(w, http.StatusBadRequest, "名称不能为空")
-		return m, false
+		return m, errors.New("名称不能为空")
 	}
 	if m.Port < 1 || m.Port > 65535 {
-		writeError(w, http.StatusBadRequest, "端口无效")
-		return m, false
+		return m, errors.New("端口无效")
 	}
 	if m.Proto != "tcp" && m.Proto != "udp" {
-		writeError(w, http.StatusBadRequest, "proto 只能是 tcp 或 udp")
-		return m, false
+		return m, errors.New("proto 只能是 tcp 或 udp")
 	}
-	return m, true
+	return m, nil
 }
 
 func (s *Server) handleCreateManualPort(w http.ResponseWriter, r *http.Request) {
@@ -235,8 +234,9 @@ func (s *Server) handleCreateManualPort(w http.ResponseWriter, r *http.Request) 
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	m, ok := req.validate(w)
-	if !ok {
+	m, err := validateManualPort(req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	created, err := s.st.CreateManualPort(m)
@@ -256,8 +256,9 @@ func (s *Server) handleUpdateManualPort(w http.ResponseWriter, r *http.Request) 
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	m, ok := req.validate(w)
-	if !ok {
+	m, err := validateManualPort(req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	m.ID = id
@@ -294,11 +295,16 @@ type githubAlert struct {
 	LatestTag string `json:"latestTag"`
 }
 
-func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
+type alertsView struct {
+	CertExpiring []certAlert   `json:"certExpiring"`
+	GithubNew    []githubAlert `json:"githubNew"`
+}
+
+// alertsOf builds the homepage alert summary (shared by REST + MCP).
+func (s *Server) alertsOf() (alertsView, error) {
 	certList, err := s.st.ListCerts()
 	if err != nil {
-		storeError(w, err)
-		return
+		return alertsView{}, err
 	}
 	certExpiring := []certAlert{}
 	for _, c := range certList {
@@ -314,8 +320,7 @@ func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
 
 	repos, err := s.st.ListGithubRepos()
 	if err != nil {
-		storeError(w, err)
-		return
+		return alertsView{}, err
 	}
 	githubNew := []githubAlert{}
 	for _, repo := range repos {
@@ -325,8 +330,14 @@ func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"certExpiring": certExpiring,
-		"githubNew":    githubNew,
-	})
+	return alertsView{CertExpiring: certExpiring, GithubNew: githubNew}, nil
+}
+
+func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
+	alerts, err := s.alertsOf()
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, alerts)
 }

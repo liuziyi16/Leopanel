@@ -127,6 +127,65 @@ func (s *Store) getCard(id int64) (Card, error) {
 	return c, err
 }
 
+// GetCard returns one card by id (MCP update/move need the current row).
+func (s *Store) GetCard(id int64) (Card, error) { return s.getCard(id) }
+
+// GetGroup returns one group by id.
+func (s *Store) GetGroup(id int64) (Group, error) { return s.getGroup(id) }
+
+// MoveCard moves a card into targetGroupID at position (0-based index
+// within the target group; negative or past-the-end appends) and
+// renumbers sort in both the source and target groups.
+func (s *Store) MoveCard(cardID, targetGroupID int64, position int) (Card, error) {
+	card, err := s.getCard(cardID)
+	if err != nil {
+		return Card{}, err
+	}
+	if _, err := s.getGroup(targetGroupID); err != nil {
+		return Card{}, err
+	}
+	cards, err := s.ListCards()
+	if err != nil {
+		return Card{}, err
+	}
+	var sourceIDs, targetIDs []int64
+	for _, c := range cards {
+		if c.ID == cardID {
+			continue
+		}
+		if c.GroupID == targetGroupID {
+			targetIDs = append(targetIDs, c.ID)
+		} else if c.GroupID == card.GroupID {
+			sourceIDs = append(sourceIDs, c.ID)
+		}
+	}
+	if position < 0 || position > len(targetIDs) {
+		position = len(targetIDs)
+	}
+	targetIDs = append(targetIDs, 0)
+	copy(targetIDs[position+1:], targetIDs[position:])
+	targetIDs[position] = cardID
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Card{}, err
+	}
+	defer tx.Rollback()
+	for i, id := range sourceIDs {
+		if _, err := tx.Exec(`UPDATE cards SET sort=? WHERE id=?`, i, id); err != nil {
+			return Card{}, err
+		}
+	}
+	for i, id := range targetIDs {
+		if _, err := tx.Exec(`UPDATE cards SET group_id=?, sort=? WHERE id=?`, targetGroupID, i, id); err != nil {
+			return Card{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return Card{}, err
+	}
+	return s.getCard(cardID)
+}
 func (s *Store) CreateCard(c Card) (Card, error) {
 	if _, err := s.getGroup(c.GroupID); err != nil {
 		return Card{}, err

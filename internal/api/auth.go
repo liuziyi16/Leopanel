@@ -1,13 +1,17 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/liuziyi16/leopanel/internal/netmode"
+	"github.com/liuziyi16/leopanel/internal/store"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -30,7 +34,83 @@ func (s *Server) loggedIn(r *http.Request) bool {
 	return s.st.SessionValid(cookie.Value)
 }
 
+// principal is the authenticated identity of a request: either the
+// browser session (full access) or an API token (read/write scope).
+type principal struct {
+	viaToken bool
+	token    store.APIToken
+}
+
+type principalCtxKey struct{}
+
+func principalOf(r *http.Request) (principal, bool) {
+	p, ok := r.Context().Value(principalCtxKey{}).(principal)
+	return p, ok
+}
+
+// bearerToken extracts an Authorization: Bearer credential, if any.
+func bearerToken(r *http.Request) (string, bool) {
+	h := r.Header.Get("Authorization")
+	if len(h) < 8 || !strings.EqualFold(h[:7], "Bearer ") {
+		return "", false
+	}
+	tok := strings.TrimSpace(h[7:])
+	return tok, tok != ""
+}
+
+// authenticateToken resolves a plaintext API token, applying the same
+// per-IP failure rate limit as password login. ok=false means reject
+// with 401 (or 429 when rateLimited).
+func (s *Server) authenticateToken(r *http.Request, plain string) (tok store.APIToken, rateLimited, ok bool) {
+	ip := clientIPString(r)
+	if s.loginRateLimited(ip) {
+		return tok, true, false
+	}
+	sum := sha256.Sum256([]byte(plain))
+	tok, err := s.st.APITokenByHash(hex.EncodeToString(sum[:]))
+	if err != nil {
+		s.recordLoginFailure(ip)
+		return tok, false, false
+	}
+	s.st.TouchAPIToken(tok)
+	return tok, false, true
+}
+
+// requireAuth accepts the session cookie or an API token. Token
+// requests are scope-checked: non-GET methods need the write scope.
 func (s *Server) requireAuth(next http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if plain, present := bearerToken(r); present {
+			tok, rateLimited, ok := s.authenticateToken(r, plain)
+			if rateLimited {
+				writeError(w, http.StatusTooManyRequests, "认证尝试过于频繁，请 1 分钟后再试")
+				return
+			}
+			if !ok {
+				writeError(w, http.StatusUnauthorized, "invalid_token")
+				return
+			}
+			if r.Method != http.MethodGet && r.Method != http.MethodHead && tok.Scope != "write" {
+				writeError(w, http.StatusForbidden, "只读 Token 不能执行写操作")
+				return
+			}
+			ctx := context.WithValue(r.Context(), principalCtxKey{}, principal{viaToken: true, token: tok})
+			next(w, r.WithContext(ctx))
+			return
+		}
+		if !s.loggedIn(r) {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		ctx := context.WithValue(r.Context(), principalCtxKey{}, principal{})
+		next(w, r.WithContext(ctx))
+	})
+}
+
+// requireSession is for account-level operations (password change,
+// API token management): a token must never mint or revoke tokens or
+// change the password, so only the browser session qualifies.
+func (s *Server) requireSession(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.loggedIn(r) {
 			writeError(w, http.StatusUnauthorized, "unauthorized")

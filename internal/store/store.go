@@ -89,6 +89,16 @@ CREATE TABLE IF NOT EXISTS manual_ports (
 	proto TEXT NOT NULL DEFAULT 'tcp',
 	note  TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS api_tokens (
+	id           INTEGER PRIMARY KEY AUTOINCREMENT,
+	name         TEXT NOT NULL,
+	prefix       TEXT NOT NULL,
+	hash         TEXT NOT NULL UNIQUE,
+	scope        TEXT NOT NULL DEFAULT 'read',
+	created_at   TEXT NOT NULL,
+	expires_at   TEXT NOT NULL DEFAULT '',
+	last_used_at TEXT NOT NULL DEFAULT ''
+);
 `
 
 // Open creates the data dir + database, applies schema and first-run seeds.

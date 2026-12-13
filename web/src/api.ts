@@ -1,6 +1,8 @@
 import type {
   Alerts,
+  ApiToken,
   AuthStatus,
+  CreatedToken,
   Card,
   CardInput,
   Cert,
@@ -12,6 +14,7 @@ import type {
   PortsData,
   Settings,
   SettingsInput,
+  TokenScope,
   TrendingRepo,
   WeatherResponse,
 } from './types'
@@ -133,4 +136,10 @@ export const api = {
   updateManualPort: (id: number, input: ManualPortInput) =>
     put<ManualPort>(`/api/ports/manual/${id}`, input),
   deleteManualPort: (id: number) => del<{ ok: boolean }>(`/api/ports/manual/${id}`),
+
+  // API tokens（仅 session 可管理；明文只在创建时返回一次）
+  listTokens: () => request<ApiToken[]>('/api/tokens'),
+  createToken: (name: string, scope: TokenScope, expiresIn: number) =>
+    post<CreatedToken>('/api/tokens', { name, scope, expiresIn }),
+  deleteToken: (id: number) => del<{ ok: boolean }>(`/api/tokens/${id}`),
 }

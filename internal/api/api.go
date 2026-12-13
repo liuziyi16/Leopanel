@@ -51,7 +51,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/auth/setup", s.handleSetup)
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
-	mux.Handle("POST /api/auth/password", s.requireAuth(s.handlePassword))
+	mux.Handle("POST /api/auth/password", s.requireSession(s.handlePassword))
+
+	// API token management is session-only (tokens cannot mint tokens).
+	mux.Handle("GET /api/tokens", s.requireSession(s.handleListTokens))
+	mux.Handle("POST /api/tokens", s.requireSession(s.handleCreateToken))
+	mux.Handle("DELETE /api/tokens/{id}", s.requireSession(s.handleDeleteToken))
+
+	// Built-in MCP server (Streamable HTTP, API-token auth inside).
+	mux.HandleFunc("/mcp", s.handleMCP)
 
 	mux.Handle("GET /api/network", s.requireAuth(s.handleNetwork))
 

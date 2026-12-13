@@ -1,0 +1,684 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/liuziyi16/leopanel/internal/certs"
+	"github.com/liuziyi16/leopanel/internal/dockerports"
+	"github.com/liuziyi16/leopanel/internal/githubmon"
+	"github.com/liuziyi16/leopanel/internal/store"
+)
+
+// Built-in MCP server (Model Context Protocol, Streamable HTTP
+// transport, protocol 2025-03-26). Hand-rolled JSON-RPC 2.0 to keep
+// the binary dependency-free. Stateless: no Mcp-Session-Id is issued,
+// every POST is self-contained and authenticated with an API token
+// (Authorization: Bearer leo_...). Read tools accept read tokens;
+// write tools require the write scope.
+
+const mcpProtocolVersion = "2025-03-26"
+
+var mcpSupportedVersions = map[string]bool{
+	"2025-06-18": true,
+	"2025-03-26": true,
+	"2024-11-05": true,
+}
+
+// JSON-RPC error codes.
+const (
+	rpcParseError     = -32700
+	rpcInvalidRequest = -32600
+	rpcMethodNotFound = -32601
+	rpcInvalidParams  = -32602
+)
+
+type rpcRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params,omitempty"`
+}
+
+type rpcError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type rpcResponse struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Result  any             `json:"result,omitempty"`
+	Error   *rpcError       `json:"error,omitempty"`
+}
+
+func rpcErr(id json.RawMessage, code int, msg string) rpcResponse {
+	if len(id) == 0 {
+		id = json.RawMessage("null")
+	}
+	return rpcResponse{JSONRPC: "2.0", ID: id, Error: &rpcError{Code: code, Message: msg}}
+}
+
+func rpcOK(id json.RawMessage, result any) rpcResponse {
+	return rpcResponse{JSONRPC: "2.0", ID: id, Result: result}
+}
+
+// handleMCP serves POST /mcp. GET/DELETE (server-initiated streams /
+// session termination) are not offered: 405, as the spec allows.
+func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		writeError(w, http.StatusMethodNotAllowed, "MCP 端点只接受 POST（Streamable HTTP）")
+		return
+	}
+	// DNS-rebinding protection: a browser Origin must match Host.
+	if origin := r.Header.Get("Origin"); origin != "" {
+		if u, err := url.Parse(origin); err != nil || u.Host != r.Host {
+			writeError(w, http.StatusForbidden, "origin 不匹配")
+			return
+		}
+	}
+	plain, present := bearerToken(r)
+	if !present {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeError(w, http.StatusUnauthorized, "需要 API Token（Authorization: Bearer leo_...）")
+		return
+	}
+	tok, rateLimited, ok := s.authenticateToken(r, plain)
+	if rateLimited {
+		writeError(w, http.StatusTooManyRequests, "认证尝试过于频繁，请 1 分钟后再试")
+		return
+	}
+	if !ok {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeError(w, http.StatusUnauthorized, "invalid_token")
+		return
+	}
+
+	body := http.MaxBytesReader(w, r.Body, 1<<20)
+	var raw json.RawMessage
+	if err := json.NewDecoder(body).Decode(&raw); err != nil {
+		writeJSON(w, http.StatusOK, rpcErr(nil, rpcParseError, "Parse error"))
+		return
+	}
+	// Batch arrays were allowed in 2025-03-26; accept them for compat.
+	var reqs []rpcRequest
+	trimmed := strings.TrimSpace(string(raw))
+	if strings.HasPrefix(trimmed, "[") {
+		if err := json.Unmarshal(raw, &reqs); err != nil || len(reqs) == 0 {
+			writeJSON(w, http.StatusOK, rpcErr(nil, rpcInvalidRequest, "Invalid Request"))
+			return
+		}
+	} else {
+		var one rpcRequest
+		if err := json.Unmarshal(raw, &one); err != nil {
+			writeJSON(w, http.StatusOK, rpcErr(nil, rpcInvalidRequest, "Invalid Request"))
+			return
+		}
+		reqs = []rpcRequest{one}
+	}
+
+	responses := []rpcResponse{}
+	for _, req := range reqs {
+		if resp, isNotification := s.dispatchRPC(r.Context(), tok, req); !isNotification {
+			responses = append(responses, resp)
+		}
+	}
+	if len(responses) == 0 {
+		// Only notifications: 202 Accepted, no body (spec).
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	if len(reqs) == 1 {
+		writeJSON(w, http.StatusOK, responses[0])
+		return
+	}
+	writeJSON(w, http.StatusOK, responses)
+}
+
+func (s *Server) dispatchRPC(ctx context.Context, tok store.APIToken, req rpcRequest) (rpcResponse, bool) {
+	isNotification := len(req.ID) == 0
+	if req.JSONRPC != "2.0" || req.Method == "" {
+		if isNotification {
+			return rpcResponse{}, true
+		}
+		return rpcErr(req.ID, rpcInvalidRequest, "Invalid Request"), false
+	}
+	switch req.Method {
+	case "initialize":
+		return rpcOK(req.ID, s.mcpInitialize(req.Params)), isNotification
+	case "ping":
+		return rpcOK(req.ID, map[string]any{}), isNotification
+	case "tools/list":
+		return rpcOK(req.ID, map[string]any{"tools": s.mcpToolList()}), isNotification
+	case "tools/call":
+		result, rpcE := s.mcpCallTool(ctx, tok, req.Params)
+		if rpcE != nil {
+			return rpcErr(req.ID, rpcE.Code, rpcE.Message), isNotification
+		}
+		return rpcOK(req.ID, result), isNotification
+	default:
+		if strings.HasPrefix(req.Method, "notifications/") {
+			return rpcResponse{}, true
+		}
+		if isNotification {
+			return rpcResponse{}, true
+		}
+		return rpcErr(req.ID, rpcMethodNotFound, "Method not found: "+req.Method), false
+	}
+}
+
+func (s *Server) mcpInitialize(params json.RawMessage) map[string]any {
+	var p struct {
+		ProtocolVersion string `json:"protocolVersion"`
+	}
+	json.Unmarshal(params, &p)
+	version := mcpProtocolVersion
+	if mcpSupportedVersions[p.ProtocolVersion] {
+		version = p.ProtocolVersion
+	}
+	return map[string]any{
+		"protocolVersion": version,
+		"capabilities":    map[string]any{"tools": map[string]any{}},
+		"serverInfo":      map[string]any{"name": "leopanel", "version": "0.2.0"},
+		"instructions": "Leopanel 家庭导航面板管理接口：用 list_groups/list_cards 查看现状，" +
+			"create_card/update_card/move_card 管理导航卡片；写操作需要 write 权限的 API Token。",
+	}
+}
+
+// --- tool registry ---
+
+type mcpTool struct {
+	Name        string
+	Description string
+	Write       bool // requires write scope
+	Destructive bool
+	Schema      map[string]any
+	Run         func(ctx context.Context, args json.RawMessage) (any, error)
+}
+
+func objSchema(props map[string]any, required ...string) map[string]any {
+	s := map[string]any{"type": "object", "properties": props}
+	if len(required) > 0 {
+		s["required"] = required
+	}
+	return s
+}
+
+func strProp(desc string) map[string]any {
+	return map[string]any{"type": "string", "description": desc}
+}
+func intProp(desc string) map[string]any {
+	return map[string]any{"type": "integer", "description": desc}
+}
+
+func (s *Server) mcpTools() []mcpTool {
+	cardProps := map[string]any{
+		"groupId": intProp("所属分组 id（见 list_groups）"),
+		"name":    strProp("卡片名"),
+		"icon":    strProp("图标：emoji 或图标 URL，可空"),
+		"lanUrl":  strProp("内网地址，如 http://192.168.1.10:8090"),
+		"wanUrl":  strProp("外网/Tailscale 地址，可空"),
+		"note":    strProp("备注，可空"),
+	}
+	return []mcpTool{
+		{
+			Name: "list_groups", Description: "列出全部导航分组（含 id、名称、排序）",
+			Schema: objSchema(map[string]any{}),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				return s.st.ListGroups()
+			},
+		},
+		{
+			Name: "list_cards", Description: "列出全部导航卡片（含所属分组、内/外网地址、排序）",
+			Schema: objSchema(map[string]any{}),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				return s.st.ListCards()
+			},
+		},
+		{
+			Name: "create_card", Description: "在指定分组末尾新建一张导航卡片", Write: true,
+			Schema: objSchema(cardProps, "groupId", "name"),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				var a cardRequest
+				if err := json.Unmarshal(args, &a); err != nil {
+					return nil, errors.New("参数无效: " + err.Error())
+				}
+				card, err := validateCardInput(a)
+				if err != nil {
+					return nil, err
+				}
+				return s.st.CreateCard(card)
+			},
+		},
+		{
+			Name: "update_card", Description: "修改卡片（只传要改的字段，未传的保持原样；groupId 可改所属分组）", Write: true,
+			Schema: objSchema(mergeProps(cardProps, map[string]any{"id": intProp("卡片 id")}), "id"),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				var a struct {
+					ID      int64   `json:"id"`
+					GroupID *int64  `json:"groupId"`
+					Name    *string `json:"name"`
+					Icon    *string `json:"icon"`
+					LanURL  *string `json:"lanUrl"`
+					WanURL  *string `json:"wanUrl"`
+					Note    *string `json:"note"`
+				}
+				if err := json.Unmarshal(args, &a); err != nil {
+					return nil, errors.New("参数无效: " + err.Error())
+				}
+				card, err := s.st.GetCard(a.ID)
+				if err != nil {
+					return nil, err
+				}
+				if a.GroupID != nil {
+					card.GroupID = *a.GroupID
+				}
+				if a.Name != nil {
+					card.Name = strings.TrimSpace(*a.Name)
+				}
+				if a.Icon != nil {
+					card.Icon = strings.TrimSpace(*a.Icon)
+				}
+				if a.LanURL != nil {
+					card.LanURL = strings.TrimSpace(*a.LanURL)
+				}
+				if a.WanURL != nil {
+					card.WanURL = strings.TrimSpace(*a.WanURL)
+				}
+				if a.Note != nil {
+					card.Note = strings.TrimSpace(*a.Note)
+				}
+				if card.Name == "" {
+					return nil, errors.New("卡片名不能为空")
+				}
+				return s.st.UpdateCard(card)
+			},
+		},
+		{
+			Name: "delete_card", Description: "删除一张导航卡片", Write: true, Destructive: true,
+			Schema: objSchema(map[string]any{"id": intProp("卡片 id")}, "id"),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				id, err := argID(args)
+				if err != nil {
+					return nil, err
+				}
+				if err := s.st.DeleteCard(id); err != nil {
+					return nil, err
+				}
+				return map[string]any{"ok": true, "deletedCardId": id}, nil
+			},
+		},
+		{
+			Name: "move_card", Description: "把卡片移动到目标分组的指定位置（跨组或同组排序）", Write: true,
+			Schema: objSchema(map[string]any{
+				"id":       intProp("卡片 id"),
+				"groupId":  intProp("目标分组 id"),
+				"position": intProp("目标分组内的位置（0 起；省略或超出范围则放末尾）"),
+			}, "id", "groupId"),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				var a struct {
+					ID       int64 `json:"id"`
+					GroupID  int64 `json:"groupId"`
+					Position *int  `json:"position"`
+				}
+				if err := json.Unmarshal(args, &a); err != nil {
+					return nil, errors.New("参数无效: " + err.Error())
+				}
+				pos := -1
+				if a.Position != nil {
+					pos = *a.Position
+				}
+				return s.st.MoveCard(a.ID, a.GroupID, pos)
+			},
+		},
+		{
+			Name: "create_group", Description: "新建导航分组（排在最后）", Write: true,
+			Schema: objSchema(map[string]any{"name": strProp("分组名")}, "name"),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				name, err := argName(args)
+				if err != nil {
+					return nil, err
+				}
+				return s.st.CreateGroup(name)
+			},
+		},
+		{
+			Name: "update_group", Description: "重命名导航分组", Write: true,
+			Schema: objSchema(map[string]any{"id": intProp("分组 id"), "name": strProp("新分组名")}, "id", "name"),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				var a struct {
+					ID   int64  `json:"id"`
+					Name string `json:"name"`
+				}
+				if err := json.Unmarshal(args, &a); err != nil {
+					return nil, errors.New("参数无效: " + err.Error())
+				}
+				if strings.TrimSpace(a.Name) == "" {
+					return nil, errors.New("分组名不能为空")
+				}
+				return s.st.RenameGroup(a.ID, strings.TrimSpace(a.Name))
+			},
+		},
+		{
+			Name: "delete_group", Description: "删除导航分组（组内卡片一并删除）", Write: true, Destructive: true,
+			Schema: objSchema(map[string]any{"id": intProp("分组 id")}, "id"),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				id, err := argID(args)
+				if err != nil {
+					return nil, err
+				}
+				if err := s.st.DeleteGroup(id); err != nil {
+					return nil, err
+				}
+				return map[string]any{"ok": true, "deletedGroupId": id}, nil
+			},
+		},
+		{
+			Name: "get_settings", Description: "读取面板设置（天气城市/服务商、主题、内网网段；Key 只显示是否已设置，永不回显）",
+			Schema: objSchema(map[string]any{}),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				return s.settingsViewOf(), nil
+			},
+		},
+		{
+			Name: "get_weather", Description: "读取当前天气与 3 日预报（按面板设置城市）",
+			Schema: objSchema(map[string]any{}),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				return s.weather.Get(ctx, s.weatherConfig())
+			},
+		},
+		{
+			Name: "list_certs", Description: "列出 HTTPS 证书监控清单（到期天数、颁发者、上次检查）",
+			Schema: objSchema(map[string]any{}),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				return s.st.ListCerts()
+			},
+		},
+		{
+			Name: "add_cert", Description: "添加 HTTPS 证书监控域名并立即检查一次", Write: true,
+			Schema: objSchema(map[string]any{
+				"domain": strProp("域名，如 example.com"),
+				"label":  strProp("标签，可空（最多 30 字）"),
+				"port":   intProp("端口，默认 443"),
+			}, "domain"),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				var a struct {
+					Domain string `json:"domain"`
+					Label  string `json:"label"`
+					Port   int    `json:"port"`
+				}
+				if err := json.Unmarshal(args, &a); err != nil {
+					return nil, errors.New("参数无效: " + err.Error())
+				}
+				domain := certs.NormalizeDomain(a.Domain)
+				if domain == "" {
+					return nil, errors.New("域名格式不正确")
+				}
+				port := a.Port
+				if port == 0 {
+					port = 443
+				}
+				if port < 1 || port > 65535 {
+					return nil, errors.New("端口无效")
+				}
+				label := strings.TrimSpace(a.Label)
+				if len([]rune(label)) > 30 {
+					return nil, errors.New("标签最多 30 字")
+				}
+				created, err := s.st.CreateCert(domain, label, port)
+				if err != nil {
+					return nil, err
+				}
+				s.st.SaveCertSnapshot(certs.Check(ctx, created))
+				return s.st.GetCert(created.ID)
+			},
+		},
+		{
+			Name: "delete_cert", Description: "删除一条证书监控", Write: true, Destructive: true,
+			Schema: objSchema(map[string]any{"id": intProp("证书监控 id（见 list_certs）")}, "id"),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				id, err := argID(args)
+				if err != nil {
+					return nil, err
+				}
+				if err := s.st.DeleteCert(id); err != nil {
+					return nil, err
+				}
+				return map[string]any{"ok": true, "deletedCertId": id}, nil
+			},
+		},
+		{
+			Name: "list_github_repos", Description: "列出 GitHub 发布监控仓库（最新版本、是否有新版）",
+			Schema: objSchema(map[string]any{}),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				return s.st.ListGithubRepos()
+			},
+		},
+		{
+			Name: "add_github_repo", Description: "添加 GitHub 仓库到发布监控并立即拉取一次", Write: true,
+			Schema: objSchema(map[string]any{
+				"fullName": strProp("仓库全名 owner/repo（也可传 GitHub URL）"),
+			}, "fullName"),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				var a struct {
+					FullName string `json:"fullName"`
+				}
+				if err := json.Unmarshal(args, &a); err != nil {
+					return nil, errors.New("参数无效: " + err.Error())
+				}
+				fullName := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(a.FullName), "https://github.com/"), "/")
+				if !githubmon.ValidFullName(fullName) {
+					return nil, errors.New("仓库格式应为 owner/repo")
+				}
+				created, err := s.st.CreateGithubRepo(fullName)
+				if err != nil {
+					if strings.Contains(err.Error(), "UNIQUE") {
+						return nil, errors.New("该仓库已在监控清单中")
+					}
+					return nil, err
+				}
+				s.github.RefreshRepo(ctx, created)
+				return s.st.GetGithubRepo(created.ID)
+			},
+		},
+		{
+			Name: "remove_github_repo", Description: "把仓库移出 GitHub 发布监控（传 id 或 fullName）", Write: true, Destructive: true,
+			Schema: objSchema(map[string]any{
+				"id":       intProp("监控记录 id（见 list_github_repos）"),
+				"fullName": strProp("仓库全名 owner/repo（与 id 二选一）"),
+			}),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				var a struct {
+					ID       int64  `json:"id"`
+					FullName string `json:"fullName"`
+				}
+				if err := json.Unmarshal(args, &a); err != nil {
+					return nil, errors.New("参数无效: " + err.Error())
+				}
+				id := a.ID
+				if id <= 0 && a.FullName != "" {
+					repos, err := s.st.ListGithubRepos()
+					if err != nil {
+						return nil, err
+					}
+					for _, repo := range repos {
+						if strings.EqualFold(repo.FullName, strings.TrimSpace(a.FullName)) {
+							id = repo.ID
+							break
+						}
+					}
+				}
+				if id <= 0 {
+					return nil, errors.New("请传 id 或 fullName，且仓库需在监控清单中")
+				}
+				if err := s.st.DeleteGithubRepo(id); err != nil {
+					return nil, err
+				}
+				return map[string]any{"ok": true, "deletedRepoId": id}, nil
+			},
+		},
+		{
+			Name: "list_ports", Description: "端口清单：Docker 容器端口映射 + 手动登记 + 冲突端口",
+			Schema: objSchema(map[string]any{}),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				manual, err := s.st.ListManualPorts()
+				if err != nil {
+					return nil, err
+				}
+				return dockerports.List(ctx, s.dockerSocket, manual), nil
+			},
+		},
+		{
+			Name: "add_manual_port", Description: "手动登记一个非容器端口占用", Write: true,
+			Schema: objSchema(map[string]any{
+				"name":  strProp("名称，如 DSM"),
+				"port":  intProp("端口号"),
+				"proto": strProp("tcp 或 udp，默认 tcp"),
+				"note":  strProp("备注，可空"),
+			}, "name", "port"),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				var a manualPortRequest
+				if err := json.Unmarshal(args, &a); err != nil {
+					return nil, errors.New("参数无效: " + err.Error())
+				}
+				m, err := validateManualPort(a)
+				if err != nil {
+					return nil, err
+				}
+				return s.st.CreateManualPort(m)
+			},
+		},
+		{
+			Name: "delete_manual_port", Description: "删除一条手动登记端口", Write: true, Destructive: true,
+			Schema: objSchema(map[string]any{"id": intProp("手动端口 id（见 list_ports 的 manual）")}, "id"),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				id, err := argID(args)
+				if err != nil {
+					return nil, err
+				}
+				if err := s.st.DeleteManualPort(id); err != nil {
+					return nil, err
+				}
+				return map[string]any{"ok": true, "deletedManualPortId": id}, nil
+			},
+		},
+		{
+			Name: "get_alerts", Description: "首页提醒汇总：15 天内到期证书 + 有新版的 GitHub 仓库",
+			Schema: objSchema(map[string]any{}),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				return s.alertsOf()
+			},
+		},
+	}
+}
+
+func mergeProps(base, extra map[string]any) map[string]any {
+	out := map[string]any{}
+	for k, v := range base {
+		out[k] = v
+	}
+	for k, v := range extra {
+		out[k] = v
+	}
+	return out
+}
+
+func argID(args json.RawMessage) (int64, error) {
+	var a struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(args, &a); err != nil {
+		return 0, errors.New("参数无效: " + err.Error())
+	}
+	if a.ID <= 0 {
+		return 0, errors.New("id 无效")
+	}
+	return a.ID, nil
+}
+
+func argName(args json.RawMessage) (string, error) {
+	var a struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(args, &a); err != nil {
+		return "", errors.New("参数无效: " + err.Error())
+	}
+	if strings.TrimSpace(a.Name) == "" {
+		return "", errors.New("名称不能为空")
+	}
+	return strings.TrimSpace(a.Name), nil
+}
+
+// mcpToolList renders the tools/list payload from the same registry
+// the dispatcher uses, so the two can never drift apart.
+func (s *Server) mcpToolList() []map[string]any {
+	tools := s.mcpTools()
+	out := make([]map[string]any, 0, len(tools))
+	for _, t := range tools {
+		out = append(out, map[string]any{
+			"name":        t.Name,
+			"description": t.Description,
+			"inputSchema": t.Schema,
+			"annotations": map[string]any{
+				"readOnlyHint":    !t.Write,
+				"destructiveHint": t.Destructive,
+				"idempotentHint":  !t.Write,
+				"openWorldHint":   false,
+			},
+		})
+	}
+	return out
+}
+
+func (s *Server) mcpCallTool(ctx context.Context, tok store.APIToken, params json.RawMessage) (any, *rpcError) {
+	var p struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil || p.Name == "" {
+		return nil, &rpcError{Code: rpcInvalidParams, Message: "tools/call 需要 name 参数"}
+	}
+	for _, tool := range s.mcpTools() {
+		if tool.Name != p.Name {
+			continue
+		}
+		if tool.Write && tok.Scope != "write" {
+			return toolErrorResult(fmt.Sprintf("只读 Token 不能调用写工具 %s，请在面板设置里创建 write 权限 Token", tool.Name)), nil
+		}
+		args := p.Arguments
+		if len(args) == 0 {
+			args = json.RawMessage("{}")
+		}
+		value, err := tool.Run(ctx, args)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return toolErrorResult("not_found：目标不存在"), nil
+			}
+			return toolErrorResult(err.Error()), nil
+		}
+		return toolOKResult(value), nil
+	}
+	return nil, &rpcError{Code: rpcInvalidParams, Message: "未知工具: " + p.Name}
+}
+
+func toolOKResult(value any) map[string]any {
+	text, _ := json.MarshalIndent(value, "", "  ")
+	return map[string]any{
+		"content":           []map[string]any{{"type": "text", "text": string(text)}},
+		"structuredContent": value,
+		"isError":           false,
+	}
+}
+
+func toolErrorResult(msg string) map[string]any {
+	return map[string]any{
+		"content": []map[string]any{{"type": "text", "text": msg}},
+		"isError": true,
+	}
+}
