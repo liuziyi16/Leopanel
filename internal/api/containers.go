@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"net/http"
+	"time"
 
 	"github.com/liuziyi16/leopanel/internal/widgets"
 )
@@ -26,10 +28,53 @@ func (s *Server) containerControlEnabled() bool {
 	return err == nil && v == "1"
 }
 
+// containersCacheEntry is one cached docker list+stats snapshot. The
+// socket path is fixed per Server, so no key is needed.
+type containersCacheEntry struct {
+	at         time.Time
+	containers []widgets.Container
+	err        error
+}
+
+const (
+	containersCacheTTL      = 5 * time.Second // success
+	containersErrorCacheTTL = 2 * time.Second // errors: brief, so a fixed socket recovers fast
+)
+
+// listContainersCached serves GET /api/containers from a short
+// server-side cache: card status polling plus the docker widget would
+// otherwise each fan out list+per-container stats calls on docker.sock
+// every few seconds. The mutex is held across the fetch, which also
+// deduplicates concurrent cache misses into one upstream round.
+func (s *Server) listContainersCached(ctx context.Context) ([]widgets.Container, error) {
+	s.containersMu.Lock()
+	defer s.containersMu.Unlock()
+	ttl := containersCacheTTL
+	if s.containersCache.err != nil {
+		ttl = containersErrorCacheTTL
+	}
+	if !s.containersCache.at.IsZero() && s.now().Sub(s.containersCache.at) < ttl {
+		return s.containersCache.containers, s.containersCache.err
+	}
+	fetch := s.containersFetch
+	if fetch == nil {
+		fetch = widgets.ListContainersWithStats
+	}
+	containers, err := fetch(ctx, s.dockerSocket)
+	s.containersCache = containersCacheEntry{at: s.now(), containers: containers, err: err}
+	return containers, err
+}
+
+func (s *Server) invalidateContainersCache() {
+	s.containersMu.Lock()
+	s.containersCache = containersCacheEntry{}
+	s.containersMu.Unlock()
+}
+
 // handleListContainers degrades to available:false (still HTTP 200) when
 // docker.sock is not mounted, mirroring the ports endpoint.
 func (s *Server) handleListContainers(w http.ResponseWriter, r *http.Request) {
-	containers, err := widgets.ListContainersWithStats(r.Context(), s.dockerSocket)
+	containers, err := s.listContainersCached(r.Context())
 	resp := map[string]any{
 		"available":      err == nil,
 		"controlEnabled": s.containerControlEnabled(),
@@ -80,6 +125,7 @@ func (s *Server) handleContainerAction(action string) http.HandlerFunc {
 			writeError(w, http.StatusBadGateway, err.Error())
 			return
 		}
+		s.invalidateContainersCache() // next list reflects the new state
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id, "action": action})
 	}
 }

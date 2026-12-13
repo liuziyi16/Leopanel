@@ -349,3 +349,48 @@ func (s *Store) DeleteManualPort(id int64) error {
 	}
 	return nil
 }
+
+// --- port list blocklist (containers hidden from the ports console) ---
+
+// BlockedContainer is one container name hidden from the port list.
+type BlockedContainer struct {
+	Name      string `json:"name"`
+	CreatedAt string `json:"createdAt"`
+}
+
+func (s *Store) ListBlockedContainers() ([]BlockedContainer, error) {
+	rows, err := s.db.Query(`SELECT name, created_at FROM port_blocked_containers ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []BlockedContainer{}
+	for rows.Next() {
+		var b BlockedContainer
+		if err := rows.Scan(&b.Name, &b.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+// BlockContainer hides a container (by name, stable across recreation)
+// from the port list. Idempotent.
+func (s *Store) BlockContainer(name string) error {
+	_, err := s.db.Exec(`INSERT OR IGNORE INTO port_blocked_containers(name, created_at)
+		VALUES(?, ?)`, name, time.Now().UTC().Format(time.RFC3339))
+	return err
+}
+
+// UnblockContainer restores a blocked container to the port list.
+func (s *Store) UnblockContainer(name string) error {
+	res, err := s.db.Exec(`DELETE FROM port_blocked_containers WHERE name=?`, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

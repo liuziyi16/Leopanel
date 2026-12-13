@@ -19,7 +19,12 @@ export interface Group {
   id: number
   name: string
   sort: number
+  collapsed: boolean
 }
+
+export type CardSize = '1x1' | '1x2' | '2x2'
+/** '' = 历史卡片未设置，按 icon 内容推断（地址→图片、文字→文字、空→自动抓取） */
+export type CardIconStyle = '' | 'text' | 'image' | 'online'
 
 export interface Card {
   id: number
@@ -30,6 +35,11 @@ export interface Card {
   wanUrl: string
   note: string
   sort: number
+  /** 绑定的 Docker 容器名，'' = 未绑定 */
+  containerName: string
+  size: CardSize
+  iconStyle: CardIconStyle
+  customUrl: string
 }
 
 export interface CardInput {
@@ -39,6 +49,16 @@ export interface CardInput {
   lanUrl: string
   wanUrl: string
   note: string
+  containerName: string
+  size: CardSize
+  iconStyle: CardIconStyle
+  customUrl: string
+}
+
+/** 图库中的一张卡片图标（GET /api/card-icons） */
+export interface CardIcon {
+  url: string
+  name: string
 }
 
 export interface Settings {
@@ -155,6 +175,7 @@ export interface ContainerPorts {
   state: string
   networkMode: string
   ports: PortMapping[]
+  blocked?: boolean
 }
 
 export interface ManualPort {
@@ -172,10 +193,19 @@ export interface ManualPortInput {
   note: string
 }
 
+export interface BlockedContainerEntry {
+  name: string
+  exists: boolean
+  image?: string
+  state?: string
+  portCount: number
+}
+
 export interface PortsData {
   dockerAvailable: boolean
   dockerError: string
   containers: ContainerPorts[]
+  blocked: BlockedContainerEntry[]
   manual: ManualPort[]
   conflicts: number[]
 }

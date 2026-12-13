@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api } from '../api'
 import { useClock } from '../composables/useClock'
 import { useNetwork } from '../composables/useNetwork'
 import { errorText, toast } from '../composables/useToast'
 import type { Card, CardInput, Group } from '../types'
 import { normalizeUrl } from '../utils'
+import { widgetApi, type ContainerInfo } from '../widget-api'
 import AlertsBar from './AlertsBar.vue'
 import CardEditor from './CardEditor.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
@@ -69,7 +70,7 @@ const visibleGroups = computed(() =>
 function cardUrl(card: Card): string {
   const primary = networkMode.value === 'lan' ? card.lanUrl : card.wanUrl
   const fallback = networkMode.value === 'lan' ? card.wanUrl : card.lanUrl
-  return normalizeUrl(primary || fallback)
+  return normalizeUrl(primary || fallback || card.customUrl || '')
 }
 
 function openCard(card: Card) {
@@ -77,12 +78,94 @@ function openCard(card: Card) {
     openCardEditor(card)
     return
   }
-  const url = cardUrl(card)
+  openCardUrl(card, 'default')
+}
+
+/** 右键菜单打开（编辑模式下也真打开）；target 指定内/外/自定义地址 */
+function openCardUrl(card: Card, target: 'default' | 'lan' | 'wan' | 'custom') {
+  const raw =
+    target === 'lan'
+      ? card.lanUrl
+      : target === 'wan'
+        ? card.wanUrl
+        : target === 'custom'
+          ? card.customUrl
+          : ''
+  const url = target === 'default' ? cardUrl(card) : normalizeUrl(raw || '')
   if (!url) {
     toast.info(`「${card.name}」还没有填地址，开启编辑模式补一下`)
     return
   }
   window.open(url, '_blank', 'noopener')
+}
+
+/* ---------- 绑定容器的指标轮询（有绑定卡片才轮询，10s，页面隐藏暂停） ---------- */
+const containers = ref<ContainerInfo[]>([])
+const containersLoaded = ref(false)
+const hasBoundCards = computed(() => cards.value.some((c) => c.containerName?.trim()))
+let containerTimer: ReturnType<typeof setInterval> | null = null
+let containerFetching = false
+
+async function fetchContainers() {
+  if (containerFetching || document.hidden) return
+  containerFetching = true
+  try {
+    const res = await widgetApi.containers()
+    containers.value = res.containers ?? []
+  } catch {
+    // 拉不到就保留上次数据；首次失败则卡片显示「未找到容器」
+    if (!containersLoaded.value) containers.value = []
+  } finally {
+    containersLoaded.value = true
+    containerFetching = false
+  }
+}
+function onVisibilityChange() {
+  if (!document.hidden && hasBoundCards.value) void fetchContainers()
+}
+watch(
+  hasBoundCards,
+  (bound) => {
+    if (bound && !containerTimer) {
+      void fetchContainers()
+      containerTimer = setInterval(() => void fetchContainers(), 10_000)
+    } else if (!bound && containerTimer) {
+      clearInterval(containerTimer)
+      containerTimer = null
+    }
+  },
+  { immediate: true },
+)
+onMounted(() => document.addEventListener('visibilitychange', onVisibilityChange))
+onUnmounted(() => {
+  if (containerTimer) clearInterval(containerTimer)
+  containerTimer = null
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+})
+
+function containerFor(card: Card): ContainerInfo | null {
+  if (!card.containerName?.trim()) return null
+  return containers.value.find((c) => c.name === card.containerName) ?? null
+}
+function containerMissingFor(card: Card): boolean {
+  return (
+    !!card.containerName?.trim() && containersLoaded.value && !containerFor(card)
+  )
+}
+
+/* ---------- 分组折叠（乐观更新，失败回滚） ---------- */
+async function toggleGroupCollapse(group: Group) {
+  if (searching.value) return
+  const prev = group.collapsed
+  group.collapsed = !prev
+  try {
+    const updated = await api.updateGroup(group.id, { collapsed: group.collapsed })
+    const idx = groups.value.findIndex((g) => g.id === updated.id)
+    if (idx >= 0) groups.value[idx] = { ...updated, sort: groups.value[idx].sort }
+  } catch (e) {
+    group.collapsed = prev
+    toast.error(`折叠状态保存失败：${errorText(e)}`)
+  }
 }
 
 function onSearchEnter() {
@@ -131,7 +214,7 @@ async function saveGroup() {
   if (!ed || !ed.name.trim()) return
   try {
     if (ed.group) {
-      const updated = await api.updateGroup(ed.group.id, ed.name.trim())
+      const updated = await api.updateGroup(ed.group.id, { name: ed.name.trim() })
       const idx = groups.value.findIndex((g) => g.id === updated.id)
       if (idx >= 0) groups.value[idx] = updated
     } else {
@@ -399,7 +482,9 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
         :drop-append="dropAppendGroupId === group.id && dragCardId !== null"
         :group-drop="dropGroup?.id === group.id ? dropGroup.pos : null"
         :group-dragging="dragGroupId === group.id"
+        :collapsed="!!group.collapsed && !searching"
         @add-card="openCardEditor(null, $event.id)"
+        @toggle-collapse="toggleGroupCollapse"
         @move-group="moveGroupBy"
         @rename="groupEditor = { group: $event, name: $event.name }"
         @remove="pendingDelete = { type: 'group', group: $event }"
@@ -418,7 +503,10 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
             :dragging="dragCardId === card.id"
             :drop-before="dropCard?.id === card.id && dropCard.pos === 'before'"
             :drop-after="dropCard?.id === card.id && dropCard.pos === 'after'"
+            :container="containerFor(card)"
+            :container-missing="containerMissingFor(card)"
             @click="openCard"
+            @open-url="openCardUrl"
             @move="moveCardBy"
             @edit="openCardEditor($event)"
             @remove="pendingDelete = { type: 'card', card: $event }"
@@ -433,7 +521,10 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
             这个分组还没有卡片，
             <a href="#" @click.prevent="openCardEditor(null, group.id)">添加一张</a>
           </template>
-          <template v-else>这个分组还没有卡片，点右上角「编辑」添加</template>
+          <template v-else>
+            这个分组还没有卡片，
+            <a href="#" @click.prevent="openCardEditor(null, group.id)">添加一张</a>
+          </template>
         </div>
       </GroupSection>
 
@@ -459,6 +550,10 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
       :default-group-id="cardEditor.groupId"
       @save="saveCard"
       @close="cardEditor = null"
+      @remove="
+        cardEditor = null;
+        pendingDelete = { type: 'card', card: $event }
+      "
     />
 
     <Modal
@@ -563,9 +658,12 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
   /* MVP+ 服务集成四格卡 / 二期小组件区预留位 */
   display: none;
 }
+/* 单元网格：1 列 ≈ 半张 1x2 卡；1x1 占 1x1、1x2 占 2x1、2x2 占 2x2，dense 填空 */
 .card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(228px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  grid-auto-rows: minmax(80px, auto);
+  grid-auto-flow: dense;
   gap: 14px;
 }
 .group-empty {
@@ -620,8 +718,10 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
   .toolbar-right .btn {
     min-height: 44px;
   }
+  /* 移动端 2 单元列：1x1 两张一行，1x2/2x2 占满整行（NavCard 内 span 2） */
   .card-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: minmax(78px, auto);
     gap: 10px;
   }
   .add-group-row {
@@ -630,11 +730,6 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
   .add-group-row .btn {
     flex: 1;
     min-height: 46px;
-  }
-}
-@media (max-width: 380px) {
-  .card-grid {
-    grid-template-columns: 1fr;
   }
 }
 </style>

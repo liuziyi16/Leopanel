@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -16,6 +17,7 @@ import (
 	"github.com/liuziyi16/leopanel/internal/store"
 	"github.com/liuziyi16/leopanel/internal/weather"
 	"github.com/liuziyi16/leopanel/internal/webui"
+	"github.com/liuziyi16/leopanel/internal/widgets"
 )
 
 type Server struct {
@@ -30,6 +32,11 @@ type Server struct {
 
 	// Media proxy/cache (wallpaper + site icons). Fields are injectable
 	// for tests; zero values use production endpoints/clients.
+	// Containers list cache (5s; see containers.go).
+	containersMu    sync.Mutex
+	containersCache containersCacheEntry
+	containersFetch func(ctx context.Context, socket string) ([]widgets.Container, error)
+
 	mediaMu        sync.Mutex
 	iconFailures   map[string]time.Time
 	mediaClient    *http.Client
@@ -91,6 +98,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/wallpaper", s.requireAuth(s.handleWallpaper))
 	mux.Handle("GET /api/site-icon", s.requireAuth(s.handleSiteIcon))
 	mux.Handle("POST /api/site-icon/fetch", s.requireAuth(s.handleFetchSiteIcon))
+	mux.Handle("POST /api/card-icon/upload", s.requireAuth(s.handleUploadCardIcon))
+	mux.Handle("GET /api/card-icons", s.requireAuth(s.handleListCardIcons))
+	mux.Handle("GET /api/card-icon/{name}", s.requireAuth(s.handleServeCardIcon))
 
 	mux.Handle("GET /api/certs", s.requireAuth(s.handleListCerts))
 	mux.Handle("POST /api/certs", s.requireAuth(s.handleCreateCert))
@@ -109,6 +119,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/ports/manual", s.requireAuth(s.handleCreateManualPort))
 	mux.Handle("PUT /api/ports/manual/{id}", s.requireAuth(s.handleUpdateManualPort))
 	mux.Handle("DELETE /api/ports/manual/{id}", s.requireAuth(s.handleDeleteManualPort))
+	mux.Handle("POST /api/ports/block", s.requireAuth(s.handleBlockPortContainer))
+	mux.Handle("DELETE /api/ports/block/{name}", s.requireAuth(s.handleUnblockPortContainer))
 
 	mux.Handle("GET /api/alerts", s.requireAuth(s.handleAlerts))
 

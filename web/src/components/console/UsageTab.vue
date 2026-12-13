@@ -12,6 +12,12 @@ import {
   type MagpieUsageSummary,
 } from '../../service-api'
 import { formatDateTime } from '../../utils'
+import {
+  extractTokenTotals,
+  formatTokensCn,
+  MAGPIE_WINDOWS,
+  type TokenTotals,
+} from '../../magpie-tokens'
 import EmbyHistory from '../EmbyHistory.vue'
 
 const config = ref<MagpieConfig | null>(null)
@@ -133,7 +139,8 @@ function summaryStats(summary: MagpieUsageSummary | null | undefined): SummarySt
     const norm = key.toLowerCase()
     const label = prefix + (SUMMARY_LABELS[norm] ?? key)
     if (typeof value === 'number') {
-      out.push({ label, value: formatNumber(value) })
+      const isToken = norm.includes('token')
+      out.push({ label, value: isToken ? formatTokensCn(value) : formatNumber(value) })
     } else if (typeof value === 'string' && value.trim()) {
       out.push({ label, value })
     } else if (typeof value === 'boolean') {
@@ -154,8 +161,33 @@ function summaryStats(summary: MagpieUsageSummary | null | undefined): SummarySt
   return out.slice(0, 12)
 }
 
-const todayStats = computed(() => summaryStats(usage.value?.usage?.today))
-const weekStats = computed(() => summaryStats(usage.value?.usage?.['7d']))
+interface UsageWindow {
+  key: string
+  label: string
+  tokens: TokenTotals | null
+  stats: SummaryStat[]
+}
+
+const windows = computed<UsageWindow[]>(() =>
+  MAGPIE_WINDOWS.map((w) => {
+    const summary = usage.value?.usage?.[w.key]
+    return {
+      key: w.key,
+      label: w.label,
+      tokens: extractTokenTotals(summary),
+      stats: summaryStats(summary),
+    }
+  }).filter((w) => w.tokens !== null || w.stats.length > 0),
+)
+const hasWindows = computed(() => windows.value.length > 0)
+
+function tokenDetail(t: TokenTotals): string {
+  const parts: string[] = []
+  if (t.input !== null) parts.push(`输入 ${formatTokensCn(t.input)}`)
+  if (t.output !== null) parts.push(`输出 ${formatTokensCn(t.output)}`)
+  if (t.cached !== null) parts.push(`缓存 ${formatTokensCn(t.cached)}`)
+  return parts.join(' · ')
+}
 
 /* ---------- 配额卡防御性解析 ---------- */
 
@@ -369,21 +401,24 @@ function barColor(pct: number | null, knownUsed: boolean): string {
         配置（跨容器访问需要完整权限或只读 Key）。
       </p>
 
-      <!-- 用量汇总 -->
-      <div v-if="todayStats.length || weekStats.length" class="summary-grid">
-        <section v-if="todayStats.length" class="glass panel">
-          <h2>今日用量</h2>
-          <div class="stats">
-            <div v-for="(s, i) in todayStats" :key="i" class="stat">
-              <span class="stat-value" :title="s.value">{{ s.value }}</span>
-              <span class="stat-label" :title="s.label">{{ s.label }}</span>
-            </div>
+      <!-- 用量汇总：每个时间窗总计 token（中文计量）+ 明细 -->
+      <div v-if="hasWindows" class="summary-grid">
+        <section v-for="w in windows" :key="w.key" class="glass panel">
+          <h2>{{ w.label }}用量</h2>
+          <div v-if="w.tokens" class="token-total">
+            <span
+              class="token-total-value"
+              :title="`共 ${w.tokens.total.toLocaleString('zh-CN')} token`"
+            >
+              {{ formatTokensCn(w.tokens.total) }}
+            </span>
+            <span class="token-total-label">总计 token</span>
+            <span v-if="tokenDetail(w.tokens)" class="token-total-detail muted small">
+              {{ tokenDetail(w.tokens) }}
+            </span>
           </div>
-        </section>
-        <section v-if="weekStats.length" class="glass panel">
-          <h2>近 7 日用量</h2>
-          <div class="stats">
-            <div v-for="(s, i) in weekStats" :key="i" class="stat">
+          <div v-if="w.stats.length" class="stats">
+            <div v-for="(s, i) in w.stats" :key="i" class="stat">
               <span class="stat-value" :title="s.value">{{ s.value }}</span>
               <span class="stat-label" :title="s.label">{{ s.label }}</span>
             </div>
@@ -451,7 +486,7 @@ function barColor(pct: number | null, knownUsed: boolean): string {
         </div>
       </template>
       <p
-        v-else-if="usage?.ok && !todayStats.length && !weekStats.length"
+        v-else-if="usage?.ok && !hasWindows"
         class="faint small"
         style="margin: 0 0 18px"
       >
@@ -530,6 +565,26 @@ function barColor(pct: number | null, knownUsed: boolean): string {
   margin: 0 0 14px;
   font-size: 15.5px;
   font-weight: 650;
+}
+.token-total {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-bottom: 14px;
+}
+.token-total-value {
+  font-size: 30px;
+  font-weight: 750;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.token-total-label {
+  font-size: 13px;
+  color: var(--text-2);
+}
+.token-total-detail {
+  flex-basis: 100%;
 }
 .stats {
   display: grid;

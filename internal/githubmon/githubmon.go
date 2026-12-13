@@ -29,16 +29,34 @@ type Client struct {
 	http *http.Client
 	st   *store.Store
 
-	mu         sync.Mutex
-	trending   []TrendingRepo
-	trendingAt time.Time
+	// Injectable for tests; zero values use production defaults.
+	baseURL string
+	now     func() time.Time
+
+	mu       sync.Mutex
+	trending map[string]*trendingEntry
 }
 
 func New(st *store.Store) *Client {
 	return &Client{
-		http: &http.Client{Timeout: 10 * time.Second},
-		st:   st,
+		http:     &http.Client{Timeout: 10 * time.Second},
+		st:       st,
+		trending: map[string]*trendingEntry{},
 	}
+}
+
+func (c *Client) base() string {
+	if c.baseURL != "" {
+		return strings.TrimSuffix(c.baseURL, "/")
+	}
+	return "https://api.github.com"
+}
+
+func (c *Client) nowTime() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
 }
 
 type ghRelease struct {
@@ -96,7 +114,7 @@ func (c *Client) RefreshAll(ctx context.Context) {
 
 func (c *Client) fetchReleases(ctx context.Context, fullName string) ([]store.Release, error) {
 	// per_page=10 then filter drafts, keep 5 published.
-	u := "https://api.github.com/repos/" + fullName + "/releases?per_page=10"
+	u := c.base() + "/repos/" + fullName + "/releases?per_page=10"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
@@ -159,75 +177,199 @@ func truncateRunes(s string, n int) string {
 
 // TrendingRepo is one entry of the discovery list.
 type TrendingRepo struct {
-	FullName    string `json:"fullName"`
-	Description string `json:"description"`
-	Stars       int    `json:"stars"`
-	Language    string `json:"language"`
-	URL         string `json:"url"`
+	FullName    string   `json:"fullName"`
+	Description string   `json:"description"`
+	Stars       int      `json:"stars"`
+	Forks       int      `json:"forks"`
+	Language    string   `json:"language"`
+	URL         string   `json:"url"`
+	AvatarURL   string   `json:"avatarUrl"`
+	CreatedAt   string   `json:"createdAt"`
+	Topics      []string `json:"topics"`
 }
 
-// Trending returns repos created in the last 30 days sorted by stars,
-// cached 24h. On failure it returns the stale cache if any, else [].
-func (c *Client) Trending(ctx context.Context) []TrendingRepo {
-	c.mu.Lock()
-	if c.trending != nil && time.Since(c.trendingAt) < 24*time.Hour {
-		defer c.mu.Unlock()
-		return c.trending
-	}
-	stale := c.trending
-	c.mu.Unlock()
+// TrendingResult is the GET /api/github/trending payload. On upstream
+// failure Error is set and Items carries the stale cache when available
+// (UpdatedAt then shows when that cache was fetched; "" if never).
+type TrendingResult struct {
+	Items     []TrendingRepo `json:"items"`
+	UpdatedAt string         `json:"updatedAt"`
+	Period    string         `json:"period"`
+	Language  string         `json:"language"`
+	Error     string         `json:"error,omitempty"`
+}
 
-	since := time.Now().UTC().AddDate(0, 0, -30).Format("2006-01-02")
+type trendingEntry struct {
+	items       []TrendingRepo
+	fetchedAt   time.Time // last successful fetch
+	lastAttempt time.Time // last upstream attempt (rate-limit guard)
+	lastError   string
+}
+
+const (
+	trendingCacheTTL    = 30 * time.Minute
+	trendingMinFetchGap = 60 * time.Second
+	trendingPerPage     = "30"
+)
+
+// SanitizeLanguage strips everything outside a safe charset so the
+// value can be embedded in a GitHub search qualifier. Language names
+// like "C++", "C#", "Objective-C" and "Jupyter Notebook" survive.
+func SanitizeLanguage(raw string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(raw) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9',
+			r == '+', r == '#', r == '.', r == '-', r == ' ':
+			b.WriteRune(r)
+		}
+	}
+	lang := strings.Join(strings.Fields(b.String()), " ")
+	if len(lang) > 40 {
+		lang = strings.TrimSpace(lang[:40])
+	}
+	return lang
+}
+
+// Trending is the legacy month/all-languages list (kept for compat).
+func (c *Client) Trending(ctx context.Context) []TrendingRepo {
+	return c.TrendingQuery(ctx, "month", "", false).Items
+}
+
+// TrendingQuery returns repos created in the last 7d (period=week) or
+// 30d (period=month, default), sorted by stars desc, optionally
+// filtered by language. Results are cached 30min per period+language;
+// refresh bypasses the cache but upstream fetches for one key are at
+// least 60s apart (GitHub unauthenticated search is 10 req/min).
+// Upstream failure returns the stale cache with Error set, else empty
+// Items with Error — callers always get a renderable payload.
+func (c *Client) TrendingQuery(ctx context.Context, period, language string, refresh bool) TrendingResult {
+	days := 30
+	if period == "week" {
+		days = 7
+	} else {
+		period = "month"
+	}
+	language = SanitizeLanguage(language)
+	key := period + "|" + strings.ToLower(language)
+	now := c.nowTime()
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.trending == nil {
+		c.trending = map[string]*trendingEntry{}
+	}
+	entry := c.trending[key]
+	if entry == nil {
+		entry = &trendingEntry{}
+		c.trending[key] = entry
+	}
+	result := func() TrendingResult {
+		res := TrendingResult{
+			Items:    entry.items,
+			Period:   period,
+			Language: language,
+		}
+		if res.Items == nil {
+			res.Items = []TrendingRepo{}
+		}
+		if !entry.fetchedAt.IsZero() {
+			res.UpdatedAt = entry.fetchedAt.UTC().Format(time.RFC3339)
+		}
+		return res
+	}
+	fresh := entry.items != nil && now.Sub(entry.fetchedAt) < trendingCacheTTL
+	if fresh && !refresh {
+		return result()
+	}
+	if !entry.lastAttempt.IsZero() && now.Sub(entry.lastAttempt) < trendingMinFetchGap {
+		// Too soon for another upstream fetch: serve what we have.
+		res := result()
+		if !fresh && entry.lastError != "" {
+			res.Error = entry.lastError
+		}
+		return res
+	}
+
+	entry.lastAttempt = now
+	items, err := c.fetchTrending(ctx, days, language)
+	if err != nil {
+		entry.lastError = err.Error()
+		res := result()
+		res.Error = entry.lastError
+		return res
+	}
+	entry.items = items
+	entry.fetchedAt = c.nowTime()
+	entry.lastError = ""
+	return result()
+}
+
+func (c *Client) fetchTrending(ctx context.Context, days int, language string) ([]TrendingRepo, error) {
+	since := c.nowTime().UTC().AddDate(0, 0, -days).Format("2006-01-02")
+	query := "created:>" + since
+	if language != "" {
+		if strings.Contains(language, " ") {
+			query += ` language:"` + language + `"`
+		} else {
+			query += " language:" + language
+		}
+	}
 	q := url.Values{
-		"q":        {"created:>" + since},
+		"q":        {query},
 		"sort":     {"stars"},
 		"order":    {"desc"},
-		"per_page": {"10"},
+		"per_page": {trendingPerPage},
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		"https://api.github.com/search/repositories?"+q.Encode(), nil)
+		c.base()+"/search/repositories?"+q.Encode(), nil)
 	if err != nil {
-		return orEmpty(stale)
+		return nil, err
 	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return orEmpty(stale)
+		return nil, fmt.Errorf("GitHub 请求失败: %v", err)
 	}
 	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, err
+	}
 	if resp.StatusCode != http.StatusOK {
-		io.Copy(io.Discard, resp.Body)
-		return orEmpty(stale)
+		return nil, fmt.Errorf("GitHub API %d: %s", resp.StatusCode, apiMessage(body))
 	}
 	var payload struct {
 		Items []struct {
-			FullName    string `json:"full_name"`
-			Description string `json:"description"`
-			Stars       int    `json:"stargazers_count"`
-			Language    string `json:"language"`
-			HTMLURL     string `json:"html_url"`
+			FullName    string   `json:"full_name"`
+			Description string   `json:"description"`
+			Stars       int      `json:"stargazers_count"`
+			Forks       int      `json:"forks_count"`
+			Language    string   `json:"language"`
+			HTMLURL     string   `json:"html_url"`
+			CreatedAt   string   `json:"created_at"`
+			Topics      []string `json:"topics"`
+			Owner       struct {
+				AvatarURL string `json:"avatar_url"`
+			} `json:"owner"`
 		} `json:"items"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&payload); err != nil {
-		return orEmpty(stale)
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, fmt.Errorf("GitHub 响应解析失败")
 	}
 	out := []TrendingRepo{}
 	for _, it := range payload.Items {
+		topics := it.Topics
+		if topics == nil {
+			topics = []string{}
+		}
 		out = append(out, TrendingRepo{
 			FullName: it.FullName, Description: it.Description,
-			Stars: it.Stars, Language: it.Language, URL: it.HTMLURL,
+			Stars: it.Stars, Forks: it.Forks, Language: it.Language,
+			URL: it.HTMLURL, AvatarURL: it.Owner.AvatarURL,
+			CreatedAt: it.CreatedAt, Topics: topics,
 		})
 	}
-	c.mu.Lock()
-	c.trending, c.trendingAt = out, time.Now()
-	c.mu.Unlock()
-	return out
-}
-
-func orEmpty(v []TrendingRepo) []TrendingRepo {
-	if v == nil {
-		return []TrendingRepo{}
-	}
-	return v
+	return out, nil
 }

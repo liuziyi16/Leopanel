@@ -51,6 +51,8 @@ onMounted(async () => {
 
 <style scoped>
 .todo-widget {
+  /* 与 ServiceCards(30) / WidgetGrid(28) / 分组(30) 统一的纵向节奏 */
+  margin-top: 28px;
   padding: 16px 18px;
   cursor: pointer;
   transition: background 0.15s ease;
@@ -130,5 +132,10 @@ li {
   flex: none;
   color: var(--amber);
   font-size: 13px;
+}
+@media (max-width: 720px) {
+  .todo-widget {
+    margin-top: 22px;
+  }
 }
 </style>

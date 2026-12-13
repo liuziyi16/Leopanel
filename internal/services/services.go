@@ -19,9 +19,10 @@ import (
 )
 
 const (
-	TypeHA   = "ha"
-	TypeQB   = "qb"
-	TypeEmby = "emby"
+	TypeHA           = "ha"
+	TypeQB           = "qb"
+	TypeEmby         = "emby"
+	TypeTransmission = "transmission"
 
 	MaxIntegrations = 8
 	MaxHAEntities   = 16
@@ -121,7 +122,14 @@ func offline(err error) Result {
 
 // ValidType reports whether typ is a supported integration type.
 func ValidType(typ string) bool {
-	return typ == TypeHA || typ == TypeQB || typ == TypeEmby
+	return typ == TypeHA || typ == TypeQB || typ == TypeEmby ||
+		typ == TypeTransmission
+}
+
+// IsDownloaderType reports whether typ is a torrent downloader
+// (qBittorrent / Transmission) with a detail endpoint.
+func IsDownloaderType(typ string) bool {
+	return typ == TypeQB || typ == TypeTransmission
 }
 
 // ValidateBaseURL checks a user-configured service URL: http/https only,
@@ -247,6 +255,8 @@ func Fetch(ctx context.Context, typ, baseURL string, auth Auth, cfg Config) Resu
 		return fetchHA(ctx, base, auth, cfg)
 	case TypeQB:
 		return fetchQB(ctx, base, auth, cfg)
+	case TypeTransmission:
+		return fetchTransmission(ctx, base, auth, cfg)
 	case TypeEmby:
 		return fetchEmby(ctx, base, auth, cfg)
 	default:
@@ -268,6 +278,12 @@ func RequireAuth(typ string, auth Auth) error {
 	case TypeQB:
 		if auth.APIKey == "" && (auth.Username == "" || auth.Password == "") {
 			return fmt.Errorf("qBittorrent 需要 API Key 或账号密码")
+		}
+	case TypeTransmission:
+		// Credentials are optional (many LAN installs run without
+		// RPC auth), but half a pair is always a mistake.
+		if (auth.Username == "") != (auth.Password == "") {
+			return fmt.Errorf("Transmission 账号密码需同时填写或同时留空")
 		}
 	}
 	return nil
@@ -309,4 +325,22 @@ func formatSpeed(bps int64) string {
 	default:
 		return fmt.Sprintf("%.2f GB/s", float64(bps)/(1024*1024*1024))
 	}
+}
+
+// formatBytes renders a byte count compactly, e.g. "512.3 GB".
+func formatBytes(n int64) string {
+	if n < 0 {
+		return "—"
+	}
+	units := []string{"B", "KB", "MB", "GB", "TB", "PB"}
+	v := float64(n)
+	i := 0
+	for v >= 1024 && i < len(units)-1 {
+		v /= 1024
+		i++
+	}
+	if i == 0 {
+		return fmt.Sprintf("%d B", n)
+	}
+	return fmt.Sprintf("%.1f %s", v, units[i])
 }

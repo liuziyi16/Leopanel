@@ -1,44 +1,95 @@
 <script setup lang="ts">
-// 首页「服务」四格玻璃卡区：HA / qBittorrent / Emby 状态，30s 轮询（页签隐藏跳过）。
-// 无集成（或状态接口不可用且从未拉到数据）时整区隐藏，不占位、不报错打扰首页。
-import { onMounted, onUnmounted, ref } from 'vue'
-import { serviceApi, type ServiceStatusCard, type ServiceType } from '../service-api'
+// 首页「服务」玻璃卡区：HA / Emby 状态四格；qBittorrent / Transmission 下载器卡
+// （2×2 指标格 + 速度 sparkline，点击打开详情弹窗，↗ 打开 WebUI）。
+// 轮询：有下载器卡时 10s，否则 30s；页签隐藏跳过。无集成时整区隐藏。
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import {
+  formatBytes,
+  formatSpeed,
+  isDownloaderType,
+  serviceApi,
+  type ServiceStatusCard,
+  type ServiceType,
+} from '../service-api'
 import { normalizeUrl } from '../utils'
+import DownloaderDetailModal from './DownloaderDetailModal.vue'
 
 const cards = ref<ServiceStatusCard[]>([])
 let timer: number | undefined
 
+/** 下载器速度采样（按集成 id 累积，保留最近 40 次轮询，供卡片 sparkline） */
+interface SpeedSample {
+  dl: number
+  up: number
+}
+const samples = ref<Record<number, SpeedSample[]>>({})
+const MAX_SAMPLES = 40
+
+const detailCard = ref<ServiceStatusCard | null>(null)
+
+const hasDownloader = computed(() => cards.value.some((c) => isDownloaderType(c.type)))
+
 async function load() {
   try {
-    cards.value = await serviceApi.serviceStatus()
+    const next = await serviceApi.serviceStatus()
+    cards.value = next
+    const acc = { ...samples.value }
+    for (const card of next) {
+      const dl = card.extra?.downloader
+      if (isDownloaderType(card.type) && dl) {
+        acc[card.id] = [
+          ...(acc[card.id] ?? []),
+          { dl: dl.dlSpeed || 0, up: dl.upSpeed || 0 },
+        ].slice(-MAX_SAMPLES)
+      }
+    }
+    samples.value = acc
   } catch {
     // 拉取失败保留上次数据；从未拉到则整区隐藏
   }
+}
+
+function schedule() {
+  timer = window.setTimeout(async () => {
+    if (!document.hidden) await load()
+    schedule()
+  }, hasDownloader.value ? 10 * 1000 : 30 * 1000)
 }
 
 function onVisibility() {
   if (!document.hidden) load()
 }
 
-onMounted(() => {
-  load()
-  timer = window.setInterval(() => {
-    if (!document.hidden) load()
-  }, 30 * 1000)
+onMounted(async () => {
   document.addEventListener('visibilitychange', onVisibility)
+  await load() // 先拉一次再定轮询间隔（有下载器卡 10s / 否则 30s）
+  schedule()
 })
 onUnmounted(() => {
-  if (timer) window.clearInterval(timer)
+  if (timer) window.clearTimeout(timer)
   document.removeEventListener('visibilitychange', onVisibility)
 })
 
 const TYPE_META: Record<ServiceType, { label: string; gradient: string }> = {
   ha: { label: 'Home Assistant', gradient: 'linear-gradient(135deg, #03a9f4, #0277bd)' },
   qb: { label: 'qBittorrent', gradient: 'linear-gradient(135deg, #3b82c4, #1d4e89)' },
+  transmission: { label: 'Transmission', gradient: 'linear-gradient(135deg, #334155, #0f172a)' },
   emby: { label: 'Emby', gradient: 'linear-gradient(135deg, #52b54b, #2e7d32)' },
 }
 
+function isClickable(card: ServiceStatusCard): boolean {
+  return isDownloaderType(card.type) || !!card.openUrl
+}
+
 function openCard(card: ServiceStatusCard) {
+  if (isDownloaderType(card.type)) {
+    detailCard.value = card
+    return
+  }
+  openWebUi(card)
+}
+
+function openWebUi(card: ServiceStatusCard) {
   const url = normalizeUrl(card.openUrl || '')
   if (url) window.open(url, '_blank', 'noopener')
 }
@@ -48,6 +99,25 @@ function progressPct(progress: number): number {
   if (!Number.isFinite(progress)) return 0
   const pct = progress > 1 ? progress : progress * 100
   return Math.min(100, Math.max(0, pct))
+}
+
+/** sparkline 折线点（viewBox 300×56）；不足 2 个采样返回空串，模板画虚线基线 */
+function sparkPoints(id: number, key: 'dl' | 'up'): string {
+  const list = samples.value[id] ?? []
+  if (list.length < 2) return ''
+  let max = 0
+  for (const s of list) max = Math.max(max, s.dl, s.up)
+  const scale = max > 0 ? max * 1.15 : 1
+  const w = 300
+  const h = 56
+  const pad = 4
+  return list
+    .map((s, i) => {
+      const x = (i / (list.length - 1)) * w
+      const y = h - pad - (s[key] / scale) * (h - pad * 2)
+      return `${x.toFixed(1)},${y.toFixed(1)}`
+    })
+    .join(' ')
 }
 </script>
 
@@ -59,9 +129,15 @@ function progressPct(progress: number): number {
         v-for="card in cards"
         :key="card.id"
         class="service-card glass"
-        :class="{ offline: !card.online, clickable: !!card.openUrl }"
-        :tabindex="card.openUrl ? 0 : undefined"
-        :title="card.openUrl ? `打开 ${card.name}` : card.name"
+        :class="{ offline: !card.online, clickable: isClickable(card) }"
+        :tabindex="isClickable(card) ? 0 : undefined"
+        :title="
+          isDownloaderType(card.type)
+            ? `查看 ${card.name} 下载器详情`
+            : card.openUrl
+              ? `打开 ${card.name}`
+              : card.name
+        "
         @click="openCard(card)"
         @keydown.enter="openCard(card)"
       >
@@ -71,7 +147,7 @@ function progressPct(progress: number): number {
             :style="{ background: TYPE_META[card.type]?.gradient }"
             aria-hidden="true"
           >
-            <!-- HA：房子；qB：下载箭头；Emby：播放三角 -->
+            <!-- HA：房子；qB：下载箭头；Transmission：上下传输箭头；Emby：播放三角 -->
             <svg v-if="card.type === 'ha'" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M3 11.5 12 4l9 7.5" />
               <path d="M5.5 9.5V20h13V9.5" />
@@ -81,50 +157,129 @@ function progressPct(progress: number): number {
               <path d="m6.5 10.5 5.5 5.5 5.5-5.5" />
               <path d="M4.5 20h15" />
             </svg>
+            <svg v-else-if="card.type === 'transmission'" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8 20V7" />
+              <path d="m4.5 10.5 3.5-3.5 3.5 3.5" />
+              <path d="M16 4v13" />
+              <path d="m12.5 13.5 3.5 3.5 3.5-3.5" />
+            </svg>
             <svg v-else viewBox="0 0 24 24" width="20" height="20" fill="#fff">
               <path d="M8 5.5v13l11-6.5z" />
             </svg>
           </span>
           <div class="card-title">
             <span class="card-name">{{ card.name }}</span>
-            <span class="card-type faint">{{ TYPE_META[card.type]?.label ?? card.type }}</span>
+            <span class="card-type faint">
+              {{
+                isDownloaderType(card.type)
+                  ? '下载器监控'
+                  : (TYPE_META[card.type]?.label ?? card.type)
+              }}
+            </span>
           </div>
-          <span v-if="!card.online" class="chip red">离线</span>
+          <template v-if="isDownloaderType(card.type)">
+            <span class="conn-state" :class="{ on: card.online }">
+              <span class="conn-dot" />
+              {{ card.online ? '已连接' : '离线' }}
+            </span>
+            <button
+              v-if="card.openUrl"
+              class="icon-btn open-btn"
+              title="打开 WebUI"
+              aria-label="打开 WebUI"
+              @click.stop="openWebUi(card)"
+              @keydown.enter.stop="openWebUi(card)"
+            >
+              ↗
+            </button>
+          </template>
+          <span v-else-if="!card.online" class="chip red">离线</span>
           <span v-else class="online-dot" title="在线" aria-label="在线" />
         </header>
 
-        <div v-if="card.stats?.length" class="stats">
-          <div v-for="(stat, i) in card.stats" :key="i" class="stat">
-            <span class="stat-value" :title="String(stat.value)">{{ stat.value }}</span>
-            <span class="stat-label" :title="stat.label">{{ stat.label }}</span>
+        <!-- 下载器卡：2×2 指标格 + 速度 sparkline -->
+        <template v-if="isDownloaderType(card.type) && card.extra?.downloader">
+          <div class="dl-tiles">
+            <div class="dl-tile">
+              <span class="dl-tile-label">下载速度</span>
+              <span class="dl-tile-value">{{ formatSpeed(card.extra.downloader.dlSpeed) }}</span>
+            </div>
+            <div class="dl-tile">
+              <span class="dl-tile-label">上传速度</span>
+              <span class="dl-tile-value">{{ formatSpeed(card.extra.downloader.upSpeed) }}</span>
+            </div>
+            <div class="dl-tile">
+              <span class="dl-tile-label">活动种子</span>
+              <span class="dl-tile-value">{{ card.extra.downloader.activeTorrents }}</span>
+            </div>
+            <div class="dl-tile">
+              <span class="dl-tile-label">可用空间</span>
+              <span class="dl-tile-value">
+                {{ formatBytes(card.extra.downloader.freeSpaceBytes) }}
+              </span>
+            </div>
           </div>
-        </div>
-        <p v-else class="no-stats faint small">
-          {{ card.online ? '暂无数据' : '服务不可达' }}
-        </p>
-
-        <div v-if="card.extra?.nowPlaying?.length" class="now-playing">
           <div
-            v-for="(np, i) in card.extra.nowPlaying.slice(0, 5)"
-            :key="i"
-            class="np-row"
+            class="spark-wrap"
+            :title="`下载 ${formatSpeed(card.extra.downloader.dlSpeed)} · 上传 ${formatSpeed(card.extra.downloader.upSpeed)}`"
           >
-            <span class="np-user">{{ np.user }}</span>
-            <span class="np-title" :title="np.title">{{ np.title }}</span>
-            <span class="np-bar progress">
-              <span
-                class="np-fill"
-                :style="{ width: `${progressPct(np.progress)}%` }"
-              />
-            </span>
+            <svg
+              class="spark"
+              viewBox="0 0 300 56"
+              preserveAspectRatio="none"
+              role="img"
+              aria-label="下载与上传速度趋势"
+            >
+              <line x1="0" y1="28" x2="300" y2="28" class="spark-baseline" />
+              <polyline v-if="sparkPoints(card.id, 'dl')" :points="sparkPoints(card.id, 'dl')" class="spark-dl" />
+              <polyline v-if="sparkPoints(card.id, 'up')" :points="sparkPoints(card.id, 'up')" class="spark-up" />
+            </svg>
           </div>
-        </div>
+        </template>
+
+        <template v-else>
+          <div v-if="card.stats?.length" class="stats">
+            <div v-for="(stat, i) in card.stats" :key="i" class="stat">
+              <span class="stat-value" :title="String(stat.value)">{{ stat.value }}</span>
+              <span class="stat-label" :title="stat.label">{{ stat.label }}</span>
+            </div>
+          </div>
+          <p v-else class="no-stats faint small">
+            {{ card.online ? '暂无数据' : '服务不可达' }}
+          </p>
+
+          <div v-if="card.extra?.nowPlaying?.length" class="now-playing">
+            <div
+              v-for="(np, i) in card.extra.nowPlaying.slice(0, 5)"
+              :key="i"
+              class="np-row"
+            >
+              <span class="np-user">{{ np.user }}</span>
+              <span class="np-title" :title="np.title">{{ np.title }}</span>
+              <span class="np-bar progress">
+                <span
+                  class="np-fill"
+                  :style="{ width: `${progressPct(np.progress)}%` }"
+                />
+              </span>
+            </div>
+          </div>
+        </template>
 
         <p v-if="!card.online && card.error" class="card-error" :title="card.error">
           {{ card.error }}
         </p>
       </article>
     </div>
+
+    <DownloaderDetailModal
+      v-if="detailCard"
+      :id="detailCard.id"
+      :name="detailCard.name"
+      :type="detailCard.type"
+      :open-url="detailCard.openUrl"
+      @close="detailCard = null"
+    />
   </section>
 </template>
 
@@ -197,6 +352,31 @@ function progressPct(progress: number): number {
   border-radius: 50%;
   background: var(--green);
 }
+.conn-state {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.conn-state.on {
+  color: var(--green);
+}
+.conn-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--red);
+}
+.conn-state.on .conn-dot {
+  background: var(--green);
+}
+.open-btn {
+  flex: none;
+  font-size: 15px;
+}
 .stats {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -221,6 +401,69 @@ function progressPct(progress: number): number {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.dl-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.dl-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 11px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--chip-bg);
+  min-width: 0;
+}
+.dl-tile-label {
+  font-size: 12.5px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.dl-tile-value {
+  font-size: 17px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.spark-wrap {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--chip-bg);
+}
+.spark {
+  width: 100%;
+  height: 46px;
+  display: block;
+}
+.spark-baseline {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+  stroke-dasharray: 5 5;
+  vector-effect: non-scaling-stroke;
+}
+.spark-dl,
+.spark-up {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.spark-dl {
+  stroke: #14b8a6;
+}
+.spark-up {
+  stroke: #ec4899;
+  stroke-dasharray: 6 4;
 }
 .no-stats {
   margin: 0;
@@ -290,6 +533,10 @@ function progressPct(progress: number): number {
   .service-card {
     padding: 14px 16px;
     min-height: 44px;
+  }
+  .open-btn {
+    width: 40px;
+    height: 40px;
   }
 }
 @media (max-width: 480px) {

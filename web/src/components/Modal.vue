@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted } from 'vue'
 
-defineProps<{ title: string }>()
+withDefaults(defineProps<{ title: string; wide?: boolean }>(), { wide: false })
 const emit = defineEmits<{ close: [] }>()
 
 function onKey(e: KeyboardEvent) {
@@ -13,7 +13,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
 
 <template>
   <div class="modal-backdrop" @mousedown.self="emit('close')">
-    <div class="modal-card" role="dialog" aria-modal="true">
+    <div class="modal-card" :class="{ wide }" role="dialog" aria-modal="true">
       <div class="modal-head">
         <h3>{{ title }}</h3>
         <button class="icon-btn" aria-label="关闭" @click="emit('close')">✕</button>

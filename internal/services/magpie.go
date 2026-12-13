@@ -9,8 +9,8 @@ import (
 	"time"
 )
 
-// MagpieUsage is the proxied magpie payload: usage summaries for today
-// and 7d plus the quota cards array, passed through as raw JSON so the
+// MagpieUsage is the proxied magpie payload: usage summaries for
+// today/7d/30d/all plus the quota cards array, passed through as raw JSON so the
 // frontend renders whatever fields magpie returns.
 type MagpieUsage struct {
 	OK        bool                       `json:"ok"`
@@ -20,7 +20,7 @@ type MagpieUsage struct {
 	Quotas    json.RawMessage            `json:"quotas"`
 }
 
-// FetchMagpie calls GET {url}/v1/magpie/usage?period=today|7d and
+// FetchMagpie calls GET {url}/v1/magpie/usage?period=today|7d|30d|all and
 // GET {url}/v1/magpie/quotas/cards with the Gateway Key as Bearer.
 // Partial success is reported with ok=true plus an error note.
 func FetchMagpie(ctx context.Context, baseURL, gatewayKey string) MagpieUsage {
@@ -40,7 +40,7 @@ func FetchMagpie(ctx context.Context, baseURL, gatewayKey string) MagpieUsage {
 	}
 	c := client(base, false, nil)
 	var errs []string
-	for _, period := range []string{"today", "7d"} {
+	for _, period := range []string{"today", "7d", "30d", "all"} {
 		var raw json.RawMessage
 		if err := doJSON(ctx, c, http.MethodGet,
 			base+"/v1/magpie/usage?period="+period, headers, nil, "", &raw); err != nil {

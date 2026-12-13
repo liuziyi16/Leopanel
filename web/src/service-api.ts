@@ -1,8 +1,14 @@
-// 服务集成（HA / qBittorrent / Emby）+ magpie 用量 + Emby 播放记录的类型与 API。
-// 与后端契约对应；不改 types.ts / api.ts（api.ts 的 request 未导出，这里自带一层同口径请求）。
+// 服务集成（HA / qBittorrent / Transmission / Emby）+ magpie 用量 + Emby 播放记录
+// + GitHub 趋势榜的类型与 API。与后端契约对应；不改 types.ts / api.ts
+// （api.ts 的 request 未导出，这里自带一层同口径请求）。
 import { ApiError } from './api'
 
-export type ServiceType = 'ha' | 'qb' | 'emby'
+export type ServiceType = 'ha' | 'qb' | 'transmission' | 'emby'
+
+/** 下载器类型（qBittorrent / Transmission 共用详情弹窗与卡片形态） */
+export function isDownloaderType(type: ServiceType): boolean {
+  return type === 'qb' || type === 'transmission'
+}
 
 export interface HaEntity {
   entityId: string
@@ -10,7 +16,7 @@ export interface HaEntity {
   unit: string
 }
 
-/** 各类型 config 的并集：ha 用 entities，qb 用 skipTlsVerify，emby 用 showNowPlaying */
+/** 各类型 config 的并集：ha 用 entities，qb/transmission 用 skipTlsVerify，emby 用 showNowPlaying */
 export interface ServiceConfig {
   entities?: HaEntity[]
   skipTlsVerify?: boolean
@@ -72,6 +78,17 @@ export interface NowPlaying {
   progress: number
 }
 
+/** 状态卡里的下载器摘要（qb / transmission）：速度 B/s，freeSpaceBytes -1 = 未知 */
+export interface DownloaderExtra {
+  kind: string
+  version: string
+  dlSpeed: number
+  upSpeed: number
+  activeTorrents: number
+  totalTorrents: number
+  freeSpaceBytes: number
+}
+
 export interface ServiceStatusCard {
   id: number
   type: ServiceType
@@ -82,7 +99,89 @@ export interface ServiceStatusCard {
   stats: ServiceStat[]
   extra?: {
     nowPlaying?: NowPlaying[]
+    downloader?: DownloaderExtra
   } | null
+}
+
+// --- 下载器详情（GET /api/services/{id}/downloader）---
+
+export type TorrentState =
+  | 'downloading'
+  | 'seeding'
+  | 'paused'
+  | 'queued'
+  | 'checking'
+  | 'stalled'
+  | 'error'
+  | 'completed'
+
+export interface Torrent {
+  name: string
+  state: TorrentState
+  /** 0..1 */
+  progress: number
+  dlSpeed: number
+  upSpeed: number
+  sizeBytes: number
+  leftBytes: number
+  /** -1 = 未知 */
+  etaSeconds: number
+  ratio: number
+  category: string
+  addedAt: string
+}
+
+export interface DownloaderCounts {
+  total: number
+  unfinished: number
+  completed: number
+  paused: number
+  error: number
+}
+
+export interface DownloaderDetail {
+  id: number
+  type: ServiceType
+  name: string
+  online: boolean
+  error: string
+  version: string
+  updatedAt: string
+  dlSpeed: number
+  upSpeed: number
+  totalDownloaded: number
+  totalUploaded: number
+  /** -1 = 未知 */
+  freeSpaceBytes: number
+  connectionStatus: string
+  dht: number
+  counts: DownloaderCounts
+  torrents: Torrent[]
+}
+
+// --- GitHub 趋势榜（GET /api/github/trending?period=week|month&language=&refresh=1）---
+
+export type TrendingPeriod = 'week' | 'month'
+
+export interface TrendingItem {
+  fullName: string
+  description: string
+  stars: number
+  forks: number
+  language: string
+  url: string
+  avatarUrl: string
+  createdAt: string
+  topics: string[]
+}
+
+export interface TrendingResponse {
+  items: TrendingItem[]
+  updatedAt: string
+  period: TrendingPeriod
+  language: string
+  /** 有值 = 本次拉取失败、items 为缓存的旧数据 */
+  error?: string
 }
 
 export interface EmbyHistoryItem {
@@ -113,6 +212,8 @@ export interface MagpieUsage {
   usage?: {
     today?: MagpieUsageSummary | null
     '7d'?: MagpieUsageSummary | null
+    '30d'?: MagpieUsageSummary | null
+    all?: MagpieUsageSummary | null
   } | null
   /** 配额卡字段不固定，防御性解析（见 UsageTab） */
   quotas?: unknown[]
@@ -121,7 +222,52 @@ export interface MagpieUsage {
 export const SERVICE_TYPE_LABELS: Record<ServiceType, string> = {
   ha: 'Home Assistant',
   qb: 'qBittorrent',
+  transmission: 'Transmission',
   emby: 'Emby',
+}
+
+// --- 下载器 / 趋势榜共用格式化 ---
+
+/** 字节数 → 人类可读（B/KiB/MiB/GiB/TiB）；负数（未知）→ — */
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '—'
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB']
+  let v = bytes
+  let i = 0
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024
+    i++
+  }
+  const num = i === 0 ? String(Math.round(v)) : v >= 100 ? v.toFixed(0) : v.toFixed(1)
+  return `${num} ${units[i]}`
+}
+
+/** 速度 B/s → 如 0 B/s、1.1 MiB/s */
+export function formatSpeed(bytesPerSec: number): string {
+  if (!Number.isFinite(bytesPerSec) || bytesPerSec < 0) return '—'
+  return `${formatBytes(bytesPerSec)}/s`
+}
+
+/** ETA 秒 → 如 45秒 / 12分钟 / 3小时20分 / 2天；-1 或非有限 → — */
+export function formatEta(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '—'
+  if (seconds < 60) return `${Math.round(seconds)}秒`
+  const min = Math.floor(seconds / 60)
+  if (min < 60) return `${min}分钟`
+  const hour = Math.floor(min / 60)
+  if (hour < 24) return min % 60 ? `${hour}小时${min % 60}分` : `${hour}小时`
+  const day = Math.floor(hour / 24)
+  return hour % 24 ? `${day}天${hour % 24}小时` : `${day}天`
+}
+
+/** Star / Fork 数 → k 格式（如 10.8k、616） */
+export function formatCountK(n: number): string {
+  if (!Number.isFinite(n)) return '0'
+  if (n >= 1000) {
+    const v = n / 1000
+    return `${v >= 100 ? Math.round(v) : v.toFixed(1).replace(/\.0$/, '')}k`
+  }
+  return String(n)
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -184,6 +330,18 @@ export const serviceApi = {
   serviceStatus: async (): Promise<ServiceStatusCard[]> => {
     const res = await request<{ cards: ServiceStatusCard[] | null }>('/api/services/status')
     return res.cards ?? []
+  },
+
+  /** 下载器详情（qb / transmission）；离线时 online=false + error，仍 200 返回 */
+  downloaderDetail: (id: number) =>
+    request<DownloaderDetail>(`/api/services/${id}/downloader`),
+
+  /** GitHub 趋势榜：period week|month，language 空 = 全部语言，refresh 强制回源 */
+  githubTrending: (period: TrendingPeriod, language = '', refresh = false) => {
+    const qs = new URLSearchParams({ period })
+    if (language) qs.set('language', language)
+    if (refresh) qs.set('refresh', '1')
+    return request<TrendingResponse>(`/api/github/trending?${qs.toString()}`)
   },
 
   embyHistory: (days = 30) =>

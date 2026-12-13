@@ -219,23 +219,27 @@ func intProp(desc string) map[string]any {
 
 func (s *Server) mcpTools() []mcpTool {
 	cardProps := map[string]any{
-		"groupId": intProp("所属分组 id（见 list_groups）"),
-		"name":    strProp("卡片名"),
-		"icon":    strProp("图标：emoji 或图标 URL，可空"),
-		"lanUrl":  strProp("内网地址，如 http://192.168.1.10:8090"),
-		"wanUrl":  strProp("外网/Tailscale 地址，可空"),
-		"note":    strProp("备注，可空"),
+		"groupId":       intProp("所属分组 id（见 list_groups）"),
+		"name":          strProp("卡片名"),
+		"icon":          strProp("图标：emoji/文字或图标 URL，可空"),
+		"lanUrl":        strProp("内网地址，如 http://192.168.1.10:8090"),
+		"wanUrl":        strProp("外网/Tailscale 地址，可空"),
+		"note":          strProp("备注，可空"),
+		"containerName": strProp("绑定的 Docker 容器名（显示运行状态），可空"),
+		"size":          strProp("卡片尺寸：1x1 / 1x2 / 2x2，默认 1x2"),
+		"iconStyle":     strProp("图标样式：text（文字）/ image（图片）/ online（在线抓取）/ 空（自动）"),
+		"customUrl":     strProp("自定义图标图片 URL（iconStyle=image 时），可空"),
 	}
 	tools := []mcpTool{
 		{
-			Name: "list_groups", Description: "列出全部导航分组（含 id、名称、排序）",
+			Name: "list_groups", Description: "列出全部导航分组（含 id、名称、排序 sort、是否折叠 collapsed）",
 			Schema: objSchema(map[string]any{}),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
 				return s.st.ListGroups()
 			},
 		},
 		{
-			Name: "list_cards", Description: "列出全部导航卡片（含所属分组、内/外网地址、排序）",
+			Name: "list_cards", Description: "列出全部导航卡片（含所属分组、内/外网地址、排序、containerName、size、iconStyle、customUrl）",
 			Schema: objSchema(map[string]any{}),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
 				return s.st.ListCards()
@@ -261,13 +265,17 @@ func (s *Server) mcpTools() []mcpTool {
 			Schema: objSchema(mergeProps(cardProps, map[string]any{"id": intProp("卡片 id")}), "id"),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
 				var a struct {
-					ID      int64   `json:"id"`
-					GroupID *int64  `json:"groupId"`
-					Name    *string `json:"name"`
-					Icon    *string `json:"icon"`
-					LanURL  *string `json:"lanUrl"`
-					WanURL  *string `json:"wanUrl"`
-					Note    *string `json:"note"`
+					ID            int64   `json:"id"`
+					GroupID       *int64  `json:"groupId"`
+					Name          *string `json:"name"`
+					Icon          *string `json:"icon"`
+					LanURL        *string `json:"lanUrl"`
+					WanURL        *string `json:"wanUrl"`
+					Note          *string `json:"note"`
+					ContainerName *string `json:"containerName"`
+					Size          *string `json:"size"`
+					IconStyle     *string `json:"iconStyle"`
+					CustomURL     *string `json:"customUrl"`
 				}
 				if err := json.Unmarshal(args, &a); err != nil {
 					return nil, errors.New("参数无效: " + err.Error())
@@ -294,8 +302,26 @@ func (s *Server) mcpTools() []mcpTool {
 				if a.Note != nil {
 					card.Note = strings.TrimSpace(*a.Note)
 				}
+				if a.ContainerName != nil {
+					card.ContainerName = strings.TrimSpace(*a.ContainerName)
+				}
+				if a.Size != nil {
+					card.Size = strings.TrimSpace(*a.Size)
+					if card.Size == "" {
+						card.Size = "1x2"
+					}
+				}
+				if a.IconStyle != nil {
+					card.IconStyle = strings.TrimSpace(*a.IconStyle)
+				}
+				if a.CustomURL != nil {
+					card.CustomURL = strings.TrimSpace(*a.CustomURL)
+				}
 				if card.Name == "" {
 					return nil, errors.New("卡片名不能为空")
+				}
+				if err := validateCardExtras(card); err != nil {
+					return nil, err
 				}
 				return s.st.UpdateCard(card)
 			},
@@ -349,20 +375,53 @@ func (s *Server) mcpTools() []mcpTool {
 			},
 		},
 		{
-			Name: "update_group", Description: "重命名导航分组", Write: true,
-			Schema: objSchema(map[string]any{"id": intProp("分组 id"), "name": strProp("新分组名")}, "id", "name"),
+			Name: "update_group", Description: "修改导航分组（name 重命名 / collapsed 折叠状态，至少传一个）", Write: true,
+			Schema: objSchema(map[string]any{
+				"id":        intProp("分组 id"),
+				"name":      strProp("新分组名，可选"),
+				"collapsed": map[string]any{"type": "boolean", "description": "是否折叠，可选"},
+			}, "id"),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
 				var a struct {
-					ID   int64  `json:"id"`
-					Name string `json:"name"`
+					ID        int64   `json:"id"`
+					Name      *string `json:"name"`
+					Collapsed *bool   `json:"collapsed"`
 				}
 				if err := json.Unmarshal(args, &a); err != nil {
 					return nil, errors.New("参数无效: " + err.Error())
 				}
-				if strings.TrimSpace(a.Name) == "" {
-					return nil, errors.New("分组名不能为空")
+				if a.Name == nil && a.Collapsed == nil {
+					return nil, errors.New("至少提供 name 或 collapsed 之一")
 				}
-				return s.st.RenameGroup(a.ID, strings.TrimSpace(a.Name))
+				if a.Name != nil {
+					name := strings.TrimSpace(*a.Name)
+					if name == "" {
+						return nil, errors.New("分组名不能为空")
+					}
+					a.Name = &name
+				}
+				return s.st.UpdateGroup(a.ID, a.Name, a.Collapsed)
+			},
+		},
+		{
+			Name: "move_group", Description: "把导航分组移动到指定位置（分组排序）", Write: true,
+			Schema: objSchema(map[string]any{
+				"id":       intProp("分组 id"),
+				"position": intProp("目标位置（0 起；省略或超出范围则放末尾）"),
+			}, "id"),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				var a struct {
+					ID       int64 `json:"id"`
+					Position *int  `json:"position"`
+				}
+				if err := json.Unmarshal(args, &a); err != nil {
+					return nil, errors.New("参数无效: " + err.Error())
+				}
+				pos := -1
+				if a.Position != nil {
+					pos = *a.Position
+				}
+				return s.st.MoveGroup(a.ID, pos)
 			},
 		},
 		{
@@ -524,14 +583,67 @@ func (s *Server) mcpTools() []mcpTool {
 			},
 		},
 		{
-			Name: "list_ports", Description: "端口清单：Docker 容器端口映射 + 手动登记 + 冲突端口",
-			Schema: objSchema(map[string]any{}),
+			Name: "list_ports", Description: "端口清单：Docker 容器端口映射 + 手动登记 + 冲突端口（默认不含已屏蔽容器，blocked 字段列出屏蔽名单）",
+			Schema: objSchema(map[string]any{
+				"includeBlocked": boolProp("true 时已屏蔽容器也出现在 containers 中（带 blocked 标记），但仍不计入冲突"),
+			}),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				var a struct {
+					IncludeBlocked bool `json:"includeBlocked"`
+				}
+				if len(args) > 0 {
+					if err := json.Unmarshal(args, &a); err != nil {
+						return nil, errors.New("参数无效: " + err.Error())
+					}
+				}
 				manual, err := s.st.ListManualPorts()
 				if err != nil {
 					return nil, err
 				}
-				return dockerports.List(ctx, s.dockerSocket, manual), nil
+				blocked, err := s.st.ListBlockedContainers()
+				if err != nil {
+					return nil, err
+				}
+				names := make([]string, 0, len(blocked))
+				for _, b := range blocked {
+					names = append(names, b.Name)
+				}
+				return dockerports.List(ctx, s.dockerSocket, manual, names, a.IncludeBlocked), nil
+			},
+		},
+		{
+			Name: "block_port_container", Description: "把容器加入端口清单屏蔽名单（按容器名持久化，不再出现在端口清单、不计入冲突）", Write: true,
+			Schema: objSchema(map[string]any{
+				"name": strProp("容器名，如 18db_online"),
+			}, "name"),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				name, err := argName(args)
+				if err != nil {
+					return nil, err
+				}
+				if !validContainerName(name) {
+					return nil, errors.New("容器名无效")
+				}
+				if err := s.st.BlockContainer(name); err != nil {
+					return nil, err
+				}
+				return map[string]any{"ok": true, "blocked": name}, nil
+			},
+		},
+		{
+			Name: "unblock_port_container", Description: "把容器移出端口清单屏蔽名单（恢复显示）", Write: true,
+			Schema: objSchema(map[string]any{
+				"name": strProp("容器名"),
+			}, "name"),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				name, err := argName(args)
+				if err != nil {
+					return nil, err
+				}
+				if err := s.st.UnblockContainer(name); err != nil {
+					return nil, err
+				}
+				return map[string]any{"ok": true, "unblocked": name}, nil
 			},
 		},
 		{

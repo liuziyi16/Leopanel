@@ -72,10 +72,12 @@ func TestFetchQBPasswordLogin(t *testing.T) {
 				w.WriteHeader(http.StatusForbidden)
 				return
 			}
-			fmt.Fprint(w, `{"dl_info_speed":1048576,"up_info_speed":512}`)
+			fmt.Fprint(w, `{"dl_info_speed":1048576,"up_info_speed":512,"free_space_on_disk":107374182400}`)
 		case "/api/v2/torrents/info":
 			fmt.Fprint(w, `[{"state":"downloading"},{"state":"stalledDL"},
 				{"state":"uploading"},{"state":"pausedUP"},{"state":"error"}]`)
+		case "/api/v2/app/version":
+			fmt.Fprint(w, "v5.0.4")
 		default:
 			http.NotFound(w, r)
 		}
@@ -91,15 +93,22 @@ func TestFetchQBPasswordLogin(t *testing.T) {
 		t.Fatal("login not called")
 	}
 	want := []Stat{
-		{Label: "下载中", Value: "2"},
-		{Label: "下载速率", Value: "1.0 MB/s"},
-		{Label: "做种", Value: "1"},
-		{Label: "上传速率", Value: "512 B/s"},
+		{Label: "下载速度", Value: "1.0 MB/s"},
+		{Label: "上传速度", Value: "512 B/s"},
+		{Label: "活动种子", Value: "3"},
+		{Label: "可用空间", Value: "100.0 GB"},
 	}
 	for i := range want {
 		if res.Stats[i] != want[i] {
 			t.Errorf("stat[%d] = %+v, want %+v", i, res.Stats[i], want[i])
 		}
+	}
+	sum, ok := res.Extra["downloader"].(DownloaderSummary)
+	if !ok || sum.Kind != "qb" || sum.Version != "v5.0.4" ||
+		sum.DlSpeed != 1048576 || sum.UpSpeed != 512 ||
+		sum.ActiveTorrents != 3 || sum.TotalTorrents != 5 ||
+		sum.FreeSpaceBytes != 107374182400 {
+		t.Errorf("downloader extra = %+v", res.Extra["downloader"])
 	}
 
 	bad := Fetch(context.Background(), TypeQB, srv.URL,
@@ -120,6 +129,8 @@ func TestFetchQBAPIKey(t *testing.T) {
 			fmt.Fprint(w, `{"dl_info_speed":0,"up_info_speed":2048}`)
 		case "/api/v2/torrents/info":
 			fmt.Fprint(w, `[]`)
+		case "/api/v2/app/version":
+			fmt.Fprint(w, "v4.6.7")
 		default:
 			t.Errorf("unexpected path %s (login must be skipped)", r.URL.Path)
 			http.NotFound(w, r)
@@ -128,7 +139,7 @@ func TestFetchQBAPIKey(t *testing.T) {
 	defer srv.Close()
 
 	res := Fetch(context.Background(), TypeQB, srv.URL, Auth{APIKey: "key42"}, Config{})
-	if !res.Online || res.Stats[3].Value != "2.0 KB/s" {
+	if !res.Online || res.Stats[1].Value != "2.0 KB/s" {
 		t.Fatalf("res = %+v", res)
 	}
 }
@@ -183,6 +194,10 @@ func TestFetchMagpie(t *testing.T) {
 			fmt.Fprint(w, `{"totalTokens":100,"sessionCount":2}`)
 		case r.URL.Path == "/v1/magpie/usage" && r.URL.Query().Get("period") == "7d":
 			fmt.Fprint(w, `{"totalTokens":700}`)
+		case r.URL.Path == "/v1/magpie/usage" && r.URL.Query().Get("period") == "30d":
+			fmt.Fprint(w, `{"inputTokens":3000000,"outputTokens":200000}`)
+		case r.URL.Path == "/v1/magpie/usage" && r.URL.Query().Get("period") == "all":
+			fmt.Fprint(w, `{"totalTokens":120000000}`)
 		case r.URL.Path == "/v1/magpie/quotas/cards":
 			fmt.Fprint(w, `[{"plan":"claude","remaining":0.5}]`)
 		default:
@@ -201,8 +216,11 @@ func TestFetchMagpie(t *testing.T) {
 	if string(usage.Quotas) != `[{"plan":"claude","remaining":0.5}]` {
 		t.Errorf("quotas = %s", usage.Quotas)
 	}
-	if hits.Load() != 3 {
-		t.Errorf("hits = %d, want 3", hits.Load())
+	if string(usage.Usage["30d"]) != `{"inputTokens":3000000,"outputTokens":200000}` {
+		t.Errorf("30d = %s", usage.Usage["30d"])
+	}
+	if hits.Load() != 5 {
+		t.Errorf("hits = %d, want 5", hits.Load())
 	}
 
 	bad := FetchMagpie(context.Background(), srv.URL, "wrong")

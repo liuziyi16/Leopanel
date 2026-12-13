@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -184,8 +185,15 @@ func (s *Server) handleGithubSeen(w http.ResponseWriter, r *http.Request) {
 	writeOK(w)
 }
 
+// handleGithubTrending: GET /api/github/trending?period=week|month
+// &language=<lang>&refresh=1 → {items,updatedAt,period,language,error?}.
+// Always HTTP 200; upstream failures surface in the error field with
+// stale items when available.
 func (s *Server) handleGithubTrending(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.github.Trending(r.Context()))
+	q := r.URL.Query()
+	refresh := q.Get("refresh") == "1" || q.Get("refresh") == "true"
+	writeJSON(w, http.StatusOK,
+		s.github.TrendingQuery(r.Context(), q.Get("period"), q.Get("language"), refresh))
 }
 
 // --- ports ---
@@ -196,7 +204,57 @@ func (s *Server) handlePorts(w http.ResponseWriter, r *http.Request) {
 		storeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, dockerports.List(r.Context(), s.dockerSocket, manual))
+	blocked, err := s.st.ListBlockedContainers()
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	names := make([]string, 0, len(blocked))
+	for _, b := range blocked {
+		names = append(names, b.Name)
+	}
+	includeBlocked := r.URL.Query().Get("includeBlocked") == "1"
+	writeJSON(w, http.StatusOK,
+		dockerports.List(r.Context(), s.dockerSocket, manual, names, includeBlocked))
+}
+
+// containerNamePattern mirrors Docker's container name charset.
+var containerNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+
+func validContainerName(name string) bool {
+	return len(name) <= 128 && containerNamePattern.MatchString(name)
+}
+
+func (s *Server) handleBlockPortContainer(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if !validContainerName(name) {
+		writeError(w, http.StatusBadRequest, "容器名无效")
+		return
+	}
+	if err := s.st.BlockContainer(name); err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "blocked": name})
+}
+
+func (s *Server) handleUnblockPortContainer(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !validContainerName(name) {
+		writeError(w, http.StatusBadRequest, "容器名无效")
+		return
+	}
+	if err := s.st.UnblockContainer(name); err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "unblocked": name})
 }
 
 type manualPortRequest struct {

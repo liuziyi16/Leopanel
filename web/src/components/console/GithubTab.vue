@@ -2,12 +2,15 @@
 import { computed, onMounted, ref } from 'vue'
 import { api } from '../../api'
 import { errorText, toast } from '../../composables/useToast'
-import type { GithubRepo, TrendingRepo } from '../../types'
+import { serviceApi, type TrendingItem } from '../../service-api'
+import type { GithubRepo } from '../../types'
 import { formatDate, formatStars, relativeTime } from '../../utils'
 import ConfirmDialog from '../ConfirmDialog.vue'
+import GithubTrendingModal from '../GithubTrendingModal.vue'
 
 const repos = ref<GithubRepo[]>([])
-const trending = ref<TrendingRepo[]>([])
+const trending = ref<TrendingItem[]>([])
+const showTrendingModal = ref(false)
 const loading = ref(true)
 const refreshing = ref(false)
 const adding = ref(false)
@@ -23,7 +26,13 @@ const monitored = computed(() => new Set(repos.value.map((r) => r.fullName.toLow
 async function load() {
   loading.value = true
   try {
-    const [r, t] = await Promise.all([api.listRepos(), api.trending().catch(() => [])])
+    const [r, t] = await Promise.all([
+      api.listRepos(),
+      serviceApi
+        .githubTrending('week')
+        .then((res) => res.items ?? [])
+        .catch(() => [] as TrendingItem[]),
+    ])
     repos.value = r
     trending.value = t
   } catch (e) {
@@ -68,7 +77,7 @@ async function addRepo(fullName: string) {
   }
 }
 
-async function addTrending(t: TrendingRepo) {
+async function addTrending(t: TrendingItem) {
   addingTrending.value = t.fullName
   try {
     const repo = await api.createRepo(t.fullName)
@@ -78,6 +87,15 @@ async function addTrending(t: TrendingRepo) {
     toast.error(errorText(e))
   } finally {
     addingTrending.value = null
+  }
+}
+
+/** 趋势榜弹窗里加入监控后，同步刷新监控列表 */
+async function onTrendingAdded() {
+  try {
+    repos.value = await api.listRepos()
+  } catch {
+    // 列表刷新失败不打扰，弹窗内已提示加入成功
   }
 }
 
@@ -134,6 +152,7 @@ function toggleBody(key: string) {
         <span v-if="refreshing" class="spinner" />
         全部刷新
       </button>
+      <button type="button" class="btn" @click="showTrendingModal = true">★ 趋势榜</button>
     </form>
 
     <div v-if="loading" class="empty-state"><span class="spinner" /> 加载中…</div>
@@ -192,13 +211,28 @@ function toggleBody(key: string) {
       </article>
     </div>
 
-    <section v-if="trending.length" class="trending">
-      <h2>热门发现</h2>
-      <p class="faint small trending-sub">近期高热仓库，一键加入监控</p>
-      <div class="trending-grid">
-        <article v-for="t in trending" :key="t.fullName" class="trending-card glass">
+    <section class="trending">
+      <div class="trending-title-row">
+        <h2>热门发现</h2>
+        <button class="btn btn-sm" @click="showTrendingModal = true">查看趋势榜</button>
+      </div>
+      <p class="faint small trending-sub">近一周新晋热门仓库，点击卡片打开趋势榜，一键加入监控</p>
+      <div v-if="trending.length" class="trending-grid">
+        <article
+          v-for="t in trending"
+          :key="t.fullName"
+          class="trending-card glass"
+          title="打开 GitHub 趋势榜"
+          @click="showTrendingModal = true"
+        >
           <div class="trending-head">
-            <a :href="t.url" target="_blank" rel="noopener" class="mono trending-name">
+            <a
+              :href="t.url"
+              target="_blank"
+              rel="noopener"
+              class="mono trending-name"
+              @click.stop
+            >
               {{ t.fullName }}
             </a>
             <span class="chip">★ {{ formatStars(t.stars) }}</span>
@@ -208,7 +242,7 @@ function toggleBody(key: string) {
           <button
             class="btn btn-sm"
             :disabled="monitored.has(t.fullName.toLowerCase()) || addingTrending === t.fullName"
-            @click="addTrending(t)"
+            @click.stop="addTrending(t)"
           >
             <span v-if="addingTrending === t.fullName" class="spinner" />
             {{ monitored.has(t.fullName.toLowerCase()) ? '已在监控' : '加入监控' }}
@@ -216,6 +250,13 @@ function toggleBody(key: string) {
         </article>
       </div>
     </section>
+
+    <GithubTrendingModal
+      v-if="showTrendingModal"
+      :monitored="monitored"
+      @close="showTrendingModal = false"
+      @added="onTrendingAdded"
+    />
 
     <ConfirmDialog
       v-if="pendingDelete"
@@ -335,6 +376,12 @@ function toggleBody(key: string) {
   font-size: 16px;
   margin: 0;
 }
+.trending-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
 .trending-sub {
   margin: 4px 0 14px;
 }
@@ -349,6 +396,17 @@ function toggleBody(key: string) {
   flex-direction: column;
   gap: 8px;
   align-items: flex-start;
+  cursor: pointer;
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+.trending-card:hover {
+  background: var(--surface-hover);
+  transform: translateY(-2px);
+}
+@media (hover: none) {
+  .trending-card:hover {
+    transform: none;
+  }
 }
 .trending-head {
   display: flex;

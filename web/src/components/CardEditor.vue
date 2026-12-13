@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { api } from '../api'
 import { errorText, toast } from '../composables/useToast'
 import { normalizeUrl } from '../utils'
+import { widgetApi, type ContainerInfo } from '../widget-api'
 import Modal from './Modal.vue'
-import type { Card, CardInput, Group } from '../types'
+import NavCard from './NavCard.vue'
+import type { Card, CardIcon, CardIconStyle, CardInput, CardSize, Group } from '../types'
 
 const props = defineProps<{
   card: Card | null
@@ -14,7 +16,11 @@ const props = defineProps<{
 const emit = defineEmits<{
   save: [input: CardInput, id: number | null]
   close: []
+  /** 编辑已有卡片时点「删除」；不监听则无效果（设置页等旧用法兼容） */
+  remove: [card: Card]
 }>()
+
+type IconStyleTab = Exclude<CardIconStyle, ''>
 
 const form = reactive<CardInput>({
   groupId: 0,
@@ -23,21 +29,51 @@ const form = reactive<CardInput>({
   lanUrl: '',
   wanUrl: '',
   note: '',
+  containerName: '',
+  size: '1x2',
+  iconStyle: 'online',
+  customUrl: '',
 })
 const error = ref('')
 const autoIcon = ref(true)
-const fetchingIcon = ref(false)
-const iconPreviewFailed = ref(false)
-const iconIsUrl = computed(
-  () => form.icon.startsWith('/') || /^https?:\/\//i.test(form.icon.trim()),
-)
+/** 正在抓图标的来源：'lan' | 'wan' | 'custom' | 'auto' | '' */
+const fetchingIcon = ref('')
+const uploading = ref(false)
+
+/** 三种图标风格各自记住填过的值，切 tab 不丢 */
+const iconStash = reactive<Record<IconStyleTab, string>>({
+  text: '',
+  image: '',
+  online: '',
+})
+const iconTab = computed<IconStyleTab>({
+  get: () => (form.iconStyle === '' ? 'online' : form.iconStyle),
+  set: (tab) => {
+    iconStash[iconTab.value] = form.icon
+    form.iconStyle = tab
+    form.icon = iconStash[tab]
+  },
+})
+
+function inferIconTab(card: Card | null): IconStyleTab {
+  if (!card) return 'online'
+  if (card.iconStyle) return card.iconStyle
+  const icon = card.icon.trim()
+  if (!icon) return 'online'
+  if (icon.startsWith('/api/site-icon')) return 'online'
+  if (icon.startsWith('/') || /^https?:\/\//i.test(icon)) return 'image'
+  return 'text'
+}
 
 watch(
   () => props.card,
   (card) => {
     error.value = ''
-    iconPreviewFailed.value = false
     autoIcon.value = !card?.icon || card.icon.startsWith('/api/site-icon')
+    iconStash.text = ''
+    iconStash.image = ''
+    iconStash.online = ''
+    const tab = inferIconTab(card)
     if (card) {
       Object.assign(form, {
         groupId: card.groupId,
@@ -46,6 +82,10 @@ watch(
         lanUrl: card.lanUrl,
         wanUrl: card.wanUrl,
         note: card.note,
+        containerName: card.containerName ?? '',
+        size: card.size || '1x2',
+        iconStyle: tab,
+        customUrl: card.customUrl ?? '',
       })
     } else {
       Object.assign(form, {
@@ -55,46 +95,172 @@ watch(
         lanUrl: '',
         wanUrl: '',
         note: '',
+        containerName: '',
+        size: '1x2' as CardSize,
+        iconStyle: tab,
+        customUrl: '',
       })
     }
+    iconStash[tab] = form.icon
   },
   { immediate: true },
 )
 
-async function fetchIcon(): Promise<boolean> {
-  const target = normalizeUrl(form.lanUrl || form.wanUrl)
+/* ---------- 容器列表（绑定下拉 + 预览指标） ---------- */
+const containers = ref<ContainerInfo[]>([])
+const containersLoaded = ref(false)
+const containersAvailable = ref(true)
+
+onMounted(async () => {
+  try {
+    const res = await widgetApi.containers()
+    containers.value = res.containers ?? []
+    containersAvailable.value = res.available
+  } catch {
+    containers.value = []
+    containersAvailable.value = false
+  } finally {
+    containersLoaded.value = true
+  }
+})
+
+function containerStateLabel(state: string): string {
+  switch (state) {
+    case 'running':
+      return '运行中'
+    case 'restarting':
+      return '重启中'
+    case 'paused':
+      return '已暂停'
+    case 'created':
+      return '未启动'
+    default:
+      return '已停止'
+  }
+}
+const boundContainerMissing = computed(
+  () =>
+    containersLoaded.value &&
+    !!form.containerName &&
+    !containers.value.some((c) => c.name === form.containerName),
+)
+const previewContainer = computed(
+  () => containers.value.find((c) => c.name === form.containerName) ?? null,
+)
+
+function onContainerChange() {
+  if (form.containerName && !form.name.trim()) form.name = form.containerName
+}
+
+/* ---------- 实时预览 ---------- */
+const previewCard = computed<Card>(() => ({
+  id: props.card?.id ?? 0,
+  groupId: form.groupId,
+  name: form.name.trim() || '未命名卡片',
+  icon: form.icon,
+  lanUrl: form.lanUrl,
+  wanUrl: form.wanUrl,
+  note: form.note,
+  sort: 0,
+  containerName: form.containerName,
+  size: form.size,
+  iconStyle: form.iconStyle,
+  customUrl: form.customUrl,
+}))
+
+/* ---------- 图标：在线抓取 / 图库 / 上传 ---------- */
+async function fetchIconFrom(rawUrl: string, source: string, quiet = false): Promise<boolean> {
+  const target = normalizeUrl(rawUrl)
   if (!target) {
-    error.value = '先填写内网或外网地址，再获取站点图标'
+    if (!quiet) error.value = '先填写地址，再获取图标'
     return false
   }
-  fetchingIcon.value = true
+  fetchingIcon.value = source
   try {
     const result = await api.fetchSiteIcon(target)
+    iconStash.online = result.iconUrl
+    form.iconStyle = 'online'
     form.icon = result.iconUrl
-    iconPreviewFailed.value = false
-    toast.success(result.stale ? '已沿用缓存的站点图标' : '站点图标已获取')
+    if (!quiet)
+      toast.success(result.stale ? '已沿用缓存的站点图标' : '站点图标已获取')
     return true
   } catch (e) {
-    toast.error(`获取站点图标失败：${errorText(e)}`)
+    if (!quiet) toast.error(`获取站点图标失败：${errorText(e)}`)
     return false
   } finally {
-    fetchingIcon.value = false
+    fetchingIcon.value = ''
+  }
+}
+
+function fetchIconAuto(quiet = false): Promise<boolean> {
+  return fetchIconFrom(form.lanUrl || form.wanUrl || form.customUrl, 'auto', quiet)
+}
+
+/** 在线图标 + 自动获取开启时，地址失焦就悄悄抓一次（已有图标不覆盖） */
+function onAddressBlur() {
+  if (iconTab.value === 'online' && autoIcon.value && !form.icon.trim() && !fetchingIcon.value) {
+    void fetchIconAuto(true)
+  }
+}
+
+const galleryOpen = ref(false)
+const galleryLoading = ref(false)
+const galleryIcons = ref<CardIcon[]>([])
+const galleryError = ref('')
+
+async function toggleGallery() {
+  galleryOpen.value = !galleryOpen.value
+  if (!galleryOpen.value || galleryIcons.value.length) return
+  galleryLoading.value = true
+  galleryError.value = ''
+  try {
+    const res = await api.listCardIcons()
+    galleryIcons.value = res.icons ?? []
+  } catch (e) {
+    galleryError.value = errorText(e)
+  } finally {
+    galleryLoading.value = false
+  }
+}
+function pickGalleryIcon(icon: CardIcon) {
+  form.icon = icon.url
+  iconStash.image = icon.url
+}
+
+const fileInput = ref<HTMLInputElement | null>(null)
+async function onUploadFile(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  uploading.value = true
+  try {
+    const res = await api.uploadCardIcon(file)
+    form.icon = res.iconUrl
+    iconStash.image = res.iconUrl
+    if (!galleryIcons.value.some((i) => i.url === res.iconUrl))
+      galleryIcons.value.unshift({ url: res.iconUrl, name: file.name })
+    toast.success('图标已上传')
+  } catch (err) {
+    toast.error(`上传图标失败：${errorText(err)}`)
+  } finally {
+    uploading.value = false
   }
 }
 
 async function submit() {
   if (!form.name.trim()) {
-    error.value = '请填写名称'
+    error.value = '请填写标题'
     return
   }
   if (!form.groupId) {
     error.value = '请选择所属分组'
     return
   }
-  // 自动获取开启且没填 emoji 时，保存前抓一次站点图标；
+  // 在线图标 + 自动获取开启且还没图标时，保存前抓一次；
   // 抓取失败不阻塞保存，卡片显示时还会自动重试并回落首字母。
-  if (autoIcon.value && !form.icon.trim()) {
-    await fetchIcon()
+  if (iconTab.value === 'online' && autoIcon.value && !form.icon.trim()) {
+    await fetchIconAuto(true)
   }
   emit(
     'save',
@@ -105,32 +271,132 @@ async function submit() {
       lanUrl: form.lanUrl.trim(),
       wanUrl: form.wanUrl.trim(),
       note: form.note.trim(),
+      containerName: form.containerName,
+      size: form.size,
+      iconStyle: form.iconStyle,
+      customUrl: form.customUrl.trim(),
     },
     props.card?.id ?? null,
   )
 }
+
+const sizes: { value: CardSize; label: string }[] = [
+  { value: '1x1', label: '1x1' },
+  { value: '1x2', label: '1x2' },
+  { value: '2x2', label: '2x2' },
+]
 </script>
 
 <template>
-  <Modal :title="card ? '编辑卡片' : '添加卡片'" @close="emit('close')">
-    <form @submit.prevent="submit">
-      <div class="form-row">
-        <label class="field">
-          <span>名称</span>
-          <input v-model="form.name" placeholder="如：群晖 DSM" autofocus />
-        </label>
-        <div class="field">
-          <span>图标</span>
-          <div class="icon-row">
-            <span v-if="iconIsUrl && !iconPreviewFailed" class="icon-preview">
-              <img :src="form.icon" alt="" @error="iconPreviewFailed = true" />
-            </span>
+  <Modal wide :title="card ? '修改项目' : '添加卡片'" @close="emit('close')">
+    <form class="editor" @submit.prevent="submit">
+      <!-- 效果预览 -->
+      <div class="preview-area">
+        <span class="preview-label">效果预览（仅供参考）</span>
+        <div class="preview-stage" :class="`stage-${form.size.replace('x', '-')}`">
+          <NavCard
+            :card="previewCard"
+            :container="previewContainer"
+            :container-missing="boundContainerMissing"
+            :edit-mode="false"
+            :draggable="false"
+            :dragging="false"
+            :drop-before="false"
+            :drop-after="false"
+            preview
+          />
+        </div>
+      </div>
+
+      <!-- 尺寸选择 -->
+      <div class="size-picker" role="radiogroup" aria-label="卡片尺寸">
+        <button
+          v-for="s in sizes"
+          :key="s.value"
+          type="button"
+          class="size-option"
+          :class="{ active: form.size === s.value }"
+          role="radio"
+          :aria-checked="form.size === s.value"
+          @click="form.size = s.value"
+        >
+          <span class="size-shape" :class="`shape-${s.value.replace('x', '-')}`" aria-hidden="true" />
+          <span class="size-label">{{ s.label }}</span>
+        </button>
+      </div>
+
+      <h4 class="section-title">基础设置</h4>
+
+      <!-- 图标风格 -->
+      <div class="field">
+        <span>图标风格</span>
+        <div class="segmented icon-style-seg" role="group" aria-label="图标风格">
+          <button type="button" :class="{ active: iconTab === 'text' }" @click="iconTab = 'text'">
+            文字
+          </button>
+          <button type="button" :class="{ active: iconTab === 'image' }" @click="iconTab = 'image'">
+            图片
+          </button>
+          <button type="button" :class="{ active: iconTab === 'online' }" @click="iconTab = 'online'">
+            在线图标
+          </button>
+        </div>
+
+        <div v-if="iconTab === 'text'" class="icon-panel">
+          <input
+            v-model="form.icon"
+            maxlength="8"
+            placeholder="输入 emoji 或短文字，如 🐳 / DSM"
+          />
+          <p class="field-hint">显示在图标位置，emoji 或 1–4 个字效果最好。</p>
+        </div>
+
+        <div v-else-if="iconTab === 'image'" class="icon-panel">
+          <div class="icon-image-row">
+            <input v-model="form.icon" placeholder="图像地址，如 /uploads/… 或 https://…" />
+            <button type="button" class="btn" :class="{ 'btn-primary': galleryOpen }" @click="toggleGallery">
+              图库
+            </button>
+            <button
+              type="button"
+              class="btn"
+              :disabled="uploading"
+              @click="fileInput?.click()"
+            >
+              <span v-if="uploading" class="spinner" />
+              本地上传
+            </button>
             <input
-              v-model="form.icon"
-              placeholder="emoji / 图标地址，留空自动获取"
-              @input="iconPreviewFailed = false"
+              ref="fileInput"
+              type="file"
+              accept="image/*"
+              class="hidden-file"
+              @change="onUploadFile"
             />
           </div>
+          <div v-if="galleryOpen" class="gallery">
+            <p v-if="galleryLoading" class="gallery-empty"><span class="spinner" /> 加载图库…</p>
+            <p v-else-if="galleryError" class="gallery-empty">图库加载失败：{{ galleryError }}</p>
+            <p v-else-if="!galleryIcons.length" class="gallery-empty">
+              图库还是空的，本地上传一张后会出现在这里
+            </p>
+            <div v-else class="gallery-grid">
+              <button
+                v-for="icon in galleryIcons"
+                :key="icon.url"
+                type="button"
+                class="gallery-item"
+                :class="{ active: form.icon === icon.url }"
+                :title="icon.name"
+                @click="pickGalleryIcon(icon)"
+              >
+                <img :src="icon.url" :alt="icon.name" loading="lazy" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div v-else class="icon-panel">
           <div class="icon-actions">
             <label class="auto-icon">
               <button
@@ -145,23 +411,106 @@ async function submit() {
             <button
               type="button"
               class="btn btn-sm"
-              :disabled="fetchingIcon"
-              @click="fetchIcon"
+              :disabled="!!fetchingIcon"
+              @click="fetchIconAuto()"
             >
-              <span v-if="fetchingIcon" class="spinner" />
+              <span v-if="fetchingIcon === 'auto'" class="spinner" />
               获取站点图标
             </button>
           </div>
+          <p class="field-hint">
+            从下方地址抓取站点 favicon{{ form.icon ? '，当前已获取' : '，留空也会在显示时自动抓取' }}。
+          </p>
         </div>
       </div>
-      <label class="field">
+
+      <!-- 容器绑定 + 标题 -->
+      <div class="form-row">
+        <label class="field">
+          <span>容器</span>
+          <select v-model="form.containerName" @change="onContainerChange">
+            <option value="">未绑定</option>
+            <option
+              v-if="boundContainerMissing"
+              :value="form.containerName"
+            >
+              {{ form.containerName }}（未找到）
+            </option>
+            <option v-for="c in containers" :key="c.id" :value="c.name">
+              {{ c.name }}（{{ containerStateLabel(c.state) }}）
+            </option>
+          </select>
+          <p v-if="containersLoaded && !containersAvailable" class="field-hint">
+            docker.sock 未挂载，无法读取容器列表
+          </p>
+          <p v-else-if="!containersLoaded" class="field-hint">正在读取容器列表…</p>
+          <p v-else-if="!containers.length" class="field-hint">未发现容器</p>
+        </label>
+        <label class="field">
+          <span>标题</span>
+          <input v-model="form.name" placeholder="如：群晖 DSM" autofocus />
+        </label>
+      </div>
+
+      <!-- 三个地址，各带获取图标 -->
+      <div class="field">
+        <span>默认地址（外网）</span>
+        <div class="address-row">
+          <input
+            v-model="form.wanUrl"
+            placeholder="https://mynas.example.top:5001"
+            @blur="onAddressBlur"
+          />
+          <button
+            type="button"
+            class="btn address-fetch"
+            :disabled="!form.wanUrl.trim() || !!fetchingIcon"
+            @click="fetchIconFrom(form.wanUrl, 'wan')"
+          >
+            <span v-if="fetchingIcon === 'wan'" class="spinner" />
+            获取图标
+          </button>
+        </div>
+      </div>
+      <div class="field">
         <span>内网地址</span>
-        <input v-model="form.lanUrl" placeholder="http://192.168.1.10:5000" />
-      </label>
-      <label class="field">
-        <span>外网 / Tailscale 地址</span>
-        <input v-model="form.wanUrl" placeholder="http://ds923plus:5000（留空则两边共用内网地址）" />
-      </label>
+        <div class="address-row">
+          <input
+            v-model="form.lanUrl"
+            placeholder="http://192.168.1.10:5000"
+            @blur="onAddressBlur"
+          />
+          <button
+            type="button"
+            class="btn address-fetch"
+            :disabled="!form.lanUrl.trim() || !!fetchingIcon"
+            @click="fetchIconFrom(form.lanUrl, 'lan')"
+          >
+            <span v-if="fetchingIcon === 'lan'" class="spinner" />
+            获取图标
+          </button>
+        </div>
+      </div>
+      <div class="field">
+        <span>自定义地址</span>
+        <div class="address-row">
+          <input
+            v-model="form.customUrl"
+            placeholder="可选，右键菜单里单独打开"
+            @blur="onAddressBlur"
+          />
+          <button
+            type="button"
+            class="btn address-fetch"
+            :disabled="!form.customUrl.trim() || !!fetchingIcon"
+            @click="fetchIconFrom(form.customUrl, 'custom')"
+          >
+            <span v-if="fetchingIcon === 'custom'" class="spinner" />
+            获取图标
+          </button>
+        </div>
+      </div>
+
       <div class="form-row">
         <label class="field">
           <span>所属分组</span>
@@ -174,8 +523,17 @@ async function submit() {
           <input v-model="form.note" placeholder="卡片下方小字，可空" />
         </label>
       </div>
+
       <p v-if="error" class="form-error">{{ error }}</p>
-      <div class="modal-foot">
+      <div class="modal-foot editor-foot">
+        <button
+          v-if="card"
+          type="button"
+          class="btn btn-danger foot-delete"
+          @click="emit('remove', card)"
+        >
+          删除
+        </button>
         <button type="button" class="btn" @click="emit('close')">取消</button>
         <button type="submit" class="btn btn-primary">保存</button>
       </div>
@@ -184,34 +542,171 @@ async function submit() {
 </template>
 
 <style scoped>
-.icon-row {
+.editor {
+  max-width: 680px;
+  margin: 0 auto;
+}
+
+/* 预览 */
+.preview-area {
+  position: relative;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background:
+    radial-gradient(420px 180px at 80% -20%, rgba(245, 158, 11, 0.22), transparent 60%),
+    radial-gradient(380px 200px at 10% 110%, rgba(59, 130, 246, 0.18), transparent 55%),
+    var(--chip-bg);
+  padding: 30px 16px 24px;
   display: flex;
+  justify-content: center;
+}
+.preview-label {
+  position: absolute;
+  top: 9px;
+  right: 12px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.preview-stage {
+  display: grid;
+  grid-auto-rows: 80px;
+  gap: 14px;
+}
+.preview-stage.stage-1-1 {
+  grid-template-columns: 116px;
+}
+.preview-stage.stage-1-2,
+.preview-stage.stage-2-2 {
+  grid-template-columns: repeat(2, 116px);
+}
+.preview-stage :deep(.nav-card) {
+  cursor: default;
+}
+.preview-stage :deep(.nav-card:hover) {
+  transform: none;
+}
+
+/* 尺寸选择 */
+.size-picker {
+  display: flex;
+  justify-content: center;
+  gap: 18px;
+  margin: 16px 0 4px;
+}
+.size-option {
+  display: flex;
+  flex-direction: column;
   align-items: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 12px;
+  padding: 8px 12px 6px;
+  color: var(--text-2);
+}
+.size-option:hover {
+  background: var(--chip-bg);
+}
+.size-option.active {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.size-shape {
+  display: block;
+  border: 2px solid currentColor;
+  border-radius: 5px;
+  opacity: 0.75;
+}
+.shape-1-1 {
+  width: 22px;
+  height: 22px;
+}
+.shape-1-2 {
+  width: 40px;
+  height: 22px;
+}
+.shape-2-2 {
+  width: 34px;
+  height: 34px;
+}
+.size-label {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.section-title {
+  margin: 18px 0 14px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.icon-style-seg {
+  margin-bottom: 10px;
+}
+.icon-style-seg button {
+  padding: 5px 18px;
+}
+.icon-panel {
+  min-height: 40px;
+}
+.icon-image-row {
+  display: flex;
   gap: 8px;
 }
-.icon-preview {
-  flex: none;
-  width: 38px;
-  height: 38px;
-  border-radius: 10px;
+.icon-image-row input {
+  flex: 1;
+  min-width: 0;
+}
+.hidden-file {
+  display: none;
+}
+.gallery {
+  margin-top: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px;
   background: var(--chip-bg);
+}
+.gallery-empty {
+  margin: 4px 2px;
+  font-size: 13px;
+  color: var(--text-3);
+}
+.gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
+  gap: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.gallery-item {
+  aspect-ratio: 1;
+  border: 2px solid transparent;
+  border-radius: 10px;
+  background: var(--surface-solid);
+  padding: 6px;
   display: flex;
   align-items: center;
   justify-content: center;
-  overflow: hidden;
 }
-.icon-preview img {
-  width: 100%;
-  height: 100%;
+.gallery-item:hover {
+  border-color: var(--border-strong);
+}
+.gallery-item.active {
+  border-color: var(--accent);
+}
+.gallery-item img {
+  max-width: 100%;
+  max-height: 100%;
   object-fit: contain;
-  padding: 4px;
 }
 .icon-actions {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-top: 8px;
 }
 .auto-icon {
   display: inline-flex;
@@ -219,5 +714,58 @@ async function submit() {
   gap: 8px;
   font-size: 13px;
   color: var(--text-2);
+}
+
+.address-row {
+  display: flex;
+}
+.address-row input {
+  flex: 1;
+  min-width: 0;
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+}
+.address-fetch {
+  flex: none;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  border-left: none;
+}
+
+.editor-foot {
+  align-items: center;
+}
+.foot-delete {
+  margin-right: auto;
+}
+
+@media (max-width: 720px) {
+  .preview-stage.stage-1-2,
+  .preview-stage.stage-2-2 {
+    grid-template-columns: repeat(2, minmax(0, 116px));
+    width: 100%;
+    max-width: 246px;
+  }
+  .icon-image-row {
+    flex-wrap: wrap;
+  }
+  .icon-image-row input {
+    flex-basis: 100%;
+  }
+  .icon-image-row .btn {
+    flex: 1;
+    min-height: 40px;
+  }
+  .icon-style-seg {
+    display: flex;
+    width: 100%;
+  }
+  .icon-style-seg button {
+    flex: 1;
+    min-height: 38px;
+  }
+  .editor-foot .btn {
+    min-height: 42px;
+    padding-left: 18px;
+    padding-right: 18px;
+  }
 }
 </style>

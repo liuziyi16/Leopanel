@@ -31,6 +31,15 @@ import (
 
 var statusCache = services.NewCache[services.Result](30 * time.Second)
 
+// downloaderStatusCache is shorter-lived: speeds on downloader cards
+// go stale fast, and qB/Transmission status calls are cheap.
+var downloaderStatusCache = services.NewCache[services.Result](10 * time.Second)
+
+func clearStatusCaches() {
+	statusCache.Clear()
+	downloaderStatusCache.Clear()
+}
+
 // registerServiceRoutes mounts all service-integration + magpie routes.
 func (s *Server) registerServiceRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/services", s.requireAuth(s.handleListServices))
@@ -39,6 +48,7 @@ func (s *Server) registerServiceRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/services/test", s.requireAuth(s.handleTestService))
 	mux.Handle("GET /api/services/status", s.requireAuth(s.handleServiceStatus))
 	mux.Handle("GET /api/services/emby/history", s.requireAuth(s.handleEmbyHistory))
+	mux.Handle("GET /api/services/{id}/downloader", s.requireAuth(s.handleDownloaderDetail))
 	mux.Handle("PUT /api/services/{id}", s.requireAuth(s.handleUpdateService))
 	mux.Handle("DELETE /api/services/{id}", s.requireAuth(s.handleDeleteService))
 
@@ -105,7 +115,7 @@ func validateServiceInput(req *serviceRequest) (string, services.Config, error) 
 	req.Type = strings.TrimSpace(req.Type)
 	req.Name = strings.TrimSpace(req.Name)
 	if !services.ValidType(req.Type) {
-		return "", services.Config{}, fmt.Errorf("type 必须是 ha / qb / emby")
+		return "", services.Config{}, fmt.Errorf("type 必须是 ha / qb / emby / transmission")
 	}
 	if req.Name == "" || len([]rune(req.Name)) > 50 {
 		return "", services.Config{}, fmt.Errorf("名称不能为空且不超过 50 字")
@@ -188,7 +198,7 @@ func (s *Server) handleCreateService(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if s.box == nil {
+	if s.box == nil && !req.Auth.Empty() {
 		writeError(w, http.StatusBadRequest, "master_key_not_set")
 		return
 	}
@@ -202,10 +212,13 @@ func (s *Server) handleCreateService(w http.ResponseWriter, r *http.Request) {
 			fmt.Sprintf("集成上限 %d 个", services.MaxIntegrations))
 		return
 	}
-	enc, err := s.encryptAuth(req.Auth)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error")
-		return
+	enc := ""
+	if !req.Auth.Empty() {
+		var err error
+		if enc, err = s.encryptAuth(req.Auth); err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error")
+			return
+		}
 	}
 	cfgJSON, _, _ := parseConfig(req.Config)
 	enabled := req.Enabled == nil || *req.Enabled
@@ -217,7 +230,7 @@ func (s *Server) handleCreateService(w http.ResponseWriter, r *http.Request) {
 		storeError(w, err)
 		return
 	}
-	statusCache.Clear()
+	clearStatusCaches()
 	writeJSON(w, http.StatusOK, viewOf(created))
 }
 
@@ -286,7 +299,7 @@ func (s *Server) handleUpdateService(w http.ResponseWriter, r *http.Request) {
 		storeError(w, err)
 		return
 	}
-	statusCache.Clear()
+	clearStatusCaches()
 	writeJSON(w, http.StatusOK, viewOf(updated))
 }
 
@@ -299,7 +312,7 @@ func (s *Server) handleDeleteService(w http.ResponseWriter, r *http.Request) {
 		storeError(w, err)
 		return
 	}
-	statusCache.Clear()
+	clearStatusCaches()
 	writeOK(w)
 }
 
@@ -390,7 +403,11 @@ type serviceCard struct {
 func (s *Server) fetchIntegration(ctx context.Context, in store.Integration) services.Result {
 	sum := sha256.Sum256([]byte(in.Type + "|" + in.URL + "|" + in.ConfigJSON + "|" + in.AuthEnc))
 	key := strconv.FormatInt(in.ID, 10) + "|" + hex.EncodeToString(sum[:8])
-	if cached, ok := statusCache.Get(key); ok {
+	cache := statusCache
+	if services.IsDownloaderType(in.Type) {
+		cache = downloaderStatusCache
+	}
+	if cached, ok := cache.Get(key); ok {
 		return cached
 	}
 	auth, err := s.decryptAuth(in)
@@ -402,7 +419,7 @@ func (s *Server) fetchIntegration(ctx context.Context, in store.Integration) ser
 		_, cfg, _ := parseConfig(json.RawMessage(in.ConfigJSON))
 		result = services.Fetch(ctx, in.Type, in.URL, auth, cfg)
 	}
-	statusCache.Set(key, result)
+	cache.Set(key, result)
 	if err := s.st.SetIntegrationHealth(in.ID, result.Online, result.Error); err != nil {
 		log.Printf("services: health update %d: %v", in.ID, err)
 	}
@@ -474,6 +491,42 @@ func (s *Server) handleServiceStatus(w http.ResponseWriter, r *http.Request) {
 		cards = append(cards, cardsFor(in, results[i])...)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"cards": cards})
+}
+
+// handleDownloaderDetail: GET /api/services/{id}/downloader — full
+// torrent list for qb/transmission integrations. Credentials are
+// decrypted server-side and never echoed; upstream failure is
+// HTTP 200 with online:false + error.
+func (s *Server) handleDownloaderDetail(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	in, err := s.st.GetIntegration(id)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	if !services.IsDownloaderType(in.Type) {
+		writeError(w, http.StatusBadRequest, "该集成不是下载器（仅 qb / transmission）")
+		return
+	}
+	var detail services.DownloaderDetail
+	auth, err := s.decryptAuth(in)
+	if err != nil {
+		detail = services.DownloaderDetail{
+			Online: false, Error: err.Error(),
+			FreeSpaceBytes: -1, DHT: -1, Torrents: []services.TorrentInfo{},
+		}
+	} else {
+		_, cfg, _ := parseConfig(json.RawMessage(in.ConfigJSON))
+		detail = services.FetchDownloaderDetail(r.Context(), in.Type, in.URL, auth, cfg)
+	}
+	detail.ID = in.ID
+	detail.Type = in.Type
+	detail.Name = in.Name
+	detail.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	writeJSON(w, http.StatusOK, detail)
 }
 
 // --- Emby play history ---

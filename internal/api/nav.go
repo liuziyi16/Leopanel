@@ -23,6 +23,14 @@ type groupRequest struct {
 	Name string `json:"name"`
 }
 
+// groupUpdateRequest is the partial PUT /api/groups/{id} body: at
+// least one of name/collapsed must be present. Legacy rename callers
+// send {name} only and keep working.
+type groupUpdateRequest struct {
+	Name      *string `json:"name"`
+	Collapsed *bool   `json:"collapsed"`
+}
+
 func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 	var req groupRequest
 	if !decodeJSON(w, r, &req) {
@@ -46,16 +54,23 @@ func (s *Server) handleRenameGroup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req groupRequest
+	var req groupUpdateRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	name := strings.TrimSpace(req.Name)
-	if name == "" {
-		writeError(w, http.StatusBadRequest, "分组名不能为空")
+	if req.Name == nil && req.Collapsed == nil {
+		writeError(w, http.StatusBadRequest, "至少提供 name 或 collapsed 之一")
 		return
 	}
-	g, err := s.st.RenameGroup(id, name)
+	if req.Name != nil {
+		name := strings.TrimSpace(*req.Name)
+		if name == "" {
+			writeError(w, http.StatusBadRequest, "分组名不能为空")
+			return
+		}
+		req.Name = &name
+	}
+	g, err := s.st.UpdateGroup(id, req.Name, req.Collapsed)
 	if err != nil {
 		storeError(w, err)
 		return
@@ -101,23 +116,31 @@ func (s *Server) handleListCards(w http.ResponseWriter, r *http.Request) {
 }
 
 type cardRequest struct {
-	GroupID int64  `json:"groupId"`
-	Name    string `json:"name"`
-	Icon    string `json:"icon"`
-	LanURL  string `json:"lanUrl"`
-	WanURL  string `json:"wanUrl"`
-	Note    string `json:"note"`
+	GroupID       int64  `json:"groupId"`
+	Name          string `json:"name"`
+	Icon          string `json:"icon"`
+	LanURL        string `json:"lanUrl"`
+	WanURL        string `json:"wanUrl"`
+	Note          string `json:"note"`
+	ContainerName string `json:"containerName"`
+	Size          string `json:"size"`
+	IconStyle     string `json:"iconStyle"`
+	CustomURL     string `json:"customUrl"`
 }
 
 // validateCardInput is shared by the REST handlers and MCP tools.
 func validateCardInput(req cardRequest) (store.Card, error) {
 	card := store.Card{
-		GroupID: req.GroupID,
-		Name:    strings.TrimSpace(req.Name),
-		Icon:    strings.TrimSpace(req.Icon),
-		LanURL:  strings.TrimSpace(req.LanURL),
-		WanURL:  strings.TrimSpace(req.WanURL),
-		Note:    strings.TrimSpace(req.Note),
+		GroupID:       req.GroupID,
+		Name:          strings.TrimSpace(req.Name),
+		Icon:          strings.TrimSpace(req.Icon),
+		LanURL:        strings.TrimSpace(req.LanURL),
+		WanURL:        strings.TrimSpace(req.WanURL),
+		Note:          strings.TrimSpace(req.Note),
+		ContainerName: strings.TrimSpace(req.ContainerName),
+		Size:          strings.TrimSpace(req.Size),
+		IconStyle:     strings.TrimSpace(req.IconStyle),
+		CustomURL:     strings.TrimSpace(req.CustomURL),
 	}
 	if card.Name == "" {
 		return card, errors.New("卡片名不能为空")
@@ -125,7 +148,35 @@ func validateCardInput(req cardRequest) (store.Card, error) {
 	if card.GroupID <= 0 {
 		return card, errors.New("groupId 无效")
 	}
+	if card.Size == "" {
+		card.Size = "1x2"
+	}
+	if err := validateCardExtras(card); err != nil {
+		return card, err
+	}
 	return card, nil
+}
+
+// validateCardExtras checks size/iconStyle enums and field caps.
+// Shared by REST validation and MCP partial updates.
+func validateCardExtras(card store.Card) error {
+	switch card.Size {
+	case "", "1x1", "1x2", "2x2":
+	default:
+		return errors.New("size 必须是 1x1 / 1x2 / 2x2")
+	}
+	switch card.IconStyle {
+	case "", "text", "image", "online":
+	default:
+		return errors.New("iconStyle 必须是 text / image / online 或空")
+	}
+	if len([]rune(card.ContainerName)) > 128 {
+		return errors.New("containerName 过长（最多 128 字）")
+	}
+	if len(card.CustomURL) > 2048 {
+		return errors.New("customUrl 过长")
+	}
+	return nil
 }
 
 func (s *Server) handleCreateCard(w http.ResponseWriter, r *http.Request) {

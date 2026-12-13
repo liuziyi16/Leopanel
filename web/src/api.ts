@@ -4,6 +4,7 @@ import type {
   AuthStatus,
   CreatedToken,
   Card,
+  CardIcon,
   CardInput,
   Cert,
   GithubRepo,
@@ -39,7 +40,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     res = await fetch(path, {
       credentials: 'same-origin',
-      headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,
+      // FormData（图标上传）不能设 JSON 头，交给浏览器带 multipart boundary
+      headers:
+        init?.body && !(init.body instanceof FormData)
+          ? { 'Content-Type': 'application/json' }
+          : undefined,
       ...init,
     })
   } catch {
@@ -96,7 +101,8 @@ export const api = {
   // groups / cards
   listGroups: () => request<Group[]>('/api/groups'),
   createGroup: (name: string) => post<Group>('/api/groups', { name }),
-  updateGroup: (id: number, name: string) => put<Group>(`/api/groups/${id}`, { name }),
+  updateGroup: (id: number, patch: { name?: string; collapsed?: boolean }) =>
+    put<Group>(`/api/groups/${id}`, patch),
   deleteGroup: (id: number) => del<{ ok: boolean }>(`/api/groups/${id}`),
   reorderGroups: (ids: number[]) => post<{ ok: boolean }>('/api/groups/reorder', { ids }),
 
@@ -106,6 +112,18 @@ export const api = {
   deleteCard: (id: number) => del<{ ok: boolean }>(`/api/cards/${id}`),
   reorderCards: (groupId: number, ids: number[]) =>
     post<{ ok: boolean }>('/api/cards/reorder', { groupId, ids }),
+
+  /** 本地上传卡片图标，返回可存进 icon 字段的地址 */
+  uploadCardIcon: (file: File) => {
+    const body = new FormData()
+    body.append('file', file)
+    return request<{ iconUrl: string }>('/api/card-icon/upload', {
+      method: 'POST',
+      body,
+    })
+  },
+  /** 图库：已上传 / 已缓存的卡片图标列表 */
+  listCardIcons: () => request<{ icons: CardIcon[] }>('/api/card-icons'),
 
   // settings / weather / alerts
   getSettings: () => request<Settings>('/api/settings'),
@@ -142,6 +160,10 @@ export const api = {
   updateManualPort: (id: number, input: ManualPortInput) =>
     put<ManualPort>(`/api/ports/manual/${id}`, input),
   deleteManualPort: (id: number) => del<{ ok: boolean }>(`/api/ports/manual/${id}`),
+  blockPortContainer: (name: string) =>
+    post<{ ok: boolean; blocked: string }>('/api/ports/block', { name }),
+  unblockPortContainer: (name: string) =>
+    del<{ ok: boolean; unblocked: string }>(`/api/ports/block/${encodeURIComponent(name)}`),
 
   // API tokens（仅 session 可管理；明文只在创建时返回一次）
   listTokens: () => request<ApiToken[]>('/api/tokens'),

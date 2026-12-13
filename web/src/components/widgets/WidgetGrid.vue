@@ -578,7 +578,7 @@ function widgetName(inst: WidgetInstance): string {
 
 <style scoped>
 .widget-section {
-  margin-top: 26px;
+  margin-top: 28px;
 }
 .section-head {
   display: flex;
@@ -698,6 +698,9 @@ function widgetName(inst: WidgetInstance): string {
   }
 }
 @media (max-width: 760px) {
+  .widget-section {
+    margin-top: 22px;
+  }
   .widget-grid {
     grid-template-columns: repeat(2, 1fr);
     grid-auto-rows: 140px;

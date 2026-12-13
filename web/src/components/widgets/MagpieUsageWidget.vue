@@ -2,6 +2,11 @@
 import { computed } from 'vue'
 import { relativeTime } from '../../utils'
 import type { MagpieUsageData, WidgetInstance } from '../../widget-api'
+import {
+  extractTokenTotals,
+  formatTokensCn,
+  MAGPIE_WINDOWS,
+} from '../../magpie-tokens'
 import WidgetShell from './WidgetShell.vue'
 
 const props = defineProps<{
@@ -13,9 +18,42 @@ const props = defineProps<{
 const emit = defineEmits<{ refresh: [] }>()
 
 /**
- * magpie_cache 的 value 形状由控制台用量模块决定，这里做通用渲染：
- * 对象取前几个标量字段拼一行，标量直接显示。字段定版后可在此精细化。
+ * magpie_cache 的 'usage' 条目是控制台用量接口的整包快照
+ * {usage:{today:{...},'7d':{...},'30d':{...},all:{...}}}：
+ * 每个时间窗显示总计 token（中文计量）+ 输入/输出明细。
+ * 形状对不上时回落到通用渲染。
  */
+interface TokenRow {
+  key: string
+  label: string
+  total: string
+  detail: string
+}
+
+const tokenRows = computed<TokenRow[]>(() => {
+  const entries = props.data?.entries ?? {}
+  const snapshot = (entries['usage']?.value ?? null) as
+    | { usage?: Record<string, unknown> }
+    | null
+  const usage = snapshot?.usage
+  if (!usage || typeof usage !== 'object') return []
+  const rows: TokenRow[] = []
+  for (const w of MAGPIE_WINDOWS) {
+    const t = extractTokenTotals(usage[w.key])
+    if (!t) continue
+    const parts: string[] = []
+    if (t.input !== null) parts.push(`入 ${formatTokensCn(t.input)}`)
+    if (t.output !== null) parts.push(`出 ${formatTokensCn(t.output)}`)
+    rows.push({
+      key: w.key,
+      label: w.label,
+      total: `${formatTokensCn(t.total)} token`,
+      detail: parts.join(' · '),
+    })
+  }
+  return rows
+})
+
 const lines = computed(() => {
   const entries = props.data?.entries ?? {}
   return Object.entries(entries)
@@ -55,7 +93,14 @@ function summarize(value: unknown): string {
         </span>
       </div>
       <template v-else>
-        <div class="list">
+        <div v-if="tokenRows.length" class="list">
+          <div v-for="row in tokenRows" :key="row.key" class="row">
+            <span class="key muted small">{{ row.label }}</span>
+            <span class="value token-value">{{ row.total }}</span>
+            <span v-if="row.detail" class="detail faint small">{{ row.detail }}</span>
+          </div>
+        </div>
+        <div v-else class="list">
           <div v-for="line in lines" :key="line.key" class="row">
             <span class="key muted small">{{ line.key }}</span>
             <span class="value">{{ line.text }}</span>
@@ -100,6 +145,15 @@ function summarize(value: unknown): string {
   overflow: hidden;
   text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
+}
+.token-value {
+  font-weight: 700;
+  flex: none;
+}
+.detail {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .foot {
   margin-top: 6px;

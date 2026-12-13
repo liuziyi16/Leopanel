@@ -32,12 +32,24 @@ type Container struct {
 	State       string        `json:"state"`
 	NetworkMode string        `json:"networkMode"`
 	Ports       []PortMapping `json:"ports"`
+	Blocked     bool          `json:"blocked,omitempty"`
+}
+
+// BlockedEntry is one blocklisted container name, with live info when
+// the container still exists (so the UI can show what would come back).
+type BlockedEntry struct {
+	Name      string `json:"name"`
+	Exists    bool   `json:"exists"`
+	Image     string `json:"image,omitempty"`
+	State     string `json:"state,omitempty"`
+	PortCount int    `json:"portCount"`
 }
 
 type Result struct {
 	DockerAvailable bool               `json:"dockerAvailable"`
 	DockerError     string             `json:"dockerError"`
 	Containers      []Container        `json:"containers"`
+	Blocked         []BlockedEntry     `json:"blocked"`
 	Manual          []store.ManualPort `json:"manual"`
 	Conflicts       []int              `json:"conflicts"`
 }
@@ -61,10 +73,15 @@ type dockerContainer struct {
 }
 
 // List queries Docker (degrading gracefully when the socket is missing)
-// and merges in manual entries + conflict detection.
-func List(ctx context.Context, socketPath string, manual []store.ManualPort) Result {
+// and merges in manual entries + conflict detection. Blocklisted
+// containers (by name) are hidden from Containers and never count
+// toward conflicts; they are reported in Blocked for restore.
+// includeBlocked keeps them in Containers too, flagged Blocked.
+func List(ctx context.Context, socketPath string, manual []store.ManualPort,
+	blockedNames []string, includeBlocked bool) Result {
 	res := Result{
 		Containers: []Container{},
+		Blocked:    []BlockedEntry{},
 		Manual:     manual,
 		Conflicts:  []int{},
 	}
@@ -74,12 +91,54 @@ func List(ctx context.Context, socketPath string, manual []store.ManualPort) Res
 	containers, err := fetchContainers(ctx, socketPath)
 	if err != nil {
 		res.DockerError = err.Error()
+		// Blocklist still reported (names only) so restore works offline.
+		for _, name := range blockedNames {
+			res.Blocked = append(res.Blocked, BlockedEntry{Name: name})
+		}
 	} else {
 		res.DockerAvailable = true
-		res.Containers = containers
+		res.Containers, res.Blocked = applyBlocklist(containers, blockedNames, includeBlocked)
 	}
 	res.Conflicts = conflicts(res.Containers, res.Manual)
 	return res
+}
+
+// applyBlocklist splits containers into visible + blocked entries.
+// Conflicts are computed on the visible set only (callers pass the
+// returned visible list; with includeBlocked the flagged entries are
+// skipped by conflicts()).
+func applyBlocklist(containers []Container, blockedNames []string,
+	includeBlocked bool) ([]Container, []BlockedEntry) {
+	blocked := map[string]bool{}
+	for _, n := range blockedNames {
+		blocked[n] = true
+	}
+	visible := []Container{}
+	entries := map[string]*BlockedEntry{}
+	for _, name := range blockedNames {
+		entries[name] = &BlockedEntry{Name: name}
+	}
+	for _, c := range containers {
+		if blocked[c.Name] {
+			e := entries[c.Name]
+			e.Exists = true
+			e.Image = c.Image
+			e.State = c.State
+			e.PortCount = len(c.Ports)
+			if includeBlocked {
+				c.Blocked = true
+				visible = append(visible, c)
+			}
+			continue
+		}
+		visible = append(visible, c)
+	}
+	out := []BlockedEntry{}
+	for _, name := range blockedNames {
+		out = append(out, *entries[name])
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return visible, out
 }
 
 func fetchContainers(ctx context.Context, socketPath string) ([]Container, error) {
@@ -185,7 +244,7 @@ func conflicts(containers []Container, manual []store.ManualPort) []int {
 		sources[port][source] = true
 	}
 	for _, c := range containers {
-		if c.State != "running" {
+		if c.State != "running" || c.Blocked {
 			continue
 		}
 		for _, p := range c.Ports {

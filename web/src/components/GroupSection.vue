@@ -1,18 +1,24 @@
 <script setup lang="ts">
 import type { Group } from '../types'
 
-defineProps<{
-  group: Group
-  editMode: boolean
-  /** 拖卡片悬停在本组空白区（落到组尾） */
-  dropAppend: boolean
-  /** 拖分组时的插入指示 */
-  groupDrop: 'before' | 'after' | null
-  groupDragging: boolean
-}>()
+withDefaults(
+  defineProps<{
+    group: Group
+    editMode: boolean
+    /** 拖卡片悬停在本组空白区（落到组尾） */
+    dropAppend: boolean
+    /** 拖分组时的插入指示 */
+    groupDrop: 'before' | 'after' | null
+    groupDragging: boolean
+    /** 生效折叠态（搜索时 HomeView 强制传 false） */
+    collapsed?: boolean
+  }>(),
+  { collapsed: false },
+)
 
 const emit = defineEmits<{
   'add-card': [group: Group]
+  'toggle-collapse': [group: Group]
   'move-group': [group: Group, dir: -1 | 1]
   rename: [group: Group]
   remove: [group: Group]
@@ -27,6 +33,7 @@ const emit = defineEmits<{
   <section
     class="group-section"
     :class="{
+      collapsed,
       'drop-append': dropAppend,
       'group-drop-before': groupDrop === 'before',
       'group-drop-after': groupDrop === 'after',
@@ -46,16 +53,39 @@ const emit = defineEmits<{
       >
         ⠿
       </span>
-      <h2>{{ group.name }}</h2>
-      <div v-if="editMode" class="group-actions">
-        <button class="icon-btn" title="分组上移" aria-label="分组上移" @click="emit('move-group', group, -1)">↑</button>
-        <button class="icon-btn" title="分组下移" aria-label="分组下移" @click="emit('move-group', group, 1)">↓</button>
-        <button class="btn btn-ghost btn-sm" @click="emit('add-card', group)">＋ 卡片</button>
-        <button class="icon-btn" title="重命名分组" @click="emit('rename', group)">✎</button>
-        <button class="icon-btn danger" title="删除分组" @click="emit('remove', group)">✕</button>
+      <button
+        class="group-title"
+        :aria-expanded="!collapsed"
+        :title="collapsed ? '展开分组' : '折叠分组'"
+        @click="emit('toggle-collapse', group)"
+      >
+        <h2>{{ group.name }}</h2>
+        <span class="chevron" aria-hidden="true">{{ collapsed ? '▸' : '▾' }}</span>
+      </button>
+      <div class="group-actions">
+        <template v-if="editMode">
+          <button class="icon-btn" title="分组上移" aria-label="分组上移" @click="emit('move-group', group, -1)">↑</button>
+          <button class="icon-btn" title="分组下移" aria-label="分组下移" @click="emit('move-group', group, 1)">↓</button>
+        </template>
+        <button
+          class="icon-btn add-btn"
+          title="添加卡片"
+          aria-label="添加卡片"
+          @click="emit('add-card', group)"
+        >
+          ＋
+        </button>
+        <template v-if="editMode">
+          <button class="icon-btn" title="重命名分组" aria-label="重命名分组" @click="emit('rename', group)">✎</button>
+          <button class="icon-btn danger" title="删除分组" aria-label="删除分组" @click="emit('remove', group)">✕</button>
+        </template>
       </div>
     </header>
-    <slot />
+    <div class="group-body">
+      <div class="group-body-inner">
+        <slot />
+      </div>
+    </div>
   </section>
 </template>
 
@@ -94,12 +124,38 @@ const emit = defineEmits<{
   align-items: center;
   gap: 8px;
   margin-bottom: 14px;
+  transition: margin-bottom 0.25s ease;
 }
-.group-head h2 {
+.group-section.collapsed .group-head {
+  margin-bottom: 0;
+}
+.group-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  padding: 2px 4px 2px 0;
+  min-width: 0;
+}
+.group-title h2 {
   margin: 0;
   font-size: 16px;
   font-weight: 650;
   letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chevron {
+  flex: none;
+  font-size: 13px;
+  color: var(--text-2);
+  line-height: 1;
+}
+.group-title:hover .chevron {
+  color: var(--text);
 }
 .drag-handle {
   cursor: grab;
@@ -116,17 +172,39 @@ const emit = defineEmits<{
   gap: 2px;
   margin-left: auto;
 }
+.add-btn {
+  font-size: 16px;
+}
+/* 折叠动画：grid 行高 1fr→0fr，展开时 overflow 可见以免裁掉拖拽指示/hover 位移 */
+.group-body {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 0.25s ease, opacity 0.2s ease;
+}
+.group-body-inner {
+  min-height: 0;
+  min-width: 0;
+}
+.group-section.collapsed .group-body {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+.group-section.collapsed .group-body-inner {
+  overflow: hidden;
+}
 
 @media (max-width: 720px) {
   .group-section {
     margin-top: 24px;
   }
   .group-head {
-    flex-wrap: wrap;
     margin-bottom: 12px;
   }
-  .group-head h2 {
+  .group-title h2 {
     font-size: 15.5px;
+  }
+  .group-title {
+    min-height: 40px;
   }
   /* 触屏拖拽不可用，隐藏拖拽手柄，靠上下移按钮排序 */
   .drag-handle {
@@ -140,8 +218,8 @@ const emit = defineEmits<{
     height: 40px;
     font-size: 15px;
   }
-  .group-actions .btn {
-    min-height: 40px;
+  .group-actions .add-btn {
+    font-size: 18px;
   }
 }
 </style>

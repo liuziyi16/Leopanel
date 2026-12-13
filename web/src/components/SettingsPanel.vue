@@ -263,7 +263,7 @@ const expiryOptions = [
 ]
 
 
-// --- 服务集成（HA / qBittorrent / Emby）---
+// --- 服务集成（HA / qBittorrent / Transmission / Emby）---
 const MAX_SERVICES = 8
 const integrations = ref<ServiceIntegration[]>([])
 const servicesLoading = ref(true)
@@ -379,6 +379,11 @@ function buildServiceInput(form: ServiceForm): ServiceInput {
       if (form.password) auth.password = form.password
     }
   }
+  if (form.type === 'transmission') {
+    // 无认证可留空；填了则带用户名/密码（编辑时都留空 = 沿用已存值）
+    if (form.username.trim()) auth.username = form.username.trim()
+    if (form.password) auth.password = form.password
+  }
   if (form.type === 'emby' && form.apiKey.trim()) auth.apiKey = form.apiKey.trim()
 
   const config: ServiceInput['config'] =
@@ -392,7 +397,7 @@ function buildServiceInput(form: ServiceForm): ServiceInput {
               unit: e.unit.trim(),
             })),
         }
-      : form.type === 'qb'
+      : form.type === 'qb' || form.type === 'transmission'
         ? { skipTlsVerify: form.skipTlsVerify }
         : { showNowPlaying: form.showNowPlaying }
 
@@ -519,7 +524,7 @@ function addEntity() {
   form.entities.push({ entityId: '', label: '', unit: '' })
 }
 
-const serviceTypes: ServiceType[] = ['ha', 'qb', 'emby']
+const serviceTypes: ServiceType[] = ['ha', 'qb', 'transmission', 'emby']
 
 const providers: { value: WeatherProvider; label: string }[] = [
   { value: 'openmeteo', label: 'Open-Meteo' },
@@ -704,7 +709,8 @@ const themes: { value: ThemeMode; label: string }[] = [
       <section class="glass panel">
         <h2>服务集成</h2>
         <p class="faint small" style="margin: 0 0 14px">
-          Home Assistant / qBittorrent / Emby 状态卡显示在首页「服务」区，后端代理轮询、凭据加密存库不回显。最多
+          Home Assistant / qBittorrent / Transmission / Emby
+          状态卡显示在首页「服务」区（下载器卡点击查看详情），后端代理轮询、凭据加密存库不回显。最多
           {{ MAX_SERVICES }} 个。
         </p>
         <p v-if="loaded && !loaded.masterKeySet" class="warn-box">
@@ -957,7 +963,13 @@ const themes: { value: ThemeMode; label: string }[] = [
           <input
             v-model="serviceEditor.url"
             class="mono"
-            placeholder="如 http://192.168.1.10:8123"
+            :placeholder="
+              serviceEditor.type === 'transmission'
+                ? '如 http://192.168.1.10:9091'
+                : serviceEditor.type === 'qb'
+                  ? '如 http://192.168.1.10:8080'
+                  : '如 http://192.168.1.10:8123'
+            "
             autocomplete="off"
           />
           <div class="field-hint">后端从 NAS 侧访问这个地址拉状态，填局域网地址即可。</div>
@@ -967,7 +979,7 @@ const themes: { value: ThemeMode; label: string }[] = [
           <input
             v-model="serviceEditor.openUrl"
             class="mono"
-            placeholder="点首页卡片跳转的地址，留空回落服务地址"
+            placeholder="打开 WebUI 的地址，留空回落服务地址"
             autocomplete="off"
           />
         </label>
@@ -1083,6 +1095,45 @@ const themes: { value: ThemeMode; label: string }[] = [
               :placeholder="serviceEditor.hasAuth ? '已设置，留空沿用' : 'qBittorrent ≥5.2 的 API Key'"
             />
           </label>
+          <div class="row" style="margin-bottom: 14px">
+            <span class="row-label">跳过 HTTPS 证书校验</span>
+            <button
+              type="button"
+              class="switch"
+              :class="{ on: serviceEditor.skipTlsVerify }"
+              aria-label="跳过 HTTPS 证书校验"
+              @click="serviceEditor.skipTlsVerify = !serviceEditor.skipTlsVerify"
+            />
+          </div>
+        </template>
+
+        <!-- Transmission -->
+        <template v-else-if="serviceEditor.type === 'transmission'">
+          <div class="form-row">
+            <label class="field">
+              <span>用户名（可空）</span>
+              <input
+                v-model="serviceEditor.username"
+                autocomplete="off"
+                :placeholder="serviceEditor.hasAuth ? '留空沿用' : '无认证可留空'"
+              />
+            </label>
+            <label class="field">
+              <span>密码（可空）</span>
+              <input
+                v-model="serviceEditor.password"
+                type="password"
+                autocomplete="off"
+                :placeholder="serviceEditor.hasAuth ? '已设置，留空沿用' : '无认证可留空'"
+              />
+            </label>
+          </div>
+          <p class="field-hint" style="margin: -6px 0 14px">
+            Transmission 未开启 RPC 认证时用户名/密码都留空即可；服务地址填 WebUI 地址（如
+            http://192.168.1.10:9091）。<template v-if="serviceEditor.hasAuth">
+              修改账号时请把用户名和密码一并填写；都留空则沿用已存凭据。</template
+            >
+          </p>
           <div class="row" style="margin-bottom: 14px">
             <span class="row-label">跳过 HTTPS 证书校验</span>
             <button
@@ -1264,6 +1315,10 @@ const themes: { value: ThemeMode; label: string }[] = [
 
 :deep(.modal-card) {
   max-width: 560px;
+}
+/* 服务类型有四项，窄屏允许换行不挤压 */
+.segmented {
+  flex-wrap: wrap;
 }
 .service-list {
   display: flex;

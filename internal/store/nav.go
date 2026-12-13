@@ -8,32 +8,57 @@ import (
 var ErrNotFound = errors.New("not found")
 
 type Group struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
-	Sort int    `json:"sort"`
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	Sort      int    `json:"sort"`
+	Collapsed bool   `json:"collapsed"`
 }
 
 type Card struct {
-	ID      int64  `json:"id"`
-	GroupID int64  `json:"groupId"`
-	Name    string `json:"name"`
-	Icon    string `json:"icon"`
-	LanURL  string `json:"lanUrl"`
-	WanURL  string `json:"wanUrl"`
-	Note    string `json:"note"`
-	Sort    int    `json:"sort"`
+	ID            int64  `json:"id"`
+	GroupID       int64  `json:"groupId"`
+	Name          string `json:"name"`
+	Icon          string `json:"icon"`
+	LanURL        string `json:"lanUrl"`
+	WanURL        string `json:"wanUrl"`
+	Note          string `json:"note"`
+	Sort          int    `json:"sort"`
+	ContainerName string `json:"containerName"`
+	Size          string `json:"size"`
+	IconStyle     string `json:"iconStyle"`
+	CustomURL     string `json:"customUrl"`
+}
+
+const groupCols = `id, name, sort, collapsed`
+
+func scanGroup(scan func(...any) error) (Group, error) {
+	var g Group
+	var collapsed int
+	err := scan(&g.ID, &g.Name, &g.Sort, &collapsed)
+	g.Collapsed = collapsed != 0
+	return g, err
+}
+
+const cardCols = `id, group_id, name, icon, lan_url, wan_url, note, sort,
+	container_name, size, icon_style, custom_url`
+
+func scanCard(scan func(...any) error) (Card, error) {
+	var c Card
+	err := scan(&c.ID, &c.GroupID, &c.Name, &c.Icon, &c.LanURL, &c.WanURL,
+		&c.Note, &c.Sort, &c.ContainerName, &c.Size, &c.IconStyle, &c.CustomURL)
+	return c, err
 }
 
 func (s *Store) ListGroups() ([]Group, error) {
-	rows, err := s.db.Query(`SELECT id, name, sort FROM groups ORDER BY sort, id`)
+	rows, err := s.db.Query(`SELECT ` + groupCols + ` FROM groups ORDER BY sort, id`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []Group{}
 	for rows.Next() {
-		var g Group
-		if err := rows.Scan(&g.ID, &g.Name, &g.Sort); err != nil {
+		g, err := scanGroup(rows.Scan)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, g)
@@ -52,24 +77,71 @@ func (s *Store) CreateGroup(name string) (Group, error) {
 }
 
 func (s *Store) getGroup(id int64) (Group, error) {
-	var g Group
-	err := s.db.QueryRow(`SELECT id, name, sort FROM groups WHERE id=?`, id).
-		Scan(&g.ID, &g.Name, &g.Sort)
+	g, err := scanGroup(s.db.QueryRow(
+		`SELECT `+groupCols+` FROM groups WHERE id=?`, id).Scan)
 	if err == sql.ErrNoRows {
 		return g, ErrNotFound
 	}
 	return g, err
 }
 
-func (s *Store) RenameGroup(id int64, name string) (Group, error) {
-	res, err := s.db.Exec(`UPDATE groups SET name=? WHERE id=?`, name, id)
+// UpdateGroup applies a partial update: nil fields stay unchanged.
+// Callers validate that at least one field is present.
+func (s *Store) UpdateGroup(id int64, name *string, collapsed *bool) (Group, error) {
+	g, err := s.getGroup(id)
 	if err != nil {
 		return Group{}, err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return Group{}, ErrNotFound
+	if name != nil {
+		g.Name = *name
+	}
+	if collapsed != nil {
+		g.Collapsed = *collapsed
+	}
+	c := 0
+	if g.Collapsed {
+		c = 1
+	}
+	if _, err := s.db.Exec(`UPDATE groups SET name=?, collapsed=? WHERE id=?`,
+		g.Name, c, id); err != nil {
+		return Group{}, err
 	}
 	return s.getGroup(id)
+}
+
+// MoveGroup moves a group to position (0-based; negative or past the
+// end appends) and renumbers sort for every group.
+func (s *Store) MoveGroup(id int64, position int) (Group, error) {
+	groups, err := s.ListGroups()
+	if err != nil {
+		return Group{}, err
+	}
+	ids := make([]int64, 0, len(groups))
+	found := false
+	for _, g := range groups {
+		if g.ID == id {
+			found = true
+			continue
+		}
+		ids = append(ids, g.ID)
+	}
+	if !found {
+		return Group{}, ErrNotFound
+	}
+	if position < 0 || position > len(ids) {
+		position = len(ids)
+	}
+	ids = append(ids, 0)
+	copy(ids[position+1:], ids[position:])
+	ids[position] = id
+	if err := s.ReorderGroups(ids); err != nil {
+		return Group{}, err
+	}
+	return s.getGroup(id)
+}
+
+func (s *Store) RenameGroup(id int64, name string) (Group, error) {
+	return s.UpdateGroup(id, &name, nil)
 }
 
 func (s *Store) DeleteGroup(id int64) error {
@@ -99,7 +171,7 @@ func (s *Store) ReorderGroups(ids []int64) error {
 }
 
 func (s *Store) ListCards() ([]Card, error) {
-	rows, err := s.db.Query(`SELECT id, group_id, name, icon, lan_url, wan_url, note, sort
+	rows, err := s.db.Query(`SELECT ` + cardCols + `
 		FROM cards ORDER BY group_id, sort, id`)
 	if err != nil {
 		return nil, err
@@ -107,8 +179,8 @@ func (s *Store) ListCards() ([]Card, error) {
 	defer rows.Close()
 	out := []Card{}
 	for rows.Next() {
-		var c Card
-		if err := rows.Scan(&c.ID, &c.GroupID, &c.Name, &c.Icon, &c.LanURL, &c.WanURL, &c.Note, &c.Sort); err != nil {
+		c, err := scanCard(rows.Scan)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -117,10 +189,8 @@ func (s *Store) ListCards() ([]Card, error) {
 }
 
 func (s *Store) getCard(id int64) (Card, error) {
-	var c Card
-	err := s.db.QueryRow(`SELECT id, group_id, name, icon, lan_url, wan_url, note, sort
-		FROM cards WHERE id=?`, id).
-		Scan(&c.ID, &c.GroupID, &c.Name, &c.Icon, &c.LanURL, &c.WanURL, &c.Note, &c.Sort)
+	c, err := scanCard(s.db.QueryRow(
+		`SELECT `+cardCols+` FROM cards WHERE id=?`, id).Scan)
 	if err == sql.ErrNoRows {
 		return c, ErrNotFound
 	}
@@ -190,9 +260,15 @@ func (s *Store) CreateCard(c Card) (Card, error) {
 	if _, err := s.getGroup(c.GroupID); err != nil {
 		return Card{}, err
 	}
-	res, err := s.db.Exec(`INSERT INTO cards(group_id, name, icon, lan_url, wan_url, note, sort)
-		VALUES(?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort), -1) + 1 FROM cards WHERE group_id=?))`,
-		c.GroupID, c.Name, c.Icon, c.LanURL, c.WanURL, c.Note, c.GroupID)
+	if c.Size == "" {
+		c.Size = "1x2"
+	}
+	res, err := s.db.Exec(`INSERT INTO cards(group_id, name, icon, lan_url, wan_url, note, sort,
+		container_name, size, icon_style, custom_url)
+		VALUES(?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort), -1) + 1 FROM cards WHERE group_id=?),
+		?, ?, ?, ?)`,
+		c.GroupID, c.Name, c.Icon, c.LanURL, c.WanURL, c.Note, c.GroupID,
+		c.ContainerName, c.Size, c.IconStyle, c.CustomURL)
 	if err != nil {
 		return Card{}, err
 	}
@@ -204,8 +280,13 @@ func (s *Store) UpdateCard(c Card) (Card, error) {
 	if _, err := s.getGroup(c.GroupID); err != nil {
 		return Card{}, err
 	}
-	res, err := s.db.Exec(`UPDATE cards SET group_id=?, name=?, icon=?, lan_url=?, wan_url=?, note=?
-		WHERE id=?`, c.GroupID, c.Name, c.Icon, c.LanURL, c.WanURL, c.Note, c.ID)
+	if c.Size == "" {
+		c.Size = "1x2"
+	}
+	res, err := s.db.Exec(`UPDATE cards SET group_id=?, name=?, icon=?, lan_url=?, wan_url=?, note=?,
+		container_name=?, size=?, icon_style=?, custom_url=?
+		WHERE id=?`, c.GroupID, c.Name, c.Icon, c.LanURL, c.WanURL, c.Note,
+		c.ContainerName, c.Size, c.IconStyle, c.CustomURL, c.ID)
 	if err != nil {
 		return Card{}, err
 	}

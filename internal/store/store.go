@@ -40,19 +40,24 @@ CREATE TABLE IF NOT EXISTS sessions (
 	expires_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS groups (
-	id   INTEGER PRIMARY KEY AUTOINCREMENT,
-	name TEXT NOT NULL,
-	sort INTEGER NOT NULL DEFAULT 0
+	id        INTEGER PRIMARY KEY AUTOINCREMENT,
+	name      TEXT NOT NULL,
+	sort      INTEGER NOT NULL DEFAULT 0,
+	collapsed INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS cards (
-	id       INTEGER PRIMARY KEY AUTOINCREMENT,
-	group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
-	name     TEXT NOT NULL,
-	icon     TEXT NOT NULL DEFAULT '',
-	lan_url  TEXT NOT NULL DEFAULT '',
-	wan_url  TEXT NOT NULL DEFAULT '',
-	note     TEXT NOT NULL DEFAULT '',
-	sort     INTEGER NOT NULL DEFAULT 0
+	id             INTEGER PRIMARY KEY AUTOINCREMENT,
+	group_id       INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+	name           TEXT NOT NULL,
+	icon           TEXT NOT NULL DEFAULT '',
+	lan_url        TEXT NOT NULL DEFAULT '',
+	wan_url        TEXT NOT NULL DEFAULT '',
+	note           TEXT NOT NULL DEFAULT '',
+	sort           INTEGER NOT NULL DEFAULT 0,
+	container_name TEXT NOT NULL DEFAULT '',
+	size           TEXT NOT NULL DEFAULT '1x2',
+	icon_style     TEXT NOT NULL DEFAULT '',
+	custom_url     TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS settings (
 	key   TEXT PRIMARY KEY,
@@ -90,6 +95,10 @@ CREATE TABLE IF NOT EXISTS manual_ports (
 	proto TEXT NOT NULL DEFAULT 'tcp',
 	note  TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS port_blocked_containers (
+	name       TEXT PRIMARY KEY,
+	created_at TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS api_tokens (
 	id           INTEGER PRIMARY KEY AUTOINCREMENT,
 	name         TEXT NOT NULL,
@@ -119,12 +128,62 @@ func Open(dataDir string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
+	if err := migrate(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
 	s := &Store{db: db, dataDir: dataDir}
 	if err := s.seed(); err != nil {
 		db.Close()
 		return nil, err
 	}
 	return s, nil
+}
+
+// additiveColumns are columns added after the first release. The schema
+// const covers fresh databases; existing ones get them via ALTER TABLE
+// (SQLite has no ADD COLUMN IF NOT EXISTS, so probe PRAGMA table_info).
+var additiveColumns = []struct{ table, column, decl string }{
+	{"groups", "collapsed", "INTEGER NOT NULL DEFAULT 0"},
+	{"cards", "container_name", "TEXT NOT NULL DEFAULT ''"},
+	{"cards", "size", "TEXT NOT NULL DEFAULT '1x2'"},
+	{"cards", "icon_style", "TEXT NOT NULL DEFAULT ''"},
+	{"cards", "custom_url", "TEXT NOT NULL DEFAULT ''"},
+}
+
+func migrate(db *sql.DB) error {
+	for _, c := range additiveColumns {
+		rows, err := db.Query(`PRAGMA table_info(` + c.table + `)`)
+		if err != nil {
+			return err
+		}
+		found := false
+		for rows.Next() {
+			var cid int
+			var name, typ string
+			var notNull, pk int
+			var dflt sql.NullString
+			if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
+				rows.Close()
+				return err
+			}
+			if name == c.column {
+				found = true
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		if found {
+			continue
+		}
+		if _, err := db.Exec(`ALTER TABLE ` + c.table + ` ADD COLUMN ` + c.column + ` ` + c.decl); err != nil {
+			return fmt.Errorf("add %s.%s: %w", c.table, c.column, err)
+		}
+	}
+	return nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }

@@ -188,11 +188,11 @@ textarea:disabled {
   color: var(--text-3);
 }
 
-label.field {
+.field {
   display: block;
   margin-bottom: 14px;
 }
-label.field > span {
+.field > span {
   display: block;
   font-size: 13px;
   color: var(--text-2);
@@ -476,6 +476,9 @@ table.data tbody tr:hover {
     transform: none;
   }
 }
+.modal-card.wide {
+  max-width: 860px;
+}
 .modal-head {
   display: flex;
   align-items: center;
@@ -552,6 +555,13 @@ table.data tbody tr:hover {
 @media (max-width: 720px) {
   .form-row {
     grid-template-columns: 1fr;
+  }
+  .modal-backdrop {
+    padding: 12px;
+  }
+  .modal-card {
+    padding: 18px 16px;
+    max-height: calc(100dvh - 24px);
   }
 }
 

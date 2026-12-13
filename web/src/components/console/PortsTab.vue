@@ -17,6 +17,9 @@ const formError = ref('')
 const saving = ref(false)
 const pendingDelete = ref<ManualPort | null>(null)
 const deleting = ref(false)
+const pendingBlock = ref<string | null>(null)
+const blocking = ref(false)
+const unblocking = ref<string | null>(null)
 
 async function load() {
   loading.value = true
@@ -156,6 +159,34 @@ async function saveManual() {
   }
 }
 
+async function confirmBlock() {
+  if (!pendingBlock.value) return
+  blocking.value = true
+  try {
+    await api.blockPortContainer(pendingBlock.value)
+    toast.success(`已屏蔽「${pendingBlock.value}」，可在下方「已屏蔽」恢复`)
+    pendingBlock.value = null
+    load()
+  } catch (e) {
+    toast.error(errorText(e))
+  } finally {
+    blocking.value = false
+  }
+}
+
+async function unblock(name: string) {
+  unblocking.value = name
+  try {
+    await api.unblockPortContainer(name)
+    toast.success(`已恢复「${name}」`)
+    load()
+  } catch (e) {
+    toast.error(errorText(e))
+  } finally {
+    unblocking.value = null
+  }
+}
+
 async function confirmDelete() {
   if (!pendingDelete.value) return
   deleting.value = true
@@ -199,6 +230,7 @@ async function confirmDelete() {
                 </th>
                 <th>容器端口</th>
                 <th>协议</th>
+                <th class="actions-col">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -225,9 +257,18 @@ async function confirmDelete() {
                   <template v-else>{{ row.containerPort ?? '—' }}</template>
                 </td>
                 <td class="mono muted">{{ row.proto || '—' }}</td>
+                <td class="actions-col">
+                  <button
+                    class="btn btn-ghost btn-sm"
+                    :title="`屏蔽 ${row.container}（不再出现在端口清单）`"
+                    @click="pendingBlock = row.container"
+                  >
+                    屏蔽
+                  </button>
+                </td>
               </tr>
               <tr v-if="!rows.length">
-                <td colspan="6" class="empty-cell">没有匹配的容器端口</td>
+                <td colspan="7" class="empty-cell">没有匹配的容器端口</td>
               </tr>
             </tbody>
           </table>
@@ -236,6 +277,49 @@ async function confirmDelete() {
           冲突端口（被多个容器/登记占用）：{{ data.conflicts.join('、') }}
         </p>
       </template>
+
+      <section v-if="data.blocked?.length" class="manual">
+        <div class="manual-head">
+          <h2>已屏蔽</h2>
+          <span class="faint small">这些容器不出现在端口清单，也不计入冲突；恢复后重新显示</span>
+        </div>
+        <div class="table-wrap glass">
+          <table class="data">
+            <thead>
+              <tr>
+                <th>容器</th>
+                <th>镜像</th>
+                <th>状态</th>
+                <th>端口数</th>
+                <th class="actions-col">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="b in data.blocked" :key="b.name" class="blocked-row">
+                <td class="mono cell-name">{{ b.name }}</td>
+                <td class="mono muted cell-image">{{ b.exists ? b.image || '—' : '容器已不存在' }}</td>
+                <td>
+                  <span v-if="b.exists" class="chip" :class="stateChip(b.state || '')">
+                    {{ b.state }}
+                  </span>
+                  <span v-else class="faint">—</span>
+                </td>
+                <td class="mono muted">{{ b.exists ? b.portCount : '—' }}</td>
+                <td class="actions-col">
+                  <button
+                    class="btn btn-sm"
+                    :disabled="unblocking === b.name"
+                    @click="unblock(b.name)"
+                  >
+                    <span v-if="unblocking === b.name" class="spinner" />
+                    恢复
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       <section class="manual">
         <div class="manual-head">
@@ -319,6 +403,16 @@ async function confirmDelete() {
         </div>
       </form>
     </Modal>
+
+    <ConfirmDialog
+      v-if="pendingBlock"
+      title="屏蔽容器"
+      :message="`确定把「${pendingBlock}」加入端口清单屏蔽名单？它将不再出现在端口清单中，端口也不计入冲突统计，可随时在「已屏蔽」区恢复。`"
+      confirm-text="屏蔽"
+      :busy="blocking"
+      @confirm="confirmBlock"
+      @cancel="pendingBlock = null"
+    />
 
     <ConfirmDialog
       v-if="pendingDelete"
@@ -405,5 +499,8 @@ tr.conflict td {
 .actions-col {
   text-align: right;
   white-space: nowrap;
+}
+.blocked-row td {
+  opacity: 0.72;
 }
 </style>
