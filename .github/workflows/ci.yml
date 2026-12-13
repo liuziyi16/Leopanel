@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # docker.yml 复用本 workflow 作为镜像构建前的测试门禁
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  # 带上 workflow 名：push 时本 workflow 独立运行与 docker.yml 复用运行
+  # 不在同一并发组，避免互相取消把镜像构建的测试门禁取消掉
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache: true
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Go test
+        run: go test ./...
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Frontend build (vue-tsc + vite)
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
