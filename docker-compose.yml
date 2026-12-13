@@ -1,7 +1,9 @@
 services:
   leopanel:
+    # 默认拉 GHCR 预构建镜像（docker compose pull && docker compose up -d）；
+    # 想本地构建就加 --build（build 段保留，产物同名覆盖）。
     build: .
-    image: leopanel:latest
+    image: ghcr.io/liuziyi16/leopanel:latest
     container_name: leopanel
     restart: unless-stopped
     ports:

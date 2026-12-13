@@ -34,6 +34,31 @@
 
 ## 部署（Docker，推荐）
 
+镜像由 GitHub Actions 在每次 push 到 `main` 时自动构建并推送到 GHCR
+（`linux/amd64` + `linux/arm64`，标签 `latest` / `sha-<短SHA>` / `date-<YYYYMMDD>`），
+部署机直接拉镜像即可，不用本地构建：
+
+```bash
+docker pull ghcr.io/liuziyi16/leopanel:latest
+docker run -d --name leopanel --restart unless-stopped \
+  -p 3003:3003 \
+  -e TZ=Asia/Shanghai \
+  -e LEOPANEL_MASTER_KEY=<主密钥，见下> \
+  -v /path/to/leopanel/data:/data \
+  ghcr.io/liuziyi16/leopanel:latest
+```
+
+回滚：把 `latest` 换成某个 `sha-<短SHA>` 标签重新 `docker run` 即可，数据卷不变。
+
+> **一次性设置（仓库维护者）**：GHCR 镜像包首次发布默认可能是私有的，
+> NAS 无登录拉取会 401。首次流水线跑完后，到 GitHub 仓库右侧 **Packages →
+> leopanel → Package settings → Change visibility → Public** 改为公开，
+> 之后任何机器都能直接 `docker pull`。若想保持私有，部署机先
+> `docker login ghcr.io -u liuziyi16`（密码用带 `read:packages` 权限的
+> classic PAT）再拉取。
+
+也可以从源码本地构建：
+
 ```bash
 git clone https://github.com/liuziyi16/Leopanel.git
 cd Leopanel
