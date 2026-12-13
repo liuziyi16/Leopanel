@@ -1,0 +1,1 @@
+{"background_color": "#f5f4f1", "description": "个人导航面板：服务入口、设备状态与小组件一页看完", "display": "standalone", "icons": [{"purpose": "any", "sizes": "any", "src": "/icons/icon.svg", "type": "image/svg+xml"}], "lang": "zh-CN", "name": "Leopanel", "orientation": "any", "scope": "/", "short_name": "Leopanel", "start_url": "/", "theme_color": "#ea580c"}

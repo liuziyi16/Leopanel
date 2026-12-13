@@ -13,8 +13,14 @@ import GroupSection from './GroupSection.vue'
 import Modal from './Modal.vue'
 import NavCard from './NavCard.vue'
 import WeatherCapsule from './WeatherCapsule.vue'
+import WidgetGrid from './widgets/WidgetGrid.vue'
+import TodoWidget from './TodoWidget.vue'
+import ServiceCards from './ServiceCards.vue'
 
-const emit = defineEmits<{ navigateConsole: [tab: 'certs' | 'github'] }>()
+const emit = defineEmits<{
+  navigateConsole: [tab: 'certs' | 'github']
+  openTodos: []
+}>()
 
 const { greeting, dateText, timeText } = useClock()
 const { effective: networkMode, detected, isManual, setNetworkMode } = useNetwork()
@@ -278,6 +284,23 @@ async function moveCard(
   }
 }
 
+/** 触屏降级：编辑模式上下移按钮（复用拖拽的 moveCard/moveGroup 持久化逻辑） */
+async function moveCardBy(card: Card, dir: -1 | 1) {
+  if (searching.value) return
+  const list = cardsOf(card.groupId)
+  const idx = list.findIndex((c) => c.id === card.id)
+  const neighbor = list[idx + dir]
+  if (idx < 0 || !neighbor) return
+  await moveCard(card.id, card.groupId, neighbor.id, dir < 0 ? 'before' : 'after')
+}
+
+async function moveGroupBy(group: Group, dir: -1 | 1) {
+  const idx = groups.value.findIndex((g) => g.id === group.id)
+  const neighbor = groups.value[idx + dir]
+  if (idx < 0 || !neighbor) return
+  await moveGroup(group.id, neighbor.id, dir < 0 ? 'before' : 'after')
+}
+
 async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'after') {
   const list = [...groups.value]
   const from = list.findIndex((g) => g.id === draggedId)
@@ -351,11 +374,12 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
       </div>
     </div>
     <p v-if="editMode" class="edit-hint faint small">
-      编辑模式：拖拽卡片排序（可跨组），拖分组标题旁的 ⠿ 排分组；点击卡片编辑。
+      编辑模式：拖拽卡片排序（可跨组），拖分组标题旁的 ⠿ 排分组；触屏可用卡片/分组上的 ↑↓ 按钮排序；点击卡片编辑。
     </p>
 
-    <!-- 预留：服务四格卡 / 小组件区（MVP+ / 二期），本期不渲染假数据 -->
-    <div class="widget-slot" aria-hidden="true" />
+    <ServiceCards />
+    <WidgetGrid :edit-mode="editMode" />
+    <TodoWidget @open="emit('openTodos')" />
 
     <div v-if="loading" class="empty-state"><span class="spinner" /> 加载中…</div>
     <div v-else-if="loadError" class="empty-state">
@@ -376,6 +400,7 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
         :group-drop="dropGroup?.id === group.id ? dropGroup.pos : null"
         :group-dragging="dragGroupId === group.id"
         @add-card="openCardEditor(null, $event.id)"
+        @move-group="moveGroupBy"
         @rename="groupEditor = { group: $event, name: $event.name }"
         @remove="pendingDelete = { type: 'group', group: $event }"
         @group-dragstart="onGroupDragStart"
@@ -394,6 +419,7 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
             :drop-before="dropCard?.id === card.id && dropCard.pos === 'before'"
             :drop-after="dropCard?.id === card.id && dropCard.pos === 'after'"
             @click="openCard"
+            @move="moveCardBy"
             @edit="openCardEditor($event)"
             @remove="pendingDelete = { type: 'card', card: $event }"
             @dragstart="onCardDragStart"
@@ -554,14 +580,61 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
   margin-top: 34px;
 }
 @media (max-width: 720px) {
+  .hero {
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 4px;
+  }
   .hero-text h1 {
     font-size: 24px;
   }
-  .card-grid {
-    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  .toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    margin-top: 18px;
+  }
+  .search-box {
+    min-width: 0;
+    max-width: none;
+  }
+  .search-box input {
+    height: 46px;
+    font-size: 16px; /* 防 iOS 聚焦自动缩放 */
+  }
+  .search-box .icon-btn {
+    width: 40px;
+    height: 40px;
   }
   .toolbar-right {
     margin-left: 0;
+    flex-wrap: wrap;
+  }
+  .toolbar-right .segmented {
+    flex: 1;
+  }
+  .toolbar-right .segmented button {
+    flex: 1;
+    min-height: 40px;
+  }
+  .toolbar-right .btn {
+    min-height: 44px;
+  }
+  .card-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .add-group-row {
+    margin-top: 26px;
+  }
+  .add-group-row .btn {
+    flex: 1;
+    min-height: 46px;
+  }
+}
+@media (max-width: 380px) {
+  .card-grid {
+    grid-template-columns: 1fr;
   }
 }
 </style>

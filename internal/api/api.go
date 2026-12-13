@@ -99,6 +99,11 @@ func (s *Server) Handler() http.Handler {
 
 	mux.Handle("GET /api/alerts", s.requireAuth(s.handleAlerts))
 
+	// MVP+ service integrations + magpie, phase-2 todos and widgets.
+	s.registerServiceRoutes(mux)
+	s.registerTodoRoutes(mux)
+	s.registerWidgetRoutes(mux)
+
 	mux.Handle("/", webui.Handler())
 	return mux
 }

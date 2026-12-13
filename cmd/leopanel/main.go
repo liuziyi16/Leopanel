@@ -48,6 +48,15 @@ func main() {
 	}
 	defer st.Close()
 
+	if err := st.EnsureServiceTables(); err != nil {
+		log.Printf("服务集成表初始化失败: %v", err)
+	}
+	if err := st.EnsureTodoTables(); err != nil {
+		log.Printf("待办表初始化失败: %v", err)
+	}
+	if err := st.EnsureWidgetTables(); err != nil {
+		log.Printf("小组件表初始化失败: %v", err)
+	}
 	srv := api.New(st, box, dockerSocket)
 	httpServer := &http.Server{
 		Addr:              ":" + port,
@@ -58,6 +67,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go pollLoop(ctx, st, srv)
+	go srv.StartServicePoller(ctx)
 
 	go func() {
 		log.Printf("Leopanel listening on :%s (data dir %s)", port, dataDir)

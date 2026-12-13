@@ -4,20 +4,26 @@
 
 > 背景：SUN-PANEL 从 v2 起闭源，小部件加不了自己的；PicoPanel 功能齐全但偏繁重。Leopanel 是独立轻量项目，借鉴 SUN-PANEL 的导航卡片与内外网切换、Homepage 的服务状态小部件思路、Homarr 的拖拽网格，并移植 PicoPanel 中已被验证的模块（证书监控、待办、服务集成、天气胶囊等，按期落地）。
 
-## 功能（MVP）
+## 功能
 
 - **导航卡片**：分组、拖拽排序（桌面端）、卡片双地址（内网/外网）、搜索过滤、可视化编辑
 - **内外网智能切换**：按访问来源 IP 自动判定（局域网私有段 = 内网，Tailscale `100.64.0.0/10` = 外网），可手动覆盖
 - **首页**：问候 + 时钟 + 天气胶囊（默认北京、Open-Meteo 免 Key；配置页可填高德/和风 Key 切换，3 日预报）
 - **控制台**
   - HTTPS 证书监控：域名到期天数、颁发者/SAN、临期标红、首页提示
+  - 用量查询：magpie 今日/7 日用量 + 配额卡（配置地址与 Gateway Key）
   - GitHub 发布监控：内置热门仓库清单（可增删）、热门发现、releases 轮询与新版标记（只站内提示）
   - Docker 端口清单：容器端口映射一页查清、冲突标红、手动登记非容器端口；无 docker.sock 时优雅降级
 - **配置界面**：天气城市/服务商/Key、主题（浅/深/跟随系统）、自定义内网网段、管理员密码
-- **API Token + 内置 MCP 服务端**：给智能体/脚本长期凭据（只读/读写、可过期、可吊销），MCP 工具管理卡片/分组/证书/GitHub 监控/端口（见下）
+- **服务集成四格卡**（主页「服务」区）：Home Assistant（实体状态，每 4 个分卡）/ qBittorrent（下载中/下载速率/做种/上传速率）/ Emby（媒体库计数 + 正在播放 + 播放记录统计）；服务端代理轮询 + 30s 缓存，凭据加密不回显，配置在「设置 → 服务集成」（增删改/测试连接/排序，上限 8 个）
+- **小组件系统**（首页网格）：NAS 状态、Docker 容器状态、健康检查（NocoDB/sidecar 等）、设备在线探测、倒数日、晨间简报入口、待办摘要、magpie 用量；可增删/拖拽排序/改参数/尺寸（1×1/2×1/2×2），编辑模式在首页开启
+- **待办**（参考微软 To Do）：我的一天/重要/计划内/已完成/回收站 + 自定义清单、快速添加、详情侧栏、截止/重复（完成自动生成下一条）、子任务嵌套 5 级、首页待办小组件；提醒只站内
+- **magpie 用量**：控制台「用量查询」tab 对接 yetone/magpie 官方用量 API（今日/7 日汇总 + 配额卡），Gateway Key 加密存库、后端 5 分钟缓存；首页有对应小组件
+- **容器启停**：默认关闭，首页小组件编辑模式里开启（明示风险）；需挂 docker.sock
+- **PWA + 手机端**：manifest + service worker 离线壳（需 HTTPS/localhost 安全上下文，局域网 HTTP 下不注册；走 Tailscale serve HTTPS 后生效）；响应式布局、触屏编辑上下移按钮
+- **API Token + 内置 MCP 服务端**：给智能体/脚本长期凭据（只读/读写、可过期、可吊销），28 个 MCP 工具管理卡片/分组/待办/小组件/服务状态/用量（见下）
 - **安全**：单账号登录（bcrypt + HttpOnly Cookie）、第三方凭据 AES-256-GCM 加密存库不回显、主密钥环境变量注入
 
-后续期：服务集成四格卡（Home Assistant / qBittorrent / Emby 含播放记录）、小组件系统（NAS/容器/健康检查/倒数日等）、待办（参考微软 To Do，5 级子任务）、magpie 用量查询、手机端适配。
 
 ## 部署（Docker，推荐）
 
@@ -92,6 +98,11 @@ curl -X POST http://<主机IP>:3003/mcp \
 | `list_github_repos` / `add_github_repo` / `remove_github_repo` | 读 / 写 / 写 | GitHub 发布监控 |
 | `list_ports` / `add_manual_port` / `delete_manual_port` | 读 / 写 / 写 | 端口清单与手动登记 |
 | `get_alerts` | 读 | 临期证书 + GitHub 新版提醒汇总 |
+| `list_todos` | 读 | 待办列表（myday/important/planned/done/trash/list:{id}）+ 清单计数 |
+| `create_todo` / `update_todo` / `complete_todo` | 写 | 待办增改、完成/取消（重复任务生成下一条） |
+| `list_widgets` | 读 | 首页小组件实例 |
+| `get_service_status` | 读 | HA/qB/Emby 服务状态卡 |
+| `get_magpie_usage` | 读 | magpie 用量与配额 |
 
 安全：Token 为 `leo_` 前缀 + 32 字节随机数；认证失败与登录共用 per-IP 限速；MCP 端点校验浏览器 `Origin` 防 DNS rebinding。读写 Token 等同面板管理权限，只给可信智能体，泄露后立即吊销；面板仍只应在局域网 + Tailscale 内访问。
 
@@ -99,7 +110,7 @@ curl -X POST http://<主机IP>:3003/mcp \
 
 - 面板含内网拓扑信息，全部功能需登录（浏览器 session 或 API Token）；无访客模式、无多账号。
 - 挂载 `/var/run/docker.sock` 等于给容器宿主机 root 级控制权（只读挂载防不住 API 调用）。仅在内网+Tailscale、且信任面板登录的前提下开启。
-- 第三方凭据（天气 Key 等）AES-256-GCM 加密存库，接口不回显；主密钥只经环境变量注入，不落盘、不进仓库。
+- 第三方凭据（天气 Key、HA 令牌、qB 密码/API Key、Emby Key、magpie Gateway Key 等）AES-256-GCM 加密存库，接口不回显；主密钥只经环境变量注入，不落盘、不进仓库。
 
 ## 开发
 

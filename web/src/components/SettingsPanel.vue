@@ -2,6 +2,16 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { api, ApiError } from '../api'
 import ConfirmDialog from './ConfirmDialog.vue'
+import Modal from './Modal.vue'
+import {
+  SERVICE_TYPE_LABELS,
+  serviceApi,
+  type HaEntity,
+  type ServiceInput,
+  type ServiceIntegration,
+  type ServiceTestResult,
+  type ServiceType,
+} from '../service-api'
 import { setTheme } from '../composables/useTheme'
 import { errorText, toast } from '../composables/useToast'
 import type { ApiToken, Settings, ThemeMode, TokenScope, WeatherProvider } from '../types'
@@ -49,6 +59,7 @@ async function load() {
 onMounted(() => {
   load()
   loadTokens()
+  loadServices()
 })
 
 /** 主题即时生效，并立即存后端（用已加载的设置快照，避免把未保存的其他改动一并提交） */
@@ -220,6 +231,265 @@ const expiryOptions = [
   { value: 365, label: '1 年' },
 ]
 
+
+// --- 服务集成（HA / qBittorrent / Emby）---
+const MAX_SERVICES = 8
+const integrations = ref<ServiceIntegration[]>([])
+const servicesLoading = ref(true)
+const serviceBusyId = ref<number | null>(null)
+const serviceDeleteTarget = ref<ServiceIntegration | null>(null)
+const serviceDeleting = ref(false)
+
+interface ServiceForm {
+  id: number | null
+  type: ServiceType
+  name: string
+  url: string
+  openUrl: string
+  enabled: boolean
+  hasAuth: boolean
+  // 凭据（只写不读，留空沿用）
+  token: string
+  qbAuthMode: 'password' | 'apiKey'
+  username: string
+  password: string
+  apiKey: string
+  // config
+  entities: HaEntity[]
+  skipTlsVerify: boolean
+  showNowPlaying: boolean
+}
+
+const serviceEditor = ref<ServiceForm | null>(null)
+const serviceSaving = ref(false)
+const serviceTesting = ref(false)
+const serviceTestResult = ref<ServiceTestResult | null>(null)
+const serviceFormError = ref('')
+
+async function loadServices() {
+  servicesLoading.value = true
+  try {
+    const list = await serviceApi.listServices()
+    integrations.value = [...list].sort((a, b) => a.sort - b.sort)
+  } catch (e) {
+    toast.error(errorText(e))
+  } finally {
+    servicesLoading.value = false
+  }
+}
+
+function serviceHealth(item: ServiceIntegration): { label: string; cls: string } {
+  if (!item.enabled) return { label: '已停用', cls: '' }
+  if (item.lastError) return { label: '异常', cls: 'red' }
+  if (item.lastOkAt) return { label: '在线', cls: 'green' }
+  return { label: '未连接', cls: 'amber' }
+}
+
+function openServiceEditor(item: ServiceIntegration | null) {
+  serviceTestResult.value = null
+  serviceFormError.value = ''
+  if (!item) {
+    serviceEditor.value = {
+      id: null,
+      type: 'ha',
+      name: '',
+      url: '',
+      openUrl: '',
+      enabled: true,
+      hasAuth: false,
+      token: '',
+      qbAuthMode: 'password',
+      username: '',
+      password: '',
+      apiKey: '',
+      entities: [{ entityId: '', label: '', unit: '' }],
+      skipTlsVerify: false,
+      showNowPlaying: true,
+    }
+    return
+  }
+  const cfg = item.config ?? {}
+  serviceEditor.value = {
+    id: item.id,
+    type: item.type,
+    name: item.name,
+    url: item.url,
+    openUrl: item.openUrl,
+    enabled: item.enabled,
+    hasAuth: item.hasAuth,
+    token: '',
+    qbAuthMode: 'password',
+    username: '',
+    password: '',
+    apiKey: '',
+    entities: cfg.entities?.length
+      ? cfg.entities.map((e) => ({ entityId: e.entityId, label: e.label ?? '', unit: e.unit ?? '' }))
+      : [{ entityId: '', label: '', unit: '' }],
+    skipTlsVerify: !!cfg.skipTlsVerify,
+    showNowPlaying: cfg.showNowPlaying !== false,
+  }
+}
+
+function setServiceType(type: ServiceType) {
+  if (!serviceEditor.value || serviceEditor.value.id !== null) return
+  serviceEditor.value.type = type
+  serviceTestResult.value = null
+}
+
+/** 组装提交体：凭据只带非空字段，全部留空则省略 auth（后端沿用已存值） */
+function buildServiceInput(form: ServiceForm): ServiceInput {
+  const auth: ServiceInput['auth'] = {}
+  if (form.type === 'ha' && form.token.trim()) auth.token = form.token.trim()
+  if (form.type === 'qb') {
+    if (form.qbAuthMode === 'apiKey') {
+      if (form.apiKey.trim()) auth.apiKey = form.apiKey.trim()
+    } else {
+      if (form.username.trim()) auth.username = form.username.trim()
+      if (form.password) auth.password = form.password
+    }
+  }
+  if (form.type === 'emby' && form.apiKey.trim()) auth.apiKey = form.apiKey.trim()
+
+  const config: ServiceInput['config'] =
+    form.type === 'ha'
+      ? {
+          entities: form.entities
+            .filter((e) => e.entityId.trim())
+            .map((e) => ({
+              entityId: e.entityId.trim(),
+              label: e.label.trim(),
+              unit: e.unit.trim(),
+            })),
+        }
+      : form.type === 'qb'
+        ? { skipTlsVerify: form.skipTlsVerify }
+        : { showNowPlaying: form.showNowPlaying }
+
+  return {
+    type: form.type,
+    name: form.name.trim(),
+    url: form.url.trim(),
+    openUrl: form.openUrl.trim(),
+    enabled: form.enabled,
+    ...(Object.keys(auth).length ? { auth } : {}),
+    config,
+  }
+}
+
+function validateServiceForm(form: ServiceForm): string {
+  if (!form.name.trim()) return '请填写名称'
+  if (!form.url.trim()) return '请填写服务地址'
+  if (form.type === 'ha' && !form.entities.some((e) => e.entityId.trim()))
+    return '请至少填写一个 HA 实体 ID'
+  return ''
+}
+
+async function testService() {
+  const form = serviceEditor.value
+  if (!form) return
+  serviceFormError.value = validateServiceForm(form)
+  if (serviceFormError.value) return
+  serviceTesting.value = true
+  serviceTestResult.value = null
+  try {
+    serviceTestResult.value = await serviceApi.testService({
+      ...buildServiceInput(form),
+      ...(form.id !== null ? { id: form.id } : {}),
+    })
+  } catch (e) {
+    serviceTestResult.value = { ok: false, error: errorText(e) }
+  } finally {
+    serviceTesting.value = false
+  }
+}
+
+async function saveService() {
+  const form = serviceEditor.value
+  if (!form) return
+  serviceFormError.value = validateServiceForm(form)
+  if (serviceFormError.value) return
+  serviceSaving.value = true
+  try {
+    const input = buildServiceInput(form)
+    if (form.id === null) {
+      await serviceApi.createService(input)
+      toast.success('服务集成已添加')
+    } else {
+      await serviceApi.updateService(form.id, input)
+      toast.success('已保存')
+    }
+    serviceEditor.value = null
+    await loadServices()
+  } catch (e) {
+    if (e instanceof ApiError && e.message === 'master_key_not_set') {
+      serviceFormError.value = '未设置 LEOPANEL_MASTER_KEY 环境变量，无法保存凭据'
+    } else {
+      serviceFormError.value = errorText(e)
+    }
+  } finally {
+    serviceSaving.value = false
+  }
+}
+
+async function toggleService(item: ServiceIntegration) {
+  serviceBusyId.value = item.id
+  try {
+    const updated = await serviceApi.updateService(item.id, {
+      type: item.type,
+      name: item.name,
+      url: item.url,
+      openUrl: item.openUrl,
+      enabled: !item.enabled,
+      config: item.config ?? {},
+    })
+    const idx = integrations.value.findIndex((i) => i.id === item.id)
+    if (idx >= 0) integrations.value[idx] = updated
+  } catch (e) {
+    toast.error(errorText(e))
+  } finally {
+    serviceBusyId.value = null
+  }
+}
+
+async function moveService(item: ServiceIntegration, dir: -1 | 1) {
+  const list = [...integrations.value]
+  const idx = list.findIndex((i) => i.id === item.id)
+  const target = idx + dir
+  if (idx < 0 || target < 0 || target >= list.length) return
+  ;[list[idx], list[target]] = [list[target], list[idx]]
+  list.forEach((i, n) => (i.sort = n))
+  integrations.value = list
+  try {
+    await serviceApi.reorderServices(list.map((i) => i.id))
+  } catch (e) {
+    toast.error(`排序保存失败：${errorText(e)}`)
+    loadServices()
+  }
+}
+
+async function deleteService() {
+  if (!serviceDeleteTarget.value) return
+  serviceDeleting.value = true
+  try {
+    await serviceApi.deleteService(serviceDeleteTarget.value.id)
+    serviceDeleteTarget.value = null
+    toast.success('服务集成已删除')
+    await loadServices()
+  } catch (e) {
+    toast.error(errorText(e))
+  } finally {
+    serviceDeleting.value = false
+  }
+}
+
+function addEntity() {
+  const form = serviceEditor.value
+  if (!form || form.entities.length >= 16) return
+  form.entities.push({ entityId: '', label: '', unit: '' })
+}
+
+const serviceTypes: ServiceType[] = ['ha', 'qb', 'emby']
+
 const providers: { value: WeatherProvider; label: string }[] = [
   { value: 'openmeteo', label: 'Open-Meteo' },
   { value: 'gaode', label: '高德' },
@@ -334,6 +604,87 @@ const themes: { value: ThemeMode; label: string }[] = [
           保存设置
         </button>
       </div>
+
+      <section class="glass panel">
+        <h2>服务集成</h2>
+        <p class="faint small" style="margin: 0 0 14px">
+          Home Assistant / qBittorrent / Emby 状态卡显示在首页「服务」区，后端代理轮询、凭据加密存库不回显。最多
+          {{ MAX_SERVICES }} 个。
+        </p>
+        <p v-if="loaded && !loaded.masterKeySet" class="warn-box">
+          未设置 <span class="mono">LEOPANEL_MASTER_KEY</span>
+          环境变量，凭据保存功能已禁用，服务集成暂时无法添加。
+        </p>
+
+        <div v-if="servicesLoading" class="empty-state"><span class="spinner" /> 加载中…</div>
+        <div v-else-if="integrations.length" class="service-list">
+          <div v-for="(item, idx) in integrations" :key="item.id" class="service-row">
+            <div class="service-main">
+              <div class="service-name-line">
+                <span class="service-name">{{ item.name }}</span>
+                <span class="chip">{{ SERVICE_TYPE_LABELS[item.type] }}</span>
+                <span class="chip" :class="serviceHealth(item).cls">
+                  {{ serviceHealth(item).label }}
+                </span>
+                <span class="faint small">{{ item.hasAuth ? '凭据已设置' : '未设置凭据' }}</span>
+              </div>
+              <div class="service-url mono faint small" :title="item.url">{{ item.url }}</div>
+              <div v-if="item.lastError" class="service-error" :title="item.lastError">
+                {{ item.lastError }}
+              </div>
+              <div v-else-if="item.lastOkAt" class="faint small">
+                上次成功 {{ relativeTime(item.lastOkAt) }}
+              </div>
+            </div>
+            <div class="service-actions">
+              <button
+                class="icon-btn"
+                title="上移"
+                :disabled="idx === 0"
+                @click="moveService(item, -1)"
+              >
+                ↑
+              </button>
+              <button
+                class="icon-btn"
+                title="下移"
+                :disabled="idx === integrations.length - 1"
+                @click="moveService(item, 1)"
+              >
+                ↓
+              </button>
+              <button
+                class="switch"
+                :class="{ on: item.enabled }"
+                :disabled="serviceBusyId === item.id"
+                :title="item.enabled ? '停用' : '启用'"
+                :aria-label="item.enabled ? '停用' : '启用'"
+                @click="toggleService(item)"
+              />
+              <button class="btn btn-sm" @click="openServiceEditor(item)">编辑</button>
+              <button class="btn btn-sm btn-danger" @click="serviceDeleteTarget = item">
+                删除
+              </button>
+            </div>
+          </div>
+        </div>
+        <p v-else class="faint small" style="margin: 0 0 14px">
+          还没有服务集成，添加后首页会出现状态四格卡。
+        </p>
+
+        <div class="save-row" style="margin-bottom: 0">
+          <button
+            class="btn btn-primary"
+            :disabled="integrations.length >= MAX_SERVICES"
+            @click="openServiceEditor(null)"
+          >
+            ＋ 添加服务
+          </button>
+        </div>
+        <p v-if="integrations.length >= MAX_SERVICES" class="faint small" style="margin: 8px 0 0">
+          已达 {{ MAX_SERVICES }} 个上限，删除一个后可再添加。
+        </p>
+      </section>
 
       <section class="glass panel">
         <h2>API Token 与 MCP</h2>
@@ -476,6 +827,240 @@ const themes: { value: ThemeMode; label: string }[] = [
       </section>
     </template>
 
+    <Modal
+      v-if="serviceEditor"
+      :title="serviceEditor.id === null ? '添加服务集成' : '编辑服务集成'"
+      @close="serviceEditor = null"
+    >
+      <form @submit.prevent="saveService">
+        <div class="row" style="margin-bottom: 14px">
+          <span class="row-label">类型</span>
+          <div v-if="serviceEditor.id === null" class="segmented">
+            <button
+              v-for="t in serviceTypes"
+              :key="t"
+              type="button"
+              :class="{ active: serviceEditor.type === t }"
+              @click="setServiceType(t)"
+            >
+              {{ SERVICE_TYPE_LABELS[t] }}
+            </button>
+          </div>
+          <span v-else class="chip">{{ SERVICE_TYPE_LABELS[serviceEditor.type] }}</span>
+        </div>
+
+        <label class="field">
+          <span>名称</span>
+          <input
+            v-model="serviceEditor.name"
+            :placeholder="SERVICE_TYPE_LABELS[serviceEditor.type]"
+          />
+        </label>
+        <label class="field">
+          <span>服务地址</span>
+          <input
+            v-model="serviceEditor.url"
+            class="mono"
+            placeholder="如 http://192.168.1.10:8123"
+            autocomplete="off"
+          />
+          <div class="field-hint">后端从 NAS 侧访问这个地址拉状态，填局域网地址即可。</div>
+        </label>
+        <label class="field">
+          <span>打开地址（可空）</span>
+          <input
+            v-model="serviceEditor.openUrl"
+            class="mono"
+            placeholder="点首页卡片跳转的地址，留空回落服务地址"
+            autocomplete="off"
+          />
+        </label>
+        <div class="row" style="margin-bottom: 14px">
+          <span class="row-label">启用</span>
+          <button
+            type="button"
+            class="switch"
+            :class="{ on: serviceEditor.enabled }"
+            aria-label="启用"
+            @click="serviceEditor.enabled = !serviceEditor.enabled"
+          />
+        </div>
+
+        <!-- HA -->
+        <template v-if="serviceEditor.type === 'ha'">
+          <label class="field">
+            <span>长效访问令牌</span>
+            <input
+              v-model="serviceEditor.token"
+              type="password"
+              autocomplete="off"
+              :placeholder="serviceEditor.hasAuth ? '已设置，留空沿用' : 'HA 个人资料页底部创建'"
+            />
+          </label>
+          <div class="field">
+            <span class="entities-label">实体（最多 16 个，每 4 个自动分一张卡）</span>
+            <div
+              v-for="(entity, i) in serviceEditor.entities"
+              :key="i"
+              class="entity-row"
+            >
+              <input
+                v-model="entity.entityId"
+                class="mono entity-id"
+                placeholder="entity_id，如 sensor.temperature"
+                autocomplete="off"
+              />
+              <input v-model="entity.label" placeholder="标签（可空）" />
+              <input v-model="entity.unit" class="entity-unit" placeholder="单位" />
+              <button
+                type="button"
+                class="icon-btn danger"
+                title="移除实体"
+                :disabled="serviceEditor.entities.length <= 1"
+                @click="serviceEditor.entities.splice(i, 1)"
+              >
+                ✕
+              </button>
+            </div>
+            <button
+              type="button"
+              class="btn btn-sm"
+              :disabled="serviceEditor.entities.length >= 16"
+              @click="addEntity"
+            >
+              ＋ 添加实体
+            </button>
+          </div>
+        </template>
+
+        <!-- qBittorrent -->
+        <template v-else-if="serviceEditor.type === 'qb'">
+          <div class="row" style="margin-bottom: 14px">
+            <span class="row-label">认证方式</span>
+            <div class="segmented">
+              <button
+                type="button"
+                :class="{ active: serviceEditor.qbAuthMode === 'password' }"
+                @click="serviceEditor.qbAuthMode = 'password'"
+              >
+                账号密码
+              </button>
+              <button
+                type="button"
+                :class="{ active: serviceEditor.qbAuthMode === 'apiKey' }"
+                @click="serviceEditor.qbAuthMode = 'apiKey'"
+              >
+                API Key
+              </button>
+            </div>
+          </div>
+          <template v-if="serviceEditor.qbAuthMode === 'password'">
+            <div class="form-row">
+              <label class="field">
+                <span>用户名</span>
+                <input
+                  v-model="serviceEditor.username"
+                  autocomplete="off"
+                  :placeholder="serviceEditor.hasAuth ? '留空沿用' : 'WebUI 用户名'"
+                />
+              </label>
+              <label class="field">
+                <span>密码</span>
+                <input
+                  v-model="serviceEditor.password"
+                  type="password"
+                  autocomplete="off"
+                  :placeholder="serviceEditor.hasAuth ? '已设置，留空沿用' : 'WebUI 密码'"
+                />
+              </label>
+            </div>
+            <p v-if="serviceEditor.hasAuth" class="field-hint" style="margin: -6px 0 14px">
+              修改账号时请把用户名和密码一并填写；都留空则沿用已存凭据。
+            </p>
+          </template>
+          <label v-else class="field">
+            <span>API Key</span>
+            <input
+              v-model="serviceEditor.apiKey"
+              type="password"
+              autocomplete="off"
+              :placeholder="serviceEditor.hasAuth ? '已设置，留空沿用' : 'qBittorrent ≥5.2 的 API Key'"
+            />
+          </label>
+          <div class="row" style="margin-bottom: 14px">
+            <span class="row-label">跳过 HTTPS 证书校验</span>
+            <button
+              type="button"
+              class="switch"
+              :class="{ on: serviceEditor.skipTlsVerify }"
+              aria-label="跳过 HTTPS 证书校验"
+              @click="serviceEditor.skipTlsVerify = !serviceEditor.skipTlsVerify"
+            />
+          </div>
+        </template>
+
+        <!-- Emby -->
+        <template v-else>
+          <label class="field">
+            <span>API Key</span>
+            <input
+              v-model="serviceEditor.apiKey"
+              type="password"
+              autocomplete="off"
+              :placeholder="serviceEditor.hasAuth ? '已设置，留空沿用' : 'Emby 设置 → API 密钥中创建'"
+            />
+          </label>
+          <div class="row" style="margin-bottom: 14px">
+            <span class="row-label">显示正在播放</span>
+            <button
+              type="button"
+              class="switch"
+              :class="{ on: serviceEditor.showNowPlaying }"
+              aria-label="显示正在播放"
+              @click="serviceEditor.showNowPlaying = !serviceEditor.showNowPlaying"
+            />
+          </div>
+        </template>
+
+        <p v-if="serviceTestResult" class="test-result" :class="{ ok: serviceTestResult.ok }">
+          <template v-if="serviceTestResult.ok">连接成功</template>
+          <template v-else>连接失败：{{ serviceTestResult.error || '未知错误' }}</template>
+        </p>
+        <details v-if="serviceTestResult?.preview !== undefined" class="test-preview">
+          <summary>测试返回预览</summary>
+          <pre class="mono">{{ JSON.stringify(serviceTestResult.preview, null, 2) }}</pre>
+        </details>
+        <p v-if="serviceFormError" class="form-error">{{ serviceFormError }}</p>
+
+        <div class="modal-foot service-foot">
+          <button
+            type="button"
+            class="btn"
+            :disabled="serviceTesting || serviceSaving"
+            @click="testService"
+          >
+            <span v-if="serviceTesting" class="spinner" />
+            测试连接
+          </button>
+          <span class="foot-spacer" />
+          <button type="button" class="btn" @click="serviceEditor = null">取消</button>
+          <button type="submit" class="btn btn-primary" :disabled="serviceSaving">
+            <span v-if="serviceSaving" class="spinner" />
+            保存
+          </button>
+        </div>
+      </form>
+    </Modal>
+
+    <ConfirmDialog
+      v-if="serviceDeleteTarget"
+      title="删除服务集成"
+      :message="`确定删除「${serviceDeleteTarget.name}」？首页对应的状态卡会一并消失。`"
+      :busy="serviceDeleting"
+      @confirm="deleteService"
+      @cancel="serviceDeleteTarget = null"
+    />
+
     <ConfirmDialog
       v-if="revokeTarget"
       title="吊销 Token"
@@ -579,5 +1164,170 @@ const themes: { value: ThemeMode; label: string }[] = [
   display: flex;
   gap: 10px;
   justify-content: space-between;
+}
+
+:deep(.modal-card) {
+  max-width: 560px;
+}
+.service-list {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 16px;
+}
+.service-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 2px;
+  border-bottom: 1px solid var(--border);
+}
+.service-row:last-child {
+  border-bottom: none;
+}
+.service-main {
+  flex: 1;
+  min-width: 0;
+}
+.service-name-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.service-name {
+  font-weight: 650;
+}
+.service-url {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+.service-error {
+  color: var(--red);
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+.service-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.service-actions .icon-btn:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+.entities-label {
+  display: block;
+  font-size: 13px;
+  color: var(--text-2);
+  margin-bottom: 6px;
+}
+.entity-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+  align-items: center;
+}
+.entity-row .entity-id {
+  flex: 1.6;
+  min-width: 0;
+}
+.entity-row input {
+  flex: 1;
+  min-width: 0;
+}
+.entity-row .entity-unit {
+  flex: 0 0 68px;
+}
+.test-result {
+  font-size: 13.5px;
+  border-radius: var(--radius-sm);
+  padding: 10px 14px;
+  margin: 0 0 12px;
+  color: var(--red);
+  background: rgba(220, 38, 38, 0.08);
+  border: 1px solid rgba(220, 38, 38, 0.25);
+  word-break: break-all;
+}
+.test-result.ok {
+  color: var(--green);
+  background: rgba(22, 163, 74, 0.09);
+  border-color: rgba(22, 163, 74, 0.3);
+}
+.test-preview {
+  font-size: 12.5px;
+  margin-bottom: 12px;
+}
+.test-preview summary {
+  cursor: pointer;
+  color: var(--text-3);
+}
+.test-preview pre {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow-x: auto;
+  max-height: 220px;
+  overflow-y: auto;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.service-foot {
+  justify-content: flex-start;
+}
+.foot-spacer {
+  flex: 1;
+}
+@media (max-width: 720px) {
+  .panel {
+    padding: 16px;
+  }
+  .row {
+    flex-wrap: wrap;
+  }
+  .segmented button {
+    min-height: 40px;
+    padding: 4px 12px;
+  }
+  .service-row {
+    flex-wrap: wrap;
+  }
+  .service-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .service-actions .icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+  .service-actions .btn,
+  .save-row .btn {
+    min-height: 44px;
+  }
+  .entity-row {
+    flex-wrap: wrap;
+  }
+  .entity-row .entity-id {
+    flex: 1 1 100%;
+  }
+  .entity-row .icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+  .service-foot .btn {
+    min-height: 44px;
+  }
+  input,
+  select {
+    font-size: 16px;
+    min-height: 44px;
+  }
 }
 </style>

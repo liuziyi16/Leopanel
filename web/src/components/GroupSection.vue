@@ -13,6 +13,7 @@ defineProps<{
 
 const emit = defineEmits<{
   'add-card': [group: Group]
+  'move-group': [group: Group, dir: -1 | 1]
   rename: [group: Group]
   remove: [group: Group]
   'group-dragstart': [group: Group, e: DragEvent]
@@ -47,6 +48,8 @@ const emit = defineEmits<{
       </span>
       <h2>{{ group.name }}</h2>
       <div v-if="editMode" class="group-actions">
+        <button class="icon-btn" title="分组上移" aria-label="分组上移" @click="emit('move-group', group, -1)">↑</button>
+        <button class="icon-btn" title="分组下移" aria-label="分组下移" @click="emit('move-group', group, 1)">↓</button>
         <button class="btn btn-ghost btn-sm" @click="emit('add-card', group)">＋ 卡片</button>
         <button class="icon-btn" title="重命名分组" @click="emit('rename', group)">✎</button>
         <button class="icon-btn danger" title="删除分组" @click="emit('remove', group)">✕</button>
@@ -112,5 +115,33 @@ const emit = defineEmits<{
   align-items: center;
   gap: 2px;
   margin-left: auto;
+}
+
+@media (max-width: 720px) {
+  .group-section {
+    margin-top: 24px;
+  }
+  .group-head {
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+  .group-head h2 {
+    font-size: 15.5px;
+  }
+  /* 触屏拖拽不可用，隐藏拖拽手柄，靠上下移按钮排序 */
+  .drag-handle {
+    display: none;
+  }
+  .group-actions {
+    gap: 4px;
+  }
+  .group-actions .icon-btn {
+    width: 40px;
+    height: 40px;
+    font-size: 15px;
+  }
+  .group-actions .btn {
+    min-height: 40px;
+  }
 }
 </style>

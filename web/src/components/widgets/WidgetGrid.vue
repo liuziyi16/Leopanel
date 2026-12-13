@@ -1,0 +1,702 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { errorText, toast } from '../../composables/useToast'
+import {
+  widgetApi,
+  type CatalogWidget,
+  type WidgetData,
+  type WidgetInstance,
+  type WidgetSize,
+} from '../../widget-api'
+import ConfirmDialog from '../ConfirmDialog.vue'
+import Modal from '../Modal.vue'
+import WidgetShell from './WidgetShell.vue'
+import { widgetComponents } from './registry'
+
+/**
+ * 首页小组件区。editMode 由父级传入时跟随父级（HomeView 编辑模式）；
+ * 不传则自带编辑开关，可独立挂载。
+ */
+const props = defineProps<{ editMode?: boolean }>()
+const internalEdit = ref(false)
+const editMode = computed(() => props.editMode ?? internalEdit.value)
+
+const catalog = ref<CatalogWidget[]>([])
+const instances = ref<WidgetInstance[]>([])
+const loading = ref(true)
+const loadError = ref('')
+
+const catalogById = computed(() => {
+  const map = new Map<string, CatalogWidget>()
+  for (const w of catalog.value) map.set(w.id, w)
+  return map
+})
+
+const visibleInstances = computed(() =>
+  editMode.value ? instances.value : instances.value.filter((i) => i.enabled),
+)
+
+/* ---------- 数据轮询（按各小组件 refreshSec，页签隐藏跳过） ---------- */
+const dataById = ref<Record<number, WidgetData>>({})
+const fetchingIds = ref<Record<number, boolean>>({})
+const timers = new Map<number, number>()
+
+function refreshSecOf(inst: WidgetInstance): number {
+  return Math.max(5, catalogById.value.get(inst.widgetId)?.refreshSec ?? 60)
+}
+
+async function fetchData(inst: WidgetInstance, force = false) {
+  fetchingIds.value[inst.id] = true
+  try {
+    dataById.value[inst.id] = await widgetApi.data(inst.id, force)
+  } catch (e) {
+    if (!dataById.value[inst.id]) {
+      dataById.value[inst.id] = {
+        ok: false,
+        error: errorText(e),
+        fetchedAt: new Date().toISOString(),
+        data: null,
+      }
+    }
+  } finally {
+    fetchingIds.value[inst.id] = false
+  }
+}
+
+function schedule(inst: WidgetInstance) {
+  clearTimer(inst.id)
+  const timer = window.setTimeout(async () => {
+    if (document.hidden) {
+      schedule(inst)
+      return
+    }
+    await fetchData(inst)
+    // 实例可能已被删除/停用
+    const current = instances.value.find((i) => i.id === inst.id)
+    if (current?.enabled) schedule(current)
+  }, refreshSecOf(inst) * 1000)
+  timers.set(inst.id, timer)
+}
+
+function clearTimer(id: number) {
+  const timer = timers.get(id)
+  if (timer !== undefined) {
+    window.clearTimeout(timer)
+    timers.delete(id)
+  }
+}
+
+/** 让轮询集合与当前启用的实例保持一致；新实例立即取一次数 */
+function syncPolling() {
+  const enabledIds = new Set(instances.value.filter((i) => i.enabled).map((i) => i.id))
+  for (const id of [...timers.keys()]) {
+    if (!enabledIds.has(id)) clearTimer(id)
+  }
+  for (const inst of instances.value) {
+    if (!inst.enabled) continue
+    if (!dataById.value[inst.id]) void fetchData(inst)
+    if (!timers.has(inst.id)) schedule(inst)
+  }
+}
+
+onUnmounted(() => {
+  for (const id of [...timers.keys()]) clearTimer(id)
+})
+
+async function load() {
+  loading.value = true
+  loadError.value = ''
+  try {
+    const [cat, inst] = await Promise.all([widgetApi.catalog(), widgetApi.instances()])
+    catalog.value = cat
+    instances.value = [...inst].sort((a, b) => a.sort - b.sort)
+    syncPolling()
+  } catch (e) {
+    loadError.value = errorText(e)
+  } finally {
+    loading.value = false
+  }
+}
+onMounted(load)
+
+function envelopeOf(inst: WidgetInstance): WidgetData | undefined {
+  return dataById.value[inst.id]
+}
+
+/* ---------- 容器启停开关（仅 session 可改，开启需确认） ---------- */
+const controlEnabled = ref(false)
+const controlEpoch = ref(0) // 变化时重挂 Docker 卡片以重读开关状态
+const pendingEnableControl = ref(false)
+onMounted(async () => {
+  try {
+    controlEnabled.value = await widgetApi.getContainerControl()
+  } catch {
+    controlEnabled.value = false
+  }
+})
+
+async function setControl(enabled: boolean) {
+  try {
+    controlEnabled.value = await widgetApi.setContainerControl(enabled)
+    controlEpoch.value++
+    toast.success(enabled ? '容器启停已开启' : '容器启停已关闭')
+  } catch (e) {
+    toast.error(errorText(e))
+  } finally {
+    pendingEnableControl.value = false
+  }
+}
+
+function onControlToggle() {
+  if (controlEnabled.value) {
+    void setControl(false)
+  } else {
+    pendingEnableControl.value = true
+  }
+}
+
+/* ---------- 编辑：添加 / 参数 / 删除 ---------- */
+const showCatalog = ref(false)
+const adding = ref(false)
+
+async function addWidget(def: CatalogWidget) {
+  adding.value = true
+  try {
+    const created = await widgetApi.createInstance({ widgetId: def.id })
+    instances.value.push(created)
+    showCatalog.value = false
+    syncPolling()
+    toast.success(`已添加「${def.name}」`)
+    if (def.paramsSchema.length) openEditor(created)
+  } catch (e) {
+    toast.error(errorText(e))
+  } finally {
+    adding.value = false
+  }
+}
+
+interface EditorState {
+  instance: WidgetInstance
+  values: Record<string, string | number>
+  size: WidgetSize
+  enabled: boolean
+}
+const editor = ref<EditorState | null>(null)
+const saving = ref(false)
+
+function openEditor(inst: WidgetInstance) {
+  const def = catalogById.value.get(inst.widgetId)
+  const values: Record<string, string | number> = {}
+  for (const p of def?.paramsSchema ?? []) {
+    const v = inst.params[p.key]
+    values[p.key] =
+      typeof v === 'string' || typeof v === 'number' ? v : p.default
+  }
+  editor.value = { instance: inst, values, size: inst.size, enabled: inst.enabled }
+}
+
+async function saveEditor() {
+  const ed = editor.value
+  if (!ed) return
+  saving.value = true
+  try {
+    const updated = await widgetApi.updateInstance(ed.instance.id, {
+      params: { ...ed.values },
+      size: ed.size,
+      enabled: ed.enabled,
+    })
+    replaceInstance(updated)
+    editor.value = null
+    toast.success('已保存')
+    if (updated.enabled) {
+      await fetchData(updated, true)
+      schedule(updated)
+    } else {
+      clearTimer(updated.id)
+    }
+  } catch (e) {
+    toast.error(errorText(e))
+  } finally {
+    saving.value = false
+  }
+}
+
+function replaceInstance(updated: WidgetInstance) {
+  const idx = instances.value.findIndex((i) => i.id === updated.id)
+  if (idx >= 0) instances.value[idx] = updated
+}
+
+const pendingDelete = ref<WidgetInstance | null>(null)
+const deleting = ref(false)
+
+async function confirmDelete() {
+  const target = pendingDelete.value
+  if (!target) return
+  deleting.value = true
+  try {
+    await widgetApi.deleteInstance(target.id)
+    instances.value = instances.value.filter((i) => i.id !== target.id)
+    clearTimer(target.id)
+    delete dataById.value[target.id]
+    pendingDelete.value = null
+    toast.success('已删除')
+  } catch (e) {
+    toast.error(errorText(e))
+  } finally {
+    deleting.value = false
+  }
+}
+
+async function toggleEnabled(inst: WidgetInstance) {
+  try {
+    const updated = await widgetApi.updateInstance(inst.id, { enabled: !inst.enabled })
+    replaceInstance(updated)
+    if (updated.enabled) {
+      await fetchData(updated, true)
+      schedule(updated)
+    } else {
+      clearTimer(updated.id)
+    }
+  } catch (e) {
+    toast.error(errorText(e))
+  }
+}
+
+const sizeCycle: WidgetSize[] = ['1x1', '2x1', '2x2']
+async function cycleSize(inst: WidgetInstance) {
+  const next = sizeCycle[(sizeCycle.indexOf(inst.size) + 1) % sizeCycle.length]
+  try {
+    replaceInstance(await widgetApi.updateInstance(inst.id, { size: next }))
+  } catch (e) {
+    toast.error(errorText(e))
+  }
+}
+
+/* ---------- 排序：拖拽（桌面）+ 上下移（触屏兜底） ---------- */
+async function persistOrder() {
+  instances.value.forEach((inst, i) => (inst.sort = i))
+  try {
+    await widgetApi.reorderInstances(instances.value.map((i) => i.id))
+  } catch (e) {
+    toast.error(`排序保存失败：${errorText(e)}`)
+    load()
+  }
+}
+
+async function moveBy(inst: WidgetInstance, delta: number) {
+  const list = [...instances.value]
+  const from = list.findIndex((i) => i.id === inst.id)
+  const to = from + delta
+  if (from < 0 || to < 0 || to >= list.length) return
+  const [moved] = list.splice(from, 1)
+  list.splice(to, 0, moved)
+  instances.value = list
+  await persistOrder()
+}
+
+const dragId = ref<number | null>(null)
+const dropTarget = ref<{ id: number; pos: 'before' | 'after' } | null>(null)
+
+function onDragStart(inst: WidgetInstance, e: DragEvent) {
+  dragId.value = inst.id
+  e.dataTransfer?.setData('text/plain', `widget:${inst.id}`)
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
+}
+
+function onDragOver(inst: WidgetInstance, e: DragEvent) {
+  if (dragId.value === null || dragId.value === inst.id) return
+  e.preventDefault()
+  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+  const pos = e.clientX < rect.left + rect.width / 2 ? 'before' : 'after'
+  dropTarget.value = { id: inst.id, pos }
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+}
+
+async function onDrop(inst: WidgetInstance, e: DragEvent) {
+  e.preventDefault()
+  const draggedId = dragId.value
+  const pos = dropTarget.value?.id === inst.id ? dropTarget.value.pos : 'before'
+  dragId.value = null
+  dropTarget.value = null
+  if (draggedId === null || draggedId === inst.id) return
+  const list = instances.value.filter((i) => i.id !== draggedId)
+  const dragged = instances.value.find((i) => i.id === draggedId)
+  if (!dragged) return
+  let insertAt = list.findIndex((i) => i.id === inst.id)
+  if (insertAt < 0) insertAt = list.length
+  else if (pos === 'after') insertAt += 1
+  list.splice(insertAt, 0, dragged)
+  instances.value = list
+  await persistOrder()
+}
+
+function clearDrag() {
+  dragId.value = null
+  dropTarget.value = null
+}
+
+/** 编辑模式下卡片本身不可点（简报卡不跳转），编辑条按钮除外 */
+function onCellClickCapture(e: MouseEvent) {
+  if (!editMode.value) return
+  const target = e.target as HTMLElement
+  if (!target.closest('.edit-bar')) {
+    e.preventDefault()
+    e.stopPropagation()
+  }
+}
+
+function widgetName(inst: WidgetInstance): string {
+  return catalogById.value.get(inst.widgetId)?.name ?? inst.widgetId
+}
+</script>
+
+<template>
+  <section class="widget-section">
+    <div class="section-head">
+      <h2>小组件</h2>
+      <div class="head-actions">
+        <template v-if="editMode">
+          <label class="control-toggle small" title="开启后可在 Docker 容器卡片上启停容器">
+            容器启停
+            <button
+              class="switch"
+              :class="{ on: controlEnabled }"
+              role="switch"
+              :aria-checked="controlEnabled"
+              aria-label="容器启停开关"
+              @click="onControlToggle"
+            />
+          </label>
+          <button class="btn btn-sm" @click="showCatalog = true">＋ 添加小组件</button>
+        </template>
+        <button
+          v-if="props.editMode === undefined"
+          class="btn btn-sm"
+          :class="{ 'btn-primary': editMode }"
+          @click="internalEdit = !internalEdit"
+        >
+          {{ editMode ? '完成' : '编辑' }}
+        </button>
+      </div>
+    </div>
+
+    <div v-if="loading" class="empty-state"><span class="spinner" /> 加载中…</div>
+    <div v-else-if="loadError" class="empty-state">
+      小组件加载失败：{{ loadError }}
+      <div style="margin-top: 12px"><button class="btn" @click="load">重试</button></div>
+    </div>
+    <div v-else-if="!visibleInstances.length" class="widget-empty faint small">
+      <template v-if="editMode">还没有小组件，点「添加小组件」选一个。</template>
+      <template v-else>还没有启用的小组件，开启编辑模式添加。</template>
+    </div>
+
+    <div v-else class="widget-grid">
+      <div
+        v-for="inst in visibleInstances"
+        :key="inst.id"
+        class="widget-cell"
+        :class="[
+          `size-${inst.size.replace('x', '-')}`,
+          {
+            disabled: !inst.enabled,
+            dragging: dragId === inst.id,
+            'drop-before': dropTarget?.id === inst.id && dropTarget.pos === 'before',
+            'drop-after': dropTarget?.id === inst.id && dropTarget.pos === 'after',
+          },
+        ]"
+        :draggable="editMode"
+        @dragstart="onDragStart(inst, $event)"
+        @dragover="onDragOver(inst, $event)"
+        @drop="onDrop(inst, $event)"
+        @dragend="clearDrag"
+        @click.capture="onCellClickCapture"
+      >
+        <component
+          :is="widgetComponents[inst.widgetId]"
+          v-if="inst.enabled && widgetComponents[inst.widgetId]"
+          :key="inst.widgetId === 'docker-containers' ? controlEpoch : 0"
+          :instance="inst"
+          :data="envelopeOf(inst)?.data ?? null"
+          :loading="!!fetchingIds[inst.id] && !envelopeOf(inst)"
+          :error="envelopeOf(inst) && !envelopeOf(inst)!.ok ? envelopeOf(inst)!.error ?? '' : ''"
+          @refresh="fetchData(inst, true)"
+        />
+        <WidgetShell
+          v-else
+          :title="widgetName(inst)"
+          :error="
+            !inst.enabled
+              ? '已停用'
+              : `未知小组件（${inst.widgetId}），可删除`
+          "
+        />
+
+        <div v-if="editMode" class="edit-bar">
+          <button class="icon-btn" title="上移" aria-label="上移" @click="moveBy(inst, -1)">
+            ↑
+          </button>
+          <button class="icon-btn" title="下移" aria-label="下移" @click="moveBy(inst, 1)">
+            ↓
+          </button>
+          <button class="btn btn-ghost btn-sm size-btn" title="切换尺寸" @click="cycleSize(inst)">
+            {{ inst.size }}
+          </button>
+          <button
+            class="switch"
+            :class="{ on: inst.enabled }"
+            role="switch"
+            :aria-checked="inst.enabled"
+            :aria-label="inst.enabled ? '停用' : '启用'"
+            :title="inst.enabled ? '停用' : '启用'"
+            @click="toggleEnabled(inst)"
+          />
+          <button class="icon-btn" title="编辑参数" aria-label="编辑参数" @click="openEditor(inst)">
+            ✎
+          </button>
+          <button
+            class="icon-btn danger"
+            title="删除"
+            aria-label="删除"
+            @click="pendingDelete = inst"
+          >
+            🗑
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 添加：catalog 选择 -->
+    <Modal v-if="showCatalog" title="添加小组件" @close="showCatalog = false">
+      <div class="catalog-list">
+        <button
+          v-for="def in catalog"
+          :key="def.id"
+          class="catalog-item"
+          :disabled="adding"
+          @click="addWidget(def)"
+        >
+          <span class="catalog-name">
+            {{ def.name }}
+            <span class="chip">{{ def.defaultSize }}</span>
+          </span>
+          <span class="muted small">{{ def.description }}</span>
+        </button>
+      </div>
+    </Modal>
+
+    <!-- 参数编辑：按 paramsSchema 自动渲染 -->
+    <Modal
+      v-if="editor"
+      :title="`编辑「${widgetName(editor.instance)}」`"
+      @close="editor = null"
+    >
+      <form @submit.prevent="saveEditor">
+        <label
+          v-for="p in catalogById.get(editor.instance.widgetId)?.paramsSchema ?? []"
+          :key="p.key"
+          class="field"
+        >
+          <span>{{ p.label }}</span>
+          <input
+            v-if="p.type === 'number'"
+            v-model.number="editor.values[p.key]"
+            type="number"
+          />
+          <input
+            v-else-if="p.type === 'date'"
+            v-model="editor.values[p.key]"
+            type="date"
+          />
+          <input
+            v-else-if="p.type === 'url'"
+            v-model="editor.values[p.key]"
+            type="text"
+            inputmode="url"
+            placeholder="http://…"
+          />
+          <input v-else v-model="editor.values[p.key]" type="text" />
+        </label>
+        <div class="form-row">
+          <label class="field">
+            <span>尺寸</span>
+            <div class="segmented">
+              <button
+                v-for="s in sizeCycle"
+                :key="s"
+                type="button"
+                :class="{ active: editor.size === s }"
+                @click="editor.size = s"
+              >
+                {{ s }}
+              </button>
+            </div>
+          </label>
+          <label class="field">
+            <span>启用</span>
+            <button
+              type="button"
+              class="switch"
+              :class="{ on: editor.enabled }"
+              role="switch"
+              :aria-checked="editor.enabled"
+              @click="editor.enabled = !editor.enabled"
+            />
+          </label>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn" @click="editor = null">取消</button>
+          <button type="submit" class="btn btn-primary" :disabled="saving">
+            <span v-if="saving" class="spinner" />
+            保存
+          </button>
+        </div>
+      </form>
+    </Modal>
+
+    <ConfirmDialog
+      v-if="pendingDelete"
+      title="删除小组件"
+      :message="`确定删除「${widgetName(pendingDelete)}」小组件？`"
+      :busy="deleting"
+      @confirm="confirmDelete"
+      @cancel="pendingDelete = null"
+    />
+    <ConfirmDialog
+      v-if="pendingEnableControl"
+      title="开启容器启停"
+      message="开启后，登录面板即可在 Docker 容器卡片上启动/停止/重启容器（经 docker.sock 执行，权限等同宿主机）。确定开启？"
+      confirm-text="开启"
+      @confirm="setControl(true)"
+      @cancel="pendingEnableControl = false"
+    />
+  </section>
+</template>
+
+<style scoped>
+.widget-section {
+  margin-top: 26px;
+}
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.section-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.control-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-2);
+}
+.widget-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  grid-auto-rows: 148px;
+  gap: 14px;
+}
+.widget-cell {
+  position: relative;
+  min-width: 0;
+}
+.widget-cell.size-2-1 {
+  grid-column: span 2;
+}
+.widget-cell.size-2-2 {
+  grid-column: span 2;
+  grid-row: span 2;
+}
+.widget-cell.disabled {
+  opacity: 0.55;
+}
+.widget-cell.dragging {
+  opacity: 0.45;
+}
+.widget-cell.drop-before {
+  box-shadow: -3px 0 0 0 var(--accent);
+  border-radius: var(--radius);
+}
+.widget-cell.drop-after {
+  box-shadow: 3px 0 0 0 var(--accent);
+  border-radius: var(--radius);
+}
+.edit-bar {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  padding: 4px 6px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(12px);
+  z-index: 2;
+}
+.edit-bar .switch {
+  margin: 0 4px;
+}
+.size-btn {
+  font-variant-numeric: tabular-nums;
+  padding: 2px 7px;
+}
+.widget-empty {
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  padding: 22px;
+  text-align: center;
+}
+.catalog-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.catalog-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  text-align: left;
+  padding: 11px 13px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.catalog-item:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+.catalog-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 650;
+  font-size: 14.5px;
+}
+@media (max-width: 1100px) {
+  .widget-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+@media (max-width: 760px) {
+  .widget-grid {
+    grid-template-columns: repeat(2, 1fr);
+    grid-auto-rows: 140px;
+  }
+}
+</style>

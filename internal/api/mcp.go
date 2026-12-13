@@ -226,7 +226,7 @@ func (s *Server) mcpTools() []mcpTool {
 		"wanUrl":  strProp("外网/Tailscale 地址，可空"),
 		"note":    strProp("备注，可空"),
 	}
-	return []mcpTool{
+	tools := []mcpTool{
 		{
 			Name: "list_groups", Description: "列出全部导航分组（含 id、名称、排序）",
 			Schema: objSchema(map[string]any{}),
@@ -576,6 +576,7 @@ func (s *Server) mcpTools() []mcpTool {
 			},
 		},
 	}
+	return append(tools, s.mcpExtraTools()...)
 }
 
 func mergeProps(base, extra map[string]any) map[string]any {

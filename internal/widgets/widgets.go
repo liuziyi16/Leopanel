@@ -1,0 +1,359 @@
+// Package widgets is the pluggable homepage widget system: each widget is
+// a backend data function registered at compile time plus a Vue card on
+// the frontend. The Engine adds per-widget TTL caching, a hard fetch
+// timeout and error fallback ({ok:false,error} instead of HTTP 500), so a
+// dead upstream renders as a dimmed card, never a broken homepage.
+package widgets
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/liuziyi16/leopanel/internal/store"
+)
+
+// ParamSchema declares one configurable parameter; the frontend renders
+// the edit form from it automatically.
+type ParamSchema struct {
+	Key     string `json:"key"`
+	Label   string `json:"label"`
+	Type    string `json:"type"` // text | number | url | date
+	Default any    `json:"default"`
+}
+
+// Widget is one registered widget type. Fetch receives the instance params
+// (already defaulted/coerced by ValidateParams) and returns JSON-able data.
+type Widget struct {
+	ID           string        `json:"id"`
+	Name         string        `json:"name"`
+	Description  string        `json:"description"`
+	RefreshSec   int           `json:"refreshSec"`
+	ParamsSchema []ParamSchema `json:"paramsSchema"`
+	DefaultSize  string        `json:"defaultSize"` // 1x1 | 2x1 | 2x2
+
+	Fetch func(ctx context.Context, deps *Deps, params map[string]any) (any, error) `json:"-"`
+}
+
+// Deps carries everything fetch functions may need. Zero fields get sane
+// defaults in NewEngine; tests inject fakes through here.
+type Deps struct {
+	DockerSocket string
+	Store        *store.Store // may be nil (todo/magpie widgets degrade)
+	HTTPClient   *http.Client // probe client; default skips TLS verify (LAN availability probe only)
+	DialContext  func(ctx context.Context, network, addr string) (net.Conn, error)
+	Now          func() time.Time
+	ProcRoot     string // default /proc
+	SysRoot      string // default /sys
+	DiskPath     string // default: $LEOPANEL_DATA_DIR or /
+}
+
+func (d *Deps) now() time.Time {
+	if d.Now != nil {
+		return d.Now()
+	}
+	return time.Now()
+}
+
+func (d *Deps) httpClient() *http.Client {
+	if d.HTTPClient != nil {
+		return d.HTTPClient
+	}
+	return defaultProbeClient
+}
+
+// Probe widgets only check availability of LAN services, which often use
+// self-signed certs; certificate validity is the certs module's job.
+var defaultProbeClient = &http.Client{
+	Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // availability probe, see above
+		DialContext:     (&net.Dialer{Timeout: 3 * time.Second}).DialContext,
+	},
+	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	},
+}
+
+func (d *Deps) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	if d.DialContext != nil {
+		return d.DialContext(ctx, network, addr)
+	}
+	var dialer net.Dialer
+	return dialer.DialContext(ctx, network, addr)
+}
+
+// Registry is the compile-time widget catalog.
+type Registry struct {
+	byID  map[string]*Widget
+	order []*Widget
+}
+
+func NewRegistry(list ...*Widget) *Registry {
+	r := &Registry{byID: map[string]*Widget{}}
+	for _, w := range list {
+		if w.ParamsSchema == nil {
+			w.ParamsSchema = []ParamSchema{}
+		}
+		if w.RefreshSec <= 0 {
+			w.RefreshSec = 60
+		}
+		if w.DefaultSize == "" {
+			w.DefaultSize = "1x1"
+		}
+		r.byID[w.ID] = w
+		r.order = append(r.order, w)
+	}
+	return r
+}
+
+func (r *Registry) Get(id string) (*Widget, bool) {
+	w, ok := r.byID[id]
+	return w, ok
+}
+
+// Catalog returns widget definitions in registration order (no Fetch).
+func (r *Registry) Catalog() []*Widget { return r.order }
+
+// DefaultRegistry is the built-in widget set.
+func DefaultRegistry() *Registry {
+	return NewRegistry(
+		nasStatusWidget(),
+		dockerContainersWidget(),
+		healthCheckWidget(),
+		deviceOnlineWidget(),
+		countdownWidget(),
+		briefingLinkWidget(),
+		todoSummaryWidget(),
+		magpieUsageWidget(),
+	)
+}
+
+// ValidSize reports whether size is one of the grid sizes.
+func ValidSize(size string) bool {
+	return size == "1x1" || size == "2x1" || size == "2x2"
+}
+
+// ValidateParams applies schema defaults and coerces types, dropping
+// unknown keys. It returns a user-facing error for malformed values.
+func ValidateParams(w *Widget, raw map[string]any) (map[string]any, error) {
+	out := map[string]any{}
+	for _, p := range w.ParamsSchema {
+		v, present := raw[p.Key]
+		if !present || v == nil {
+			v = p.Default
+		}
+		switch p.Type {
+		case "number":
+			n, err := coerceNumber(v)
+			if err != nil {
+				return nil, fmt.Errorf("参数「%s」必须是数字", p.Label)
+			}
+			out[p.Key] = n
+		case "url":
+			s := strings.TrimSpace(fmt.Sprint(v))
+			if s != "" {
+				normalized, err := normalizeProbeURL(s)
+				if err != nil {
+					return nil, fmt.Errorf("参数「%s」不是有效的 http(s) 地址", p.Label)
+				}
+				s = normalized
+			}
+			out[p.Key] = s
+		case "date":
+			s := strings.TrimSpace(fmt.Sprint(v))
+			if s != "" {
+				if _, err := time.Parse("2006-01-02", s); err != nil {
+					return nil, fmt.Errorf("参数「%s」应为 YYYY-MM-DD 日期", p.Label)
+				}
+			}
+			out[p.Key] = s
+		default: // text
+			out[p.Key] = strings.TrimSpace(fmt.Sprint(v))
+		}
+	}
+	return out, nil
+}
+
+func coerceNumber(v any) (any, error) {
+	switch n := v.(type) {
+	case float64:
+		if n == float64(int64(n)) {
+			return int64(n), nil
+		}
+		return n, nil
+	case int64:
+		return n, nil
+	case int:
+		return int64(n), nil
+	case json.Number:
+		return coerceNumberString(n.String())
+	case string:
+		if strings.TrimSpace(n) == "" {
+			return int64(0), nil
+		}
+		return coerceNumberString(strings.TrimSpace(n))
+	default:
+		return nil, fmt.Errorf("not a number: %T", v)
+	}
+}
+
+func coerceNumberString(s string) (any, error) {
+	if i, err := strconv.ParseInt(s, 10, 64); err == nil {
+		return i, nil
+	}
+	return strconv.ParseFloat(s, 64)
+}
+
+// normalizeProbeURL adds http:// when the scheme is missing and requires
+// an http(s) URL with a host.
+func normalizeProbeURL(s string) (string, error) {
+	if !strings.Contains(s, "://") {
+		s = "http://" + s
+	}
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", fmt.Errorf("invalid url %q", s)
+	}
+	return u.String(), nil
+}
+
+// --- param accessors for fetch functions ---
+
+func paramString(params map[string]any, key string) string {
+	if v, ok := params[key]; ok && v != nil {
+		return strings.TrimSpace(fmt.Sprint(v))
+	}
+	return ""
+}
+
+func paramInt(params map[string]any, key string, fallback int) int {
+	switch n := params[key].(type) {
+	case int64:
+		return int(n)
+	case int:
+		return n
+	case float64:
+		return int(n)
+	case string:
+		if i, err := strconv.Atoi(strings.TrimSpace(n)); err == nil {
+			return i
+		}
+	}
+	return fallback
+}
+
+// --- engine: cache + timeout + error envelope ---
+
+// Result is the data envelope returned by GET /api/widgets/data/{id}.
+// Errors are data, not HTTP failures: Ok=false with Error set.
+type Result struct {
+	Ok        bool   `json:"ok"`
+	Error     string `json:"error,omitempty"`
+	FetchedAt string `json:"fetchedAt"`
+	Data      any    `json:"data"`
+}
+
+type cacheEntry struct {
+	result  Result
+	expires time.Time
+}
+
+type Engine struct {
+	registry *Registry
+	deps     *Deps
+	timeout  time.Duration
+
+	mu    sync.Mutex
+	cache map[string]cacheEntry
+}
+
+func NewEngine(deps *Deps) *Engine {
+	return NewEngineWithRegistry(DefaultRegistry(), deps)
+}
+
+func NewEngineWithRegistry(registry *Registry, deps *Deps) *Engine {
+	if deps == nil {
+		deps = &Deps{}
+	}
+	return &Engine{
+		registry: registry,
+		deps:     deps,
+		timeout:  5 * time.Second,
+		cache:    map[string]cacheEntry{},
+	}
+}
+
+func (e *Engine) Catalog() []*Widget { return e.registry.Catalog() }
+
+func (e *Engine) Lookup(id string) (*Widget, bool) { return e.registry.Get(id) }
+
+// Data fetches (or serves from cache) one instance's data. The cache key
+// includes the canonical params, so editing params never serves stale
+// data for the old configuration. force bypasses the cache (manual refresh).
+func (e *Engine) Data(ctx context.Context, inst store.WidgetInstance, force bool) Result {
+	w, ok := e.registry.Get(inst.WidgetID)
+	if !ok {
+		return Result{Ok: false, Error: "未知小组件：" + inst.WidgetID,
+			FetchedAt: e.deps.now().UTC().Format(time.RFC3339)}
+	}
+	params, err := ValidateParams(w, inst.Params)
+	if err != nil {
+		return Result{Ok: false, Error: err.Error(),
+			FetchedAt: e.deps.now().UTC().Format(time.RFC3339)}
+	}
+	key := cacheKey(inst.ID, w.ID, params)
+
+	if !force {
+		e.mu.Lock()
+		if entry, hit := e.cache[key]; hit && e.deps.now().Before(entry.expires) {
+			e.mu.Unlock()
+			return entry.result
+		}
+		e.mu.Unlock()
+	}
+
+	fetchCtx, cancel := context.WithTimeout(ctx, e.timeout)
+	data, fetchErr := w.Fetch(fetchCtx, e.deps, params)
+	cancel()
+
+	now := e.deps.now()
+	result := Result{Ok: fetchErr == nil, FetchedAt: now.UTC().Format(time.RFC3339), Data: data}
+	if fetchErr != nil {
+		result.Error = fetchErr.Error()
+		result.Data = nil
+	}
+	// Errors are cached too (same TTL): a dead upstream should not be
+	// hammered by every homepage poll, and recovery shows within one
+	// refresh interval.
+	e.mu.Lock()
+	e.cache[key] = cacheEntry{result: result, expires: now.Add(time.Duration(w.RefreshSec) * time.Second)}
+	e.mu.Unlock()
+	return result
+}
+
+func cacheKey(instanceID int64, widgetID string, params map[string]any) string {
+	keys := make([]string, 0, len(params))
+	for k := range params {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d|%s", instanceID, widgetID)
+	for _, k := range keys {
+		raw, _ := json.Marshal(params[k])
+		fmt.Fprintf(&b, "|%s=%s", k, raw)
+	}
+	return b.String()
+}

@@ -6,11 +6,12 @@ import HomeView from './components/HomeView.vue'
 import LoginView from './components/LoginView.vue'
 import Logo from './components/Logo.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
+import TodoView from './components/TodoView.vue'
 import { initNetwork } from './composables/useNetwork'
 import { setTheme } from './composables/useTheme'
 import { errorText, toast, toasts } from './composables/useToast'
 
-type View = 'home' | 'console' | 'settings'
+type View = 'home' | 'todo' | 'console' | 'settings'
 
 const phase = ref<'loading' | 'login' | 'app'>('loading')
 const initialized = ref(true)
@@ -65,6 +66,7 @@ async function logout() {
 
 const navItems: { value: View; label: string }[] = [
   { value: 'home', label: '首页' },
+  { value: 'todo', label: '待办' },
   { value: 'console', label: '控制台' },
   { value: 'settings', label: '设置' },
 ]
@@ -103,7 +105,12 @@ const navItems: { value: View; label: string }[] = [
     </header>
 
     <main class="content">
-      <HomeView v-if="view === 'home'" @navigate-console="goConsole" />
+      <HomeView
+        v-if="view === 'home'"
+        @navigate-console="goConsole"
+        @open-todos="view = 'todo'"
+      />
+      <TodoView v-else-if="view === 'todo'" />
       <ConsoleView
         v-else-if="view === 'console'"
         :tab="consoleTab"
@@ -187,13 +194,31 @@ const navItems: { value: View; label: string }[] = [
   padding: 26px 24px 70px;
 }
 @media (max-width: 720px) {
-  .topbar-inner,
+  .topbar-inner {
+    padding: calc(8px + env(safe-area-inset-top)) 14px 8px;
+    gap: 10px;
+  }
   .content {
-    padding-left: 16px;
-    padding-right: 16px;
+    padding: 18px 14px calc(56px + env(safe-area-inset-bottom));
+  }
+  .brand {
+    min-height: 44px;
+    font-size: 15.5px;
+  }
+  .main-nav {
+    flex: 1;
+    max-width: 300px;
   }
   .main-nav button {
-    padding: 5px 12px;
+    flex: 1;
+    padding: 5px 8px;
+    min-height: 40px;
+    font-size: 13.5px;
+  }
+}
+@media (max-width: 380px) {
+  .brand span {
+    display: none;
   }
 }
 </style>

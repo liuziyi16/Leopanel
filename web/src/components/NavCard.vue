@@ -14,6 +14,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   click: [card: Card]
+  move: [card: Card, dir: -1 | 1]
   edit: [card: Card]
   remove: [card: Card]
   dragstart: [card: Card, e: DragEvent]
@@ -52,6 +53,8 @@ const tileStyle = computed(() => ({
       <div v-if="card.note" class="card-note">{{ card.note }}</div>
     </div>
     <div v-if="editMode" class="card-actions" @click.stop>
+      <button class="icon-btn" title="上移" aria-label="上移" @click="emit('move', card, -1)">↑</button>
+      <button class="icon-btn" title="下移" aria-label="下移" @click="emit('move', card, 1)">↓</button>
       <button class="icon-btn" title="编辑" @click="emit('edit', card)">✎</button>
       <button class="icon-btn danger" title="删除" @click="emit('remove', card)">✕</button>
     </div>
@@ -148,5 +151,45 @@ const tileStyle = computed(() => ({
   font-size: 12.5px;
   background: var(--surface-solid);
   border: 1px solid var(--border);
+}
+
+@media (hover: none) {
+  .nav-card:hover {
+    transform: none;
+  }
+}
+@media (max-width: 720px) {
+  .nav-card {
+    padding: 13px 14px;
+    gap: 11px;
+    min-height: 72px;
+  }
+  /* 编辑模式操作按钮移到卡片底部一排，触控目标 40px，不挤卡片名 */
+  .nav-card.editing {
+    padding-bottom: 54px;
+  }
+  .card-actions {
+    top: auto;
+    bottom: 7px;
+    right: 7px;
+    gap: 6px;
+  }
+  .card-actions .icon-btn {
+    width: 40px;
+    height: 40px;
+    font-size: 15px;
+    border-radius: 10px;
+  }
+  .icon-tile {
+    width: 40px;
+    height: 40px;
+    border-radius: 11px;
+  }
+  .icon-tile.emoji {
+    font-size: 23px;
+  }
+  .card-name {
+    font-size: 14.5px;
+  }
 }
 </style>
