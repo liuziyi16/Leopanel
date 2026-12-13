@@ -1,0 +1,409 @@
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref } from 'vue'
+import { api } from '../../api'
+import { errorText, toast } from '../../composables/useToast'
+import type { ManualPort, ManualPortInput, PortsData } from '../../types'
+import ConfirmDialog from '../ConfirmDialog.vue'
+import Modal from '../Modal.vue'
+
+const data = ref<PortsData | null>(null)
+const loading = ref(true)
+const search = ref('')
+const sortAsc = ref(true)
+
+const editor = ref<{ item: ManualPort | null } | null>(null)
+const form = reactive<ManualPortInput>({ name: '', port: 0, proto: 'tcp', note: '' })
+const formError = ref('')
+const saving = ref(false)
+const pendingDelete = ref<ManualPort | null>(null)
+const deleting = ref(false)
+
+async function load() {
+  loading.value = true
+  try {
+    data.value = await api.ports()
+  } catch (e) {
+    toast.error(errorText(e))
+  } finally {
+    loading.value = false
+  }
+}
+onMounted(load)
+
+interface PortRow {
+  key: string
+  container: string
+  image: string
+  state: string
+  hostPort: number | null
+  hostIp: string
+  containerPort: number | null
+  proto: string
+  hostNetwork: boolean
+  conflict: boolean
+}
+
+const rows = computed<PortRow[]>(() => {
+  if (!data.value) return []
+  const conflicts = new Set(data.value.conflicts)
+  const q = search.value.trim().toLowerCase()
+  const out: PortRow[] = []
+  for (const c of data.value.containers) {
+    const isHost = c.networkMode === 'host'
+    if (!c.ports.length) {
+      out.push({
+        key: `${c.name}-none`,
+        container: c.name,
+        image: c.image,
+        state: c.state,
+        hostPort: null,
+        hostIp: '',
+        containerPort: null,
+        proto: '',
+        hostNetwork: isHost,
+        conflict: false,
+      })
+    } else {
+      for (const p of c.ports) {
+        out.push({
+          key: `${c.name}-${p.hostPort}-${p.containerPort}-${p.proto}`,
+          container: c.name,
+          image: c.image,
+          state: c.state,
+          hostPort: p.hostPort,
+          hostIp: p.hostIp,
+          containerPort: p.containerPort,
+          proto: p.proto,
+          hostNetwork: isHost,
+          conflict: conflicts.has(p.hostPort),
+        })
+      }
+    }
+  }
+  const filtered = q
+    ? out.filter(
+        (r) =>
+          r.container.toLowerCase().includes(q) ||
+          r.image.toLowerCase().includes(q) ||
+          String(r.hostPort ?? '').includes(q) ||
+          String(r.containerPort ?? '').includes(q),
+      )
+    : out
+  return filtered.sort((a, b) => {
+    const av = a.hostPort ?? Number.MAX_SAFE_INTEGER
+    const bv = b.hostPort ?? Number.MAX_SAFE_INTEGER
+    return sortAsc.value ? av - bv : bv - av
+  })
+})
+
+const manualRows = computed(() => {
+  if (!data.value) return []
+  const q = search.value.trim().toLowerCase()
+  const conflicts = new Set(data.value.conflicts)
+  return data.value.manual
+    .filter(
+      (m) =>
+        !q ||
+        m.name.toLowerCase().includes(q) ||
+        String(m.port).includes(q) ||
+        m.note.toLowerCase().includes(q),
+    )
+    .map((m) => ({ ...m, conflict: conflicts.has(m.port) }))
+    .sort((a, b) => (sortAsc.value ? a.port - b.port : b.port - a.port))
+})
+
+function stateChip(state: string): string {
+  const s = state.toLowerCase()
+  if (s.includes('running') || s.startsWith('up')) return 'green'
+  if (s.includes('exited') || s.includes('dead')) return 'red'
+  return ''
+}
+
+function openEditor(item: ManualPort | null) {
+  formError.value = ''
+  if (item) Object.assign(form, { name: item.name, port: item.port, proto: item.proto, note: item.note })
+  else Object.assign(form, { name: '', port: 0, proto: 'tcp', note: '' })
+  editor.value = { item }
+}
+
+async function saveManual() {
+  formError.value = ''
+  if (!form.name.trim()) {
+    formError.value = '请填写名称'
+    return
+  }
+  if (!Number.isInteger(form.port) || form.port < 1 || form.port > 65535) {
+    formError.value = '端口需为 1–65535 的整数'
+    return
+  }
+  saving.value = true
+  try {
+    const input: ManualPortInput = {
+      name: form.name.trim(),
+      port: form.port,
+      proto: form.proto,
+      note: form.note.trim(),
+    }
+    if (editor.value?.item) await api.updateManualPort(editor.value.item.id, input)
+    else await api.createManualPort(input)
+    editor.value = null
+    toast.success('已保存')
+    load()
+  } catch (e) {
+    formError.value = errorText(e)
+  } finally {
+    saving.value = false
+  }
+}
+
+async function confirmDelete() {
+  if (!pendingDelete.value) return
+  deleting.value = true
+  try {
+    await api.deleteManualPort(pendingDelete.value.id)
+    pendingDelete.value = null
+    toast.success('已删除')
+    load()
+  } catch (e) {
+    toast.error(errorText(e))
+  } finally {
+    deleting.value = false
+  }
+}
+</script>
+
+<template>
+  <div>
+    <div class="toolbar">
+      <input v-model="search" placeholder="搜索容器 / 镜像 / 端口" class="search-input" />
+      <button class="btn" @click="load">↻ 刷新</button>
+    </div>
+
+    <div v-if="loading" class="empty-state"><span class="spinner" /> 加载中…</div>
+    <template v-else-if="data">
+      <p v-if="!data.dockerAvailable" class="docker-warn">
+        Docker 不可用，容器端口清单无法读取<span v-if="data.dockerError">（{{ data.dockerError }}）</span>。
+        请确认已挂载 docker.sock；下方手动登记不受影响。
+      </p>
+
+      <template v-if="data.dockerAvailable">
+        <div class="table-wrap glass">
+          <table class="data">
+            <thead>
+              <tr>
+                <th>容器</th>
+                <th>镜像</th>
+                <th>状态</th>
+                <th class="sortable" @click="sortAsc = !sortAsc">
+                  宿主机端口 {{ sortAsc ? '↑' : '↓' }}
+                </th>
+                <th>容器端口</th>
+                <th>协议</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in rows" :key="row.key" :class="{ conflict: row.conflict }">
+                <td class="mono cell-name">{{ row.container }}</td>
+                <td class="mono muted cell-image">{{ row.image }}</td>
+                <td><span class="chip" :class="stateChip(row.state)">{{ row.state }}</span></td>
+                <td class="mono" :class="{ 'port-conflict': row.conflict }">
+                  <template v-if="row.hostNetwork">
+                    <span class="chip amber">host 网络</span>
+                  </template>
+                  <template v-else-if="row.hostPort !== null">
+                    <span v-if="row.hostIp && row.hostIp !== '0.0.0.0'" class="faint">
+                      {{ row.hostIp }}:
+                    </span>{{ row.hostPort }}
+                    <span v-if="row.conflict" class="chip red">冲突</span>
+                  </template>
+                  <span v-else class="faint">—</span>
+                </td>
+                <td class="mono">
+                  <template v-if="row.hostNetwork">
+                    <span class="faint small">端口以容器内监听为准</span>
+                  </template>
+                  <template v-else>{{ row.containerPort ?? '—' }}</template>
+                </td>
+                <td class="mono muted">{{ row.proto || '—' }}</td>
+              </tr>
+              <tr v-if="!rows.length">
+                <td colspan="6" class="empty-cell">没有匹配的容器端口</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-if="data.conflicts.length" class="conflict-note">
+          冲突端口（被多个容器/登记占用）：{{ data.conflicts.join('、') }}
+        </p>
+      </template>
+
+      <section class="manual">
+        <div class="manual-head">
+          <h2>手动登记</h2>
+          <span class="faint small">非容器进程的端口，如 DSM 5000/5001</span>
+          <span class="spacer" />
+          <button class="btn btn-sm" @click="openEditor(null)">＋ 登记端口</button>
+        </div>
+        <div class="table-wrap glass">
+          <table class="data">
+            <thead>
+              <tr>
+                <th>名称</th>
+                <th class="sortable" @click="sortAsc = !sortAsc">
+                  端口 {{ sortAsc ? '↑' : '↓' }}
+                </th>
+                <th>协议</th>
+                <th>备注</th>
+                <th class="actions-col">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="m in manualRows" :key="m.id" :class="{ conflict: m.conflict }">
+                <td class="cell-name">{{ m.name }}</td>
+                <td class="mono" :class="{ 'port-conflict': m.conflict }">
+                  {{ m.port }}
+                  <span v-if="m.conflict" class="chip red">冲突</span>
+                </td>
+                <td class="mono muted">{{ m.proto }}</td>
+                <td class="muted">{{ m.note || '—' }}</td>
+                <td class="actions-col">
+                  <button class="icon-btn" title="编辑" @click="openEditor(m)">✎</button>
+                  <button class="icon-btn danger" title="删除" @click="pendingDelete = m">✕</button>
+                </td>
+              </tr>
+              <tr v-if="!manualRows.length">
+                <td colspan="5" class="empty-cell">还没有手动登记的端口</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </template>
+
+    <Modal
+      v-if="editor"
+      :title="editor.item ? '编辑登记' : '登记端口'"
+      @close="editor = null"
+    >
+      <form @submit.prevent="saveManual">
+        <div class="form-row">
+          <label class="field">
+            <span>名称</span>
+            <input v-model="form.name" placeholder="如：DSM" autofocus />
+          </label>
+          <label class="field">
+            <span>端口</span>
+            <input v-model.number="form.port" type="number" min="1" max="65535" placeholder="5000" />
+          </label>
+        </div>
+        <div class="form-row">
+          <label class="field">
+            <span>协议</span>
+            <select v-model="form.proto">
+              <option value="tcp">tcp</option>
+              <option value="udp">udp</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>备注</span>
+            <input v-model="form.note" placeholder="可空" />
+          </label>
+        </div>
+        <p v-if="formError" class="form-error">{{ formError }}</p>
+        <div class="modal-foot">
+          <button type="button" class="btn" @click="editor = null">取消</button>
+          <button type="submit" class="btn btn-primary" :disabled="saving">
+            <span v-if="saving" class="spinner" />
+            保存
+          </button>
+        </div>
+      </form>
+    </Modal>
+
+    <ConfirmDialog
+      v-if="pendingDelete"
+      title="删除登记"
+      :message="`确定删除手动登记「${pendingDelete.name}（${pendingDelete.port}）」？`"
+      :busy="deleting"
+      @confirm="confirmDelete"
+      @cancel="pendingDelete = null"
+    />
+  </div>
+</template>
+
+<style scoped>
+.toolbar {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.search-input {
+  max-width: 360px;
+  border-radius: 999px;
+  background: var(--surface);
+  backdrop-filter: blur(12px);
+}
+.docker-warn {
+  background: rgba(217, 119, 6, 0.1);
+  border: 1px solid rgba(217, 119, 6, 0.35);
+  color: var(--amber);
+  border-radius: var(--radius-sm);
+  padding: 11px 15px;
+  font-size: 13.5px;
+  margin: 0 0 16px;
+}
+th.sortable {
+  cursor: pointer;
+  user-select: none;
+}
+th.sortable:hover {
+  color: var(--text);
+}
+.cell-name {
+  font-weight: 600;
+}
+.cell-image {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+tr.conflict td {
+  background: rgba(220, 38, 38, 0.05);
+}
+.port-conflict {
+  color: var(--red);
+  font-weight: 700;
+}
+.empty-cell {
+  text-align: center;
+  color: var(--text-3);
+  padding: 26px 14px !important;
+}
+.conflict-note {
+  color: var(--red);
+  font-size: 13px;
+  margin: 10px 2px 0;
+}
+.manual {
+  margin-top: 32px;
+}
+.manual-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+.manual-head h2 {
+  font-size: 16px;
+  margin: 0;
+}
+.spacer {
+  flex: 1;
+}
+.actions-col {
+  text-align: right;
+  white-space: nowrap;
+}
+</style>

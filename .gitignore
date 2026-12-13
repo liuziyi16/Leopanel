@@ -1,0 +1,19 @@
+# 构建产物
+/leopanel
+/data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# 前端
+web/node_modules/
+# vite 构建产物（Dockerfile/Makefile 构建时生成）；保留占位 index.html 以便未构建前端时 go build 可通过
+internal/webui/dist/*
+!internal/webui/dist/index.html
+
+# 环境与编辑器
+.env
+.DS_Store
+.idea/
+.vscode/

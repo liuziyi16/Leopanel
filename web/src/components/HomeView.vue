@@ -1,0 +1,567 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { api } from '../api'
+import { useClock } from '../composables/useClock'
+import { useNetwork } from '../composables/useNetwork'
+import { errorText, toast } from '../composables/useToast'
+import type { Card, CardInput, Group } from '../types'
+import { normalizeUrl } from '../utils'
+import AlertsBar from './AlertsBar.vue'
+import CardEditor from './CardEditor.vue'
+import ConfirmDialog from './ConfirmDialog.vue'
+import GroupSection from './GroupSection.vue'
+import Modal from './Modal.vue'
+import NavCard from './NavCard.vue'
+import WeatherCapsule from './WeatherCapsule.vue'
+
+const emit = defineEmits<{ navigateConsole: [tab: 'certs' | 'github'] }>()
+
+const { greeting, dateText, timeText } = useClock()
+const { effective: networkMode, detected, isManual, setNetworkMode } = useNetwork()
+
+const groups = ref<Group[]>([])
+const cards = ref<Card[]>([])
+const loading = ref(true)
+const loadError = ref('')
+const search = ref('')
+const editMode = ref(false)
+
+const searching = computed(() => search.value.trim().length > 0)
+
+async function load() {
+  loading.value = true
+  loadError.value = ''
+  try {
+    const [g, c] = await Promise.all([api.listGroups(), api.listCards()])
+    groups.value = [...g].sort((a, b) => a.sort - b.sort)
+    cards.value = c
+  } catch (e) {
+    loadError.value = errorText(e)
+  } finally {
+    loading.value = false
+  }
+}
+onMounted(load)
+
+function cardsOf(groupId: number): Card[] {
+  const q = search.value.trim().toLowerCase()
+  return cards.value
+    .filter((c) => c.groupId === groupId)
+    .filter(
+      (c) =>
+        !q ||
+        c.name.toLowerCase().includes(q) ||
+        c.note.toLowerCase().includes(q),
+    )
+    .sort((a, b) => a.sort - b.sort)
+}
+
+const visibleGroups = computed(() =>
+  searching.value ? groups.value.filter((g) => cardsOf(g.id).length > 0) : groups.value,
+)
+
+function cardUrl(card: Card): string {
+  const primary = networkMode.value === 'lan' ? card.lanUrl : card.wanUrl
+  const fallback = networkMode.value === 'lan' ? card.wanUrl : card.lanUrl
+  return normalizeUrl(primary || fallback)
+}
+
+function openCard(card: Card) {
+  if (editMode.value) {
+    openCardEditor(card)
+    return
+  }
+  const url = cardUrl(card)
+  if (!url) {
+    toast.info(`「${card.name}」还没有填地址，开启编辑模式补一下`)
+    return
+  }
+  window.open(url, '_blank', 'noopener')
+}
+
+function onSearchEnter() {
+  for (const g of groups.value) {
+    const first = cardsOf(g.id)[0]
+    if (first) {
+      const url = cardUrl(first)
+      if (url) window.open(url, '_blank', 'noopener')
+      return
+    }
+  }
+}
+
+/* ---------- 卡片 / 分组 CRUD ---------- */
+const cardEditor = ref<{ card: Card | null; groupId: number | null } | null>(null)
+const groupEditor = ref<{ group: Group | null; name: string } | null>(null)
+const pendingDelete = ref<
+  { type: 'card'; card: Card } | { type: 'group'; group: Group } | null
+>(null)
+const deleting = ref(false)
+
+function openCardEditor(card: Card | null, groupId: number | null = null) {
+  cardEditor.value = { card, groupId }
+}
+
+async function saveCard(input: CardInput, id: number | null) {
+  try {
+    if (id === null) {
+      const created = await api.createCard(input)
+      cards.value.push(created)
+      toast.success('卡片已添加')
+    } else {
+      const updated = await api.updateCard(id, input)
+      const idx = cards.value.findIndex((c) => c.id === id)
+      if (idx >= 0) cards.value[idx] = updated
+      toast.success('已保存')
+    }
+    cardEditor.value = null
+  } catch (e) {
+    toast.error(errorText(e))
+  }
+}
+
+async function saveGroup() {
+  const ed = groupEditor.value
+  if (!ed || !ed.name.trim()) return
+  try {
+    if (ed.group) {
+      const updated = await api.updateGroup(ed.group.id, ed.name.trim())
+      const idx = groups.value.findIndex((g) => g.id === updated.id)
+      if (idx >= 0) groups.value[idx] = updated
+    } else {
+      const created = await api.createGroup(ed.name.trim())
+      groups.value.push(created)
+    }
+    groupEditor.value = null
+  } catch (e) {
+    toast.error(errorText(e))
+  }
+}
+
+async function confirmDelete() {
+  const target = pendingDelete.value
+  if (!target) return
+  deleting.value = true
+  try {
+    if (target.type === 'card') {
+      await api.deleteCard(target.card.id)
+      cards.value = cards.value.filter((c) => c.id !== target.card.id)
+    } else {
+      await api.deleteGroup(target.group.id)
+      groups.value = groups.value.filter((g) => g.id !== target.group.id)
+      cards.value = cards.value.filter((c) => c.groupId !== target.group.id)
+    }
+    pendingDelete.value = null
+    toast.success('已删除')
+  } catch (e) {
+    toast.error(errorText(e))
+  } finally {
+    deleting.value = false
+  }
+}
+
+/* ---------- 拖拽排序（原生 HTML5 DnD，桌面优先） ---------- */
+const dragCardId = ref<number | null>(null)
+const dropCard = ref<{ id: number; pos: 'before' | 'after' } | null>(null)
+const dropAppendGroupId = ref<number | null>(null)
+const dragGroupId = ref<number | null>(null)
+const dropGroup = ref<{ id: number; pos: 'before' | 'after' } | null>(null)
+
+const canDrag = computed(() => editMode.value && !searching.value)
+
+function clearDrag() {
+  dragCardId.value = null
+  dropCard.value = null
+  dropAppendGroupId.value = null
+  dragGroupId.value = null
+  dropGroup.value = null
+}
+
+function onCardDragStart(card: Card, e: DragEvent) {
+  dragCardId.value = card.id
+  e.dataTransfer?.setData('text/plain', `card:${card.id}`)
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
+}
+
+function onCardDragOver(card: Card, e: DragEvent) {
+  if (dragCardId.value === null || dragCardId.value === card.id) return
+  e.preventDefault()
+  e.stopPropagation()
+  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+  const pos = e.clientX < rect.left + rect.width / 2 ? 'before' : 'after'
+  dropCard.value = { id: card.id, pos }
+  dropAppendGroupId.value = null
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+}
+
+async function onCardDrop(card: Card, e: DragEvent) {
+  e.preventDefault()
+  e.stopPropagation()
+  const draggedId = dragCardId.value
+  const pos = dropCard.value?.id === card.id ? dropCard.value.pos : 'before'
+  clearDrag()
+  if (draggedId === null || draggedId === card.id) return
+  await moveCard(draggedId, card.groupId, card.id, pos)
+}
+
+function onGroupDragStart(group: Group, e: DragEvent) {
+  dragGroupId.value = group.id
+  e.dataTransfer?.setData('text/plain', `group:${group.id}`)
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
+}
+
+function onSectionDragOver(group: Group, e: DragEvent) {
+  if (dragCardId.value !== null) {
+    // 拖卡片到分组空白区 = 落到组尾
+    e.preventDefault()
+    dropAppendGroupId.value = group.id
+    dropCard.value = null
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+  } else if (dragGroupId.value !== null && dragGroupId.value !== group.id) {
+    e.preventDefault()
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    const pos = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+    dropGroup.value = { id: group.id, pos }
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+  }
+}
+
+async function onSectionDrop(group: Group, e: DragEvent) {
+  e.preventDefault()
+  if (dragCardId.value !== null) {
+    const draggedId = dragCardId.value
+    clearDrag()
+    await moveCard(draggedId, group.id, null, 'after')
+  } else if (dragGroupId.value !== null) {
+    const draggedId = dragGroupId.value
+    const pos = dropGroup.value?.id === group.id ? dropGroup.value.pos : 'before'
+    clearDrag()
+    if (draggedId !== group.id) await moveGroup(draggedId, group.id, pos)
+  }
+}
+
+/** 把卡片移到目标分组的锚点卡片前/后（anchorId=null 表示组尾），乐观更新后持久化 */
+async function moveCard(
+  draggedId: number,
+  targetGroupId: number,
+  anchorId: number | null,
+  pos: 'before' | 'after',
+) {
+  const dragged = cards.value.find((c) => c.id === draggedId)
+  if (!dragged) return
+  const sourceGroupId = dragged.groupId
+  const targetList = cards.value
+    .filter((c) => c.groupId === targetGroupId && c.id !== draggedId)
+    .sort((a, b) => a.sort - b.sort)
+  let insertAt = targetList.length
+  if (anchorId !== null) {
+    const idx = targetList.findIndex((c) => c.id === anchorId)
+    if (idx >= 0) insertAt = pos === 'before' ? idx : idx + 1
+  }
+  targetList.splice(insertAt, 0, dragged)
+  dragged.groupId = targetGroupId
+  targetList.forEach((c, i) => (c.sort = i))
+  if (sourceGroupId !== targetGroupId) {
+    cards.value
+      .filter((c) => c.groupId === sourceGroupId)
+      .sort((a, b) => a.sort - b.sort)
+      .forEach((c, i) => (c.sort = i))
+  }
+  try {
+    await api.reorderCards(
+      targetGroupId,
+      targetList.map((c) => c.id),
+    )
+  } catch (e) {
+    toast.error(`排序保存失败：${errorText(e)}`)
+    load()
+  }
+}
+
+async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'after') {
+  const list = [...groups.value]
+  const from = list.findIndex((g) => g.id === draggedId)
+  if (from < 0) return
+  const [moved] = list.splice(from, 1)
+  let insertAt = list.findIndex((g) => g.id === anchorId)
+  if (insertAt < 0) insertAt = list.length
+  else if (pos === 'after') insertAt += 1
+  list.splice(insertAt, 0, moved)
+  list.forEach((g, i) => (g.sort = i))
+  groups.value = list
+  try {
+    await api.reorderGroups(list.map((g) => g.id))
+  } catch (e) {
+    toast.error(`排序保存失败：${errorText(e)}`)
+    load()
+  }
+}
+</script>
+
+<template>
+  <div class="home">
+    <div class="hero">
+      <div class="hero-text">
+        <h1>{{ greeting }}</h1>
+        <p class="muted">
+          {{ dateText }} · <span class="clock">{{ timeText }}</span>
+        </p>
+      </div>
+      <WeatherCapsule />
+    </div>
+
+    <AlertsBar @navigate="emit('navigateConsole', $event)" />
+
+    <div class="toolbar">
+      <div class="search-box">
+        <span class="search-icon" aria-hidden="true">⌕</span>
+        <input
+          v-model="search"
+          placeholder="搜索卡片，回车打开第一个匹配"
+          @keydown.enter="onSearchEnter"
+        />
+        <button v-if="search" class="icon-btn" aria-label="清空搜索" @click="search = ''">
+          ✕
+        </button>
+      </div>
+      <div class="toolbar-right">
+        <div class="segmented" role="group" aria-label="网络模式">
+          <button :class="{ active: networkMode === 'lan' }" @click="setNetworkMode('lan')">
+            内网
+          </button>
+          <button :class="{ active: networkMode === 'wan' }" @click="setNetworkMode('wan')">
+            外网
+          </button>
+        </div>
+        <button
+          v-if="isManual"
+          class="btn btn-ghost btn-sm"
+          :title="`当前手动选择，自动检测为${detected === 'wan' ? '外网' : '内网'}`"
+          @click="setNetworkMode(null)"
+        >
+          跟随自动
+        </button>
+        <button
+          class="btn"
+          :class="{ 'btn-primary': editMode }"
+          @click="editMode = !editMode"
+        >
+          {{ editMode ? '完成' : '编辑' }}
+        </button>
+      </div>
+    </div>
+    <p v-if="editMode" class="edit-hint faint small">
+      编辑模式：拖拽卡片排序（可跨组），拖分组标题旁的 ⠿ 排分组；点击卡片编辑。
+    </p>
+
+    <!-- 预留：服务四格卡 / 小组件区（MVP+ / 二期），本期不渲染假数据 -->
+    <div class="widget-slot" aria-hidden="true" />
+
+    <div v-if="loading" class="empty-state"><span class="spinner" /> 加载中…</div>
+    <div v-else-if="loadError" class="empty-state">
+      加载失败：{{ loadError }}
+      <div style="margin-top: 12px"><button class="btn" @click="load">重试</button></div>
+    </div>
+    <template v-else>
+      <div v-if="searching && visibleGroups.length === 0" class="empty-state">
+        没有匹配「{{ search }}」的卡片
+      </div>
+
+      <GroupSection
+        v-for="group in visibleGroups"
+        :key="group.id"
+        :group="group"
+        :edit-mode="editMode"
+        :drop-append="dropAppendGroupId === group.id && dragCardId !== null"
+        :group-drop="dropGroup?.id === group.id ? dropGroup.pos : null"
+        :group-dragging="dragGroupId === group.id"
+        @add-card="openCardEditor(null, $event.id)"
+        @rename="groupEditor = { group: $event, name: $event.name }"
+        @remove="pendingDelete = { type: 'group', group: $event }"
+        @group-dragstart="onGroupDragStart"
+        @section-dragover="onSectionDragOver"
+        @section-drop="onSectionDrop"
+        @group-dragend="clearDrag"
+      >
+        <div v-if="cardsOf(group.id).length" class="card-grid">
+          <NavCard
+            v-for="card in cardsOf(group.id)"
+            :key="card.id"
+            :card="card"
+            :edit-mode="editMode"
+            :draggable="canDrag"
+            :dragging="dragCardId === card.id"
+            :drop-before="dropCard?.id === card.id && dropCard.pos === 'before'"
+            :drop-after="dropCard?.id === card.id && dropCard.pos === 'after'"
+            @click="openCard"
+            @edit="openCardEditor($event)"
+            @remove="pendingDelete = { type: 'card', card: $event }"
+            @dragstart="onCardDragStart"
+            @dragover="onCardDragOver"
+            @drop="onCardDrop"
+            @dragend="clearDrag"
+          />
+        </div>
+        <div v-else class="group-empty faint small">
+          <template v-if="editMode">
+            这个分组还没有卡片，
+            <a href="#" @click.prevent="openCardEditor(null, group.id)">添加一张</a>
+          </template>
+          <template v-else>这个分组还没有卡片，点右上角「编辑」添加</template>
+        </div>
+      </GroupSection>
+
+      <div v-if="editMode" class="add-group-row">
+        <button class="btn" @click="groupEditor = { group: null, name: '' }">＋ 新建分组</button>
+        <button
+          v-if="groups.length"
+          class="btn"
+          @click="openCardEditor(null, groups[0].id)"
+        >
+          ＋ 新建卡片
+        </button>
+      </div>
+      <div v-if="!groups.length && !editMode" class="empty-state">
+        还没有分组，点右上角「编辑」开始添加
+      </div>
+    </template>
+
+    <CardEditor
+      v-if="cardEditor"
+      :card="cardEditor.card"
+      :groups="groups"
+      :default-group-id="cardEditor.groupId"
+      @save="saveCard"
+      @close="cardEditor = null"
+    />
+
+    <Modal
+      v-if="groupEditor"
+      :title="groupEditor.group ? '重命名分组' : '新建分组'"
+      @close="groupEditor = null"
+    >
+      <form @submit.prevent="saveGroup">
+        <label class="field">
+          <span>分组名称</span>
+          <input v-model="groupEditor.name" placeholder="如：常用服务" autofocus />
+        </label>
+        <div class="modal-foot">
+          <button type="button" class="btn" @click="groupEditor = null">取消</button>
+          <button type="submit" class="btn btn-primary" :disabled="!groupEditor.name.trim()">
+            保存
+          </button>
+        </div>
+      </form>
+    </Modal>
+
+    <ConfirmDialog
+      v-if="pendingDelete"
+      :title="pendingDelete.type === 'card' ? '删除卡片' : '删除分组'"
+      :message="
+        pendingDelete.type === 'card'
+          ? `确定删除卡片「${pendingDelete.card.name}」？`
+          : `确定删除分组「${pendingDelete.group.name}」？分组内的卡片会一并删除。`
+      "
+      :busy="deleting"
+      @confirm="confirmDelete"
+      @cancel="pendingDelete = null"
+    />
+  </div>
+</template>
+
+<style scoped>
+.hero {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  margin-top: 10px;
+}
+.hero-text h1 {
+  margin: 0;
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+.hero-text p {
+  margin: 4px 0 0;
+  font-size: 14.5px;
+}
+.clock {
+  font-variant-numeric: tabular-nums;
+}
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 22px;
+  flex-wrap: wrap;
+}
+.search-box {
+  flex: 1;
+  min-width: 240px;
+  max-width: 460px;
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.search-box input {
+  padding-left: 36px;
+  padding-right: 34px;
+  border-radius: 999px;
+  background: var(--surface);
+  backdrop-filter: blur(12px);
+  height: 40px;
+}
+.search-icon {
+  position: absolute;
+  left: 14px;
+  color: var(--text-3);
+  font-size: 17px;
+  pointer-events: none;
+}
+.search-box .icon-btn {
+  position: absolute;
+  right: 6px;
+}
+.toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+.edit-hint {
+  margin: 10px 2px 0;
+}
+.widget-slot {
+  /* MVP+ 服务集成四格卡 / 二期小组件区预留位 */
+  display: none;
+}
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(228px, 1fr));
+  gap: 14px;
+}
+.group-empty {
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  padding: 20px;
+  text-align: center;
+}
+.add-group-row {
+  display: flex;
+  gap: 10px;
+  margin-top: 34px;
+}
+@media (max-width: 720px) {
+  .hero-text h1 {
+    font-size: 24px;
+  }
+  .card-grid {
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  }
+  .toolbar-right {
+    margin-left: 0;
+  }
+}
+</style>

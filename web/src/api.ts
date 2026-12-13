@@ -1,0 +1,136 @@
+import type {
+  Alerts,
+  AuthStatus,
+  Card,
+  CardInput,
+  Cert,
+  GithubRepo,
+  Group,
+  ManualPort,
+  ManualPortInput,
+  NetworkInfo,
+  PortsData,
+  Settings,
+  SettingsInput,
+  TrendingRepo,
+  WeatherResponse,
+} from './types'
+
+export class ApiError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+let unauthorizedHandler: (() => void) | null = null
+
+/** App 注册：非 auth 接口返回 401 时跳回登录页 */
+export function setUnauthorizedHandler(fn: () => void) {
+  unauthorizedHandler = fn
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch(path, {
+      credentials: 'same-origin',
+      headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,
+      ...init,
+    })
+  } catch {
+    throw new ApiError(0, '网络请求失败，请检查连接')
+  }
+  const text = await res.text()
+  let data: unknown = null
+  if (text) {
+    try {
+      data = JSON.parse(text)
+    } catch {
+      data = null
+    }
+  }
+  if (!res.ok) {
+    if (res.status === 401 && !path.startsWith('/api/auth/')) {
+      unauthorizedHandler?.()
+    }
+    const msg =
+      data && typeof data === 'object' && 'error' in data
+        ? String((data as { error: unknown }).error)
+        : `请求失败（${res.status}）`
+    throw new ApiError(res.status, msg)
+  }
+  return data as T
+}
+
+function post<T>(path: string, body?: unknown): Promise<T> {
+  return request<T>(path, {
+    method: 'POST',
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+}
+
+function put<T>(path: string, body: unknown): Promise<T> {
+  return request<T>(path, { method: 'PUT', body: JSON.stringify(body) })
+}
+
+function del<T>(path: string): Promise<T> {
+  return request<T>(path, { method: 'DELETE' })
+}
+
+export const api = {
+  // auth
+  authStatus: () => request<AuthStatus>('/api/auth/status'),
+  setup: (password: string) => post<{ ok: boolean }>('/api/auth/setup', { password }),
+  login: (password: string) => post<{ ok: boolean }>('/api/auth/login', { password }),
+  logout: () => post<{ ok: boolean }>('/api/auth/logout'),
+  changePassword: (oldPassword: string, newPassword: string) =>
+    post<{ ok: boolean }>('/api/auth/password', { oldPassword, newPassword }),
+
+  network: () => request<NetworkInfo>('/api/network'),
+
+  // groups / cards
+  listGroups: () => request<Group[]>('/api/groups'),
+  createGroup: (name: string) => post<Group>('/api/groups', { name }),
+  updateGroup: (id: number, name: string) => put<Group>(`/api/groups/${id}`, { name }),
+  deleteGroup: (id: number) => del<{ ok: boolean }>(`/api/groups/${id}`),
+  reorderGroups: (ids: number[]) => post<{ ok: boolean }>('/api/groups/reorder', { ids }),
+
+  listCards: () => request<Card[]>('/api/cards'),
+  createCard: (input: CardInput) => post<Card>('/api/cards', input),
+  updateCard: (id: number, input: CardInput) => put<Card>(`/api/cards/${id}`, input),
+  deleteCard: (id: number) => del<{ ok: boolean }>(`/api/cards/${id}`),
+  reorderCards: (groupId: number, ids: number[]) =>
+    post<{ ok: boolean }>('/api/cards/reorder', { groupId, ids }),
+
+  // settings / weather / alerts
+  getSettings: () => request<Settings>('/api/settings'),
+  putSettings: (input: SettingsInput) => put<Settings>('/api/settings', input),
+  weather: () => request<WeatherResponse>('/api/weather'),
+  alerts: () => request<Alerts>('/api/alerts'),
+
+  // certs
+  listCerts: () => request<Cert[]>('/api/certs'),
+  createCert: (domain: string, label: string, port?: number) =>
+    post<Cert>('/api/certs', { domain, label, port }),
+  deleteCert: (id: number) => del<{ ok: boolean }>(`/api/certs/${id}`),
+  checkCert: (id: number) => post<Cert>(`/api/certs/${id}/check`),
+
+  // github
+  listRepos: () => request<GithubRepo[]>('/api/github/repos'),
+  createRepo: (fullName: string) => post<GithubRepo>('/api/github/repos', { fullName }),
+  deleteRepo: (id: number) => del<{ ok: boolean }>(`/api/github/repos/${id}`),
+  setRepoEnabled: (id: number, enabled: boolean) =>
+    put<GithubRepo>(`/api/github/repos/${id}`, { enabled }),
+  refreshGithub: () => post<{ ok: boolean }>('/api/github/refresh'),
+  seenGithub: () => post<{ ok: boolean }>('/api/github/seen'),
+  trending: () => request<TrendingRepo[]>('/api/github/trending'),
+
+  // ports
+  ports: () => request<PortsData>('/api/ports'),
+  createManualPort: (input: ManualPortInput) => post<ManualPort>('/api/ports/manual', input),
+  updateManualPort: (id: number, input: ManualPortInput) =>
+    put<ManualPort>(`/api/ports/manual/${id}`, input),
+  deleteManualPort: (id: number) => del<{ ok: boolean }>(`/api/ports/manual/${id}`),
+}

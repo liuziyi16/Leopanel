@@ -1,0 +1,371 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { api } from '../../api'
+import { errorText, toast } from '../../composables/useToast'
+import type { GithubRepo, TrendingRepo } from '../../types'
+import { formatDate, formatStars, relativeTime } from '../../utils'
+import ConfirmDialog from '../ConfirmDialog.vue'
+
+const repos = ref<GithubRepo[]>([])
+const trending = ref<TrendingRepo[]>([])
+const loading = ref(true)
+const refreshing = ref(false)
+const adding = ref(false)
+const newRepo = ref('')
+const expanded = ref<Set<number>>(new Set())
+const expandedBody = ref<Set<string>>(new Set())
+const pendingDelete = ref<GithubRepo | null>(null)
+const deleting = ref(false)
+const addingTrending = ref<string | null>(null)
+
+const monitored = computed(() => new Set(repos.value.map((r) => r.fullName.toLowerCase())))
+
+async function load() {
+  loading.value = true
+  try {
+    const [r, t] = await Promise.all([api.listRepos(), api.trending().catch(() => [])])
+    repos.value = r
+    trending.value = t
+  } catch (e) {
+    toast.error(errorText(e))
+  } finally {
+    loading.value = false
+  }
+  // 方案口径：进页清零新版标记（本次视图仍能看到红点，下次进入清掉）
+  api.seenGithub().catch(() => {})
+}
+onMounted(load)
+
+async function refreshAll() {
+  refreshing.value = true
+  try {
+    await api.refreshGithub()
+    repos.value = await api.listRepos()
+    toast.success('已刷新')
+  } catch (e) {
+    toast.error(errorText(e))
+  } finally {
+    refreshing.value = false
+  }
+}
+
+async function addRepo(fullName: string) {
+  const name = fullName.trim()
+  if (!/^[\w.-]+\/[\w.-]+$/.test(name)) {
+    toast.info('格式应为 owner/repo，如 vuejs/core')
+    return
+  }
+  adding.value = true
+  try {
+    const repo = await api.createRepo(name)
+    repos.value.push(repo)
+    newRepo.value = ''
+    toast.success(`已加入监控 ${repo.fullName}`)
+  } catch (e) {
+    toast.error(errorText(e))
+  } finally {
+    adding.value = false
+  }
+}
+
+async function addTrending(t: TrendingRepo) {
+  addingTrending.value = t.fullName
+  try {
+    const repo = await api.createRepo(t.fullName)
+    repos.value.push(repo)
+    toast.success(`已加入监控 ${repo.fullName}`)
+  } catch (e) {
+    toast.error(errorText(e))
+  } finally {
+    addingTrending.value = null
+  }
+}
+
+async function toggleEnabled(repo: GithubRepo) {
+  const next = !repo.enabled
+  repo.enabled = next
+  try {
+    await api.setRepoEnabled(repo.id, next)
+  } catch (e) {
+    repo.enabled = !next
+    toast.error(errorText(e))
+  }
+}
+
+async function confirmDelete() {
+  if (!pendingDelete.value) return
+  deleting.value = true
+  try {
+    await api.deleteRepo(pendingDelete.value.id)
+    repos.value = repos.value.filter((r) => r.id !== pendingDelete.value?.id)
+    pendingDelete.value = null
+    toast.success('已移除')
+  } catch (e) {
+    toast.error(errorText(e))
+  } finally {
+    deleting.value = false
+  }
+}
+
+function toggleExpanded(id: number) {
+  const s = new Set(expanded.value)
+  if (s.has(id)) s.delete(id)
+  else s.add(id)
+  expanded.value = s
+}
+
+function toggleBody(key: string) {
+  const s = new Set(expandedBody.value)
+  if (s.has(key)) s.delete(key)
+  else s.add(key)
+  expandedBody.value = s
+}
+</script>
+
+<template>
+  <div>
+    <form class="add-bar glass" @submit.prevent="addRepo(newRepo)">
+      <input v-model="newRepo" placeholder="添加仓库，格式 owner/repo，如 vuejs/core" class="grow mono" />
+      <button type="submit" class="btn btn-primary" :disabled="adding">
+        <span v-if="adding" class="spinner" />
+        加入监控
+      </button>
+      <button type="button" class="btn" :disabled="refreshing" @click="refreshAll">
+        <span v-if="refreshing" class="spinner" />
+        全部刷新
+      </button>
+    </form>
+
+    <div v-if="loading" class="empty-state"><span class="spinner" /> 加载中…</div>
+    <div v-else-if="!repos.length" class="empty-state">还没有监控的仓库</div>
+    <div v-else class="repo-list">
+      <article
+        v-for="repo in repos"
+        :key="repo.id"
+        class="repo-card glass"
+        :class="{ disabled: !repo.enabled }"
+      >
+        <div class="repo-head" @click="toggleExpanded(repo.id)">
+          <span v-if="repo.isNew" class="new-dot" title="有新版本" />
+          <span class="repo-name mono">{{ repo.fullName }}</span>
+          <span v-if="repo.latestTag" class="chip green">{{ repo.latestTag }}</span>
+          <span v-if="repo.latestAt" class="faint small">
+            {{ formatDate(repo.latestAt) }} · {{ relativeTime(repo.latestAt) }}
+          </span>
+          <span class="spacer" />
+          <button
+            class="switch"
+            :class="{ on: repo.enabled }"
+            :title="repo.enabled ? '已启用轮询，点击停用' : '已停用，点击启用'"
+            @click.stop="toggleEnabled(repo)"
+          />
+          <button class="icon-btn danger" title="移除" @click.stop="pendingDelete = repo">
+            ✕
+          </button>
+          <span class="chevron" :class="{ open: expanded.has(repo.id) }">▾</span>
+        </div>
+        <p v-if="repo.lastError" class="repo-error">拉取失败：{{ repo.lastError }}</p>
+
+        <div v-if="expanded.has(repo.id)" class="releases">
+          <div v-if="!repo.releases.length" class="faint small">暂无 Release 记录</div>
+          <div v-for="rel in repo.releases" :key="rel.tag" class="release">
+            <div class="release-head">
+              <a :href="rel.url" target="_blank" rel="noopener" class="mono rel-tag">
+                {{ rel.tag }}
+              </a>
+              <span v-if="rel.prerelease" class="chip amber">预发布</span>
+              <span v-if="rel.name && rel.name !== rel.tag" class="rel-name">{{ rel.name }}</span>
+              <span class="spacer" />
+              <span class="faint small">
+                {{ formatDate(rel.publishedAt) }} · {{ relativeTime(rel.publishedAt) }}
+              </span>
+              <a :href="rel.url" target="_blank" rel="noopener" class="small">查看 ↗</a>
+            </div>
+            <template v-if="rel.body">
+              <button class="btn btn-ghost btn-sm body-toggle" @click="toggleBody(repo.id + rel.tag)">
+                {{ expandedBody.has(repo.id + rel.tag) ? '收起说明' : '展开说明' }}
+              </button>
+              <pre v-if="expandedBody.has(repo.id + rel.tag)" class="release-body">{{ rel.body }}</pre>
+            </template>
+          </div>
+        </div>
+      </article>
+    </div>
+
+    <section v-if="trending.length" class="trending">
+      <h2>热门发现</h2>
+      <p class="faint small trending-sub">近期高热仓库，一键加入监控</p>
+      <div class="trending-grid">
+        <article v-for="t in trending" :key="t.fullName" class="trending-card glass">
+          <div class="trending-head">
+            <a :href="t.url" target="_blank" rel="noopener" class="mono trending-name">
+              {{ t.fullName }}
+            </a>
+            <span class="chip">★ {{ formatStars(t.stars) }}</span>
+            <span v-if="t.language" class="chip">{{ t.language }}</span>
+          </div>
+          <p class="trending-desc muted small">{{ t.description || '（无简介）' }}</p>
+          <button
+            class="btn btn-sm"
+            :disabled="monitored.has(t.fullName.toLowerCase()) || addingTrending === t.fullName"
+            @click="addTrending(t)"
+          >
+            <span v-if="addingTrending === t.fullName" class="spinner" />
+            {{ monitored.has(t.fullName.toLowerCase()) ? '已在监控' : '加入监控' }}
+          </button>
+        </article>
+      </div>
+    </section>
+
+    <ConfirmDialog
+      v-if="pendingDelete"
+      title="移除仓库监控"
+      :message="`确定不再监控 ${pendingDelete.fullName} 的发布？`"
+      confirm-text="移除"
+      :busy="deleting"
+      @confirm="confirmDelete"
+      @cancel="pendingDelete = null"
+    />
+  </div>
+</template>
+
+<style scoped>
+.add-bar {
+  display: flex;
+  gap: 10px;
+  padding: 14px;
+  margin-bottom: 18px;
+  flex-wrap: wrap;
+}
+.add-bar .grow {
+  flex: 1;
+  min-width: 240px;
+}
+.repo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.repo-card {
+  padding: 13px 16px;
+}
+.repo-card.disabled {
+  opacity: 0.55;
+}
+.repo-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  flex-wrap: wrap;
+}
+.new-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--red);
+  flex: none;
+}
+.repo-name {
+  font-weight: 650;
+  font-size: 15px;
+}
+.spacer {
+  flex: 1;
+}
+.chevron {
+  color: var(--text-3);
+  transition: transform 0.18s ease;
+}
+.chevron.open {
+  transform: rotate(180deg);
+}
+.repo-error {
+  margin: 10px 0 0;
+  color: var(--red);
+  font-size: 13px;
+}
+.releases {
+  margin-top: 12px;
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
+.release {
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border);
+}
+.release:last-child {
+  border-bottom: none;
+}
+.release-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.rel-tag {
+  font-weight: 650;
+  color: var(--text);
+}
+.rel-name {
+  color: var(--text-2);
+  font-size: 13.5px;
+}
+.body-toggle {
+  margin-top: 4px;
+  padding-left: 0;
+}
+.release-body {
+  margin: 8px 0 2px;
+  padding: 12px 14px;
+  background: var(--chip-bg);
+  border-radius: var(--radius-sm);
+  font-family: var(--font);
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.trending {
+  margin-top: 34px;
+}
+.trending h2 {
+  font-size: 16px;
+  margin: 0;
+}
+.trending-sub {
+  margin: 4px 0 14px;
+}
+.trending-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 12px;
+}
+.trending-card {
+  padding: 15px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+.trending-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.trending-name {
+  font-weight: 650;
+  color: var(--text);
+}
+.trending-desc {
+  margin: 0;
+  flex: 1;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+</style>

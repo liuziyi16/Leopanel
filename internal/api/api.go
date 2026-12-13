@@ -1,0 +1,145 @@
+// Package api implements the HTTP JSON API defined in the MVP contract.
+// Same-origin /api, session cookie auth, errors as {error: "msg"}.
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/liuziyi16/leopanel/internal/githubmon"
+	"github.com/liuziyi16/leopanel/internal/secret"
+	"github.com/liuziyi16/leopanel/internal/store"
+	"github.com/liuziyi16/leopanel/internal/weather"
+	"github.com/liuziyi16/leopanel/internal/webui"
+)
+
+type Server struct {
+	st           *store.Store
+	box          *secret.Box // nil when LEOPANEL_MASTER_KEY unset
+	weather      *weather.Service
+	github       *githubmon.Client
+	dockerSocket string
+
+	loginMu       sync.Mutex
+	loginFailures map[string][]time.Time
+}
+
+func New(st *store.Store, box *secret.Box, dockerSocket string) *Server {
+	return &Server{
+		st:            st,
+		box:           box,
+		weather:       weather.New(),
+		github:        githubmon.New(st),
+		dockerSocket:  dockerSocket,
+		loginFailures: map[string][]time.Time{},
+	}
+}
+
+// Github exposes the monitor for background polling from main.
+func (s *Server) Github() *githubmon.Client { return s.github }
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+
+	// Auth (status/setup/login reachable while logged out).
+	mux.HandleFunc("GET /api/auth/status", s.handleAuthStatus)
+	mux.HandleFunc("POST /api/auth/setup", s.handleSetup)
+	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
+	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
+	mux.Handle("POST /api/auth/password", s.requireAuth(s.handlePassword))
+
+	mux.Handle("GET /api/network", s.requireAuth(s.handleNetwork))
+
+	mux.Handle("GET /api/groups", s.requireAuth(s.handleListGroups))
+	mux.Handle("POST /api/groups", s.requireAuth(s.handleCreateGroup))
+	mux.Handle("POST /api/groups/reorder", s.requireAuth(s.handleReorderGroups))
+	mux.Handle("PUT /api/groups/{id}", s.requireAuth(s.handleRenameGroup))
+	mux.Handle("DELETE /api/groups/{id}", s.requireAuth(s.handleDeleteGroup))
+
+	mux.Handle("GET /api/cards", s.requireAuth(s.handleListCards))
+	mux.Handle("POST /api/cards", s.requireAuth(s.handleCreateCard))
+	mux.Handle("POST /api/cards/reorder", s.requireAuth(s.handleReorderCards))
+	mux.Handle("PUT /api/cards/{id}", s.requireAuth(s.handleUpdateCard))
+	mux.Handle("DELETE /api/cards/{id}", s.requireAuth(s.handleDeleteCard))
+
+	mux.Handle("GET /api/settings", s.requireAuth(s.handleGetSettings))
+	mux.Handle("PUT /api/settings", s.requireAuth(s.handlePutSettings))
+	mux.Handle("GET /api/weather", s.requireAuth(s.handleWeather))
+
+	mux.Handle("GET /api/certs", s.requireAuth(s.handleListCerts))
+	mux.Handle("POST /api/certs", s.requireAuth(s.handleCreateCert))
+	mux.Handle("DELETE /api/certs/{id}", s.requireAuth(s.handleDeleteCert))
+	mux.Handle("POST /api/certs/{id}/check", s.requireAuth(s.handleCheckCert))
+
+	mux.Handle("GET /api/github/repos", s.requireAuth(s.handleListGithubRepos))
+	mux.Handle("POST /api/github/repos", s.requireAuth(s.handleCreateGithubRepo))
+	mux.Handle("DELETE /api/github/repos/{id}", s.requireAuth(s.handleDeleteGithubRepo))
+	mux.Handle("PUT /api/github/repos/{id}", s.requireAuth(s.handleUpdateGithubRepo))
+	mux.Handle("POST /api/github/refresh", s.requireAuth(s.handleGithubRefresh))
+	mux.Handle("POST /api/github/seen", s.requireAuth(s.handleGithubSeen))
+	mux.Handle("GET /api/github/trending", s.requireAuth(s.handleGithubTrending))
+
+	mux.Handle("GET /api/ports", s.requireAuth(s.handlePorts))
+	mux.Handle("POST /api/ports/manual", s.requireAuth(s.handleCreateManualPort))
+	mux.Handle("PUT /api/ports/manual/{id}", s.requireAuth(s.handleUpdateManualPort))
+	mux.Handle("DELETE /api/ports/manual/{id}", s.requireAuth(s.handleDeleteManualPort))
+
+	mux.Handle("GET /api/alerts", s.requireAuth(s.handleAlerts))
+
+	mux.Handle("/", webui.Handler())
+	return mux
+}
+
+// --- helpers ---
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func writeOK(w http.ResponseWriter) {
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// decodeJSON reads a bounded JSON body; empty body decodes as zero value.
+func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	dec := json.NewDecoder(r.Body)
+	if err := dec.Decode(v); err != nil {
+		if err.Error() == "EOF" {
+			return true
+		}
+		writeError(w, http.StatusBadRequest, "invalid_json")
+		return false
+	}
+	return true
+}
+
+func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid_id")
+		return 0, false
+	}
+	return id, true
+}
+
+// storeError maps store errors to HTTP responses.
+func storeError(w http.ResponseWriter, err error) {
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found")
+		return
+	}
+	log.Printf("store error: %v", err)
+	writeError(w, http.StatusInternalServerError, "internal_error")
+}

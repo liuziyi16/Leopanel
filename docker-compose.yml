@@ -1,0 +1,17 @@
+services:
+  leopanel:
+    build: .
+    image: leopanel:latest
+    container_name: leopanel
+    restart: unless-stopped
+    ports:
+      - "3003:3003"
+    volumes:
+      - ./data:/data
+      # 端口清单/容器状态需要读 Docker API 时取消下一行注释（注意：docker.sock 等于宿主机 root 级权限，见 README 安全说明）
+      # - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      - TZ=Asia/Shanghai
+      # 主密钥：加密第三方凭据（天气 Key 等）。未设置则凭据保存功能禁用。
+      # 生成示例：openssl rand -base64 32
+      - LEOPANEL_MASTER_KEY=${LEOPANEL_MASTER_KEY:-}

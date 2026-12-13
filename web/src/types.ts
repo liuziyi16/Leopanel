@@ -1,0 +1,174 @@
+// 类型与 /tmp/leopanel-contract.md 的 API 契约一一对应
+export type NetworkMode = 'lan' | 'wan'
+export type ThemeMode = 'light' | 'dark' | 'system'
+export type WeatherProvider = 'openmeteo' | 'gaode' | 'qweather'
+
+export interface AuthStatus {
+  initialized: boolean
+  loggedIn: boolean
+}
+
+export interface NetworkInfo {
+  detected: NetworkMode
+  clientIp: string
+}
+
+export interface Group {
+  id: number
+  name: string
+  sort: number
+}
+
+export interface Card {
+  id: number
+  groupId: number
+  name: string
+  icon: string
+  lanUrl: string
+  wanUrl: string
+  note: string
+  sort: number
+}
+
+export interface CardInput {
+  groupId: number
+  name: string
+  icon: string
+  lanUrl: string
+  wanUrl: string
+  note: string
+}
+
+export interface Settings {
+  weatherCity: string
+  weatherProvider: WeatherProvider
+  hasGaodeKey: boolean
+  hasQweatherKey: boolean
+  qweatherHost: string
+  theme: ThemeMode
+  lanCidrs: string
+  masterKeySet: boolean
+}
+
+export interface SettingsInput {
+  weatherCity: string
+  weatherProvider: WeatherProvider
+  gaodeKey?: string
+  qweatherKey?: string
+  qweatherHost: string
+  theme: ThemeMode
+  lanCidrs: string
+}
+
+export interface WeatherDaily {
+  date: string
+  label: string
+  text: string
+  code: number
+  tempMin: number
+  tempMax: number
+  precipProb: number | null
+}
+
+export interface WeatherData {
+  city: string
+  tempC: number
+  text: string
+  feelsLikeC: number
+  humidity: number
+  windText: string
+  code: number
+  daily: WeatherDaily[]
+  provider: string
+  updatedAt: string
+}
+
+/** /api/weather 失败时 200 返回 {error}，前端隐藏胶囊 */
+export type WeatherResponse = WeatherData | { error: string }
+
+export interface Cert {
+  id: number
+  domain: string
+  label: string
+  port: number
+  notAfter: string
+  issuer: string
+  subject: string
+  san: string[]
+  daysLeft: number | null
+  lastError: string
+  checkedAt: string
+}
+
+export interface GithubRelease {
+  tag: string
+  name: string
+  url: string
+  publishedAt: string
+  prerelease: boolean
+  body: string
+}
+
+export interface GithubRepo {
+  id: number
+  fullName: string
+  enabled: boolean
+  isNew: boolean
+  latestTag: string
+  latestName: string
+  latestUrl: string
+  latestAt: string
+  lastError: string
+  releases: GithubRelease[]
+}
+
+export interface TrendingRepo {
+  fullName: string
+  description: string
+  stars: number
+  language: string
+  url: string
+}
+
+export interface PortMapping {
+  hostIp: string
+  hostPort: number
+  containerPort: number
+  proto: string
+}
+
+export interface ContainerPorts {
+  name: string
+  image: string
+  state: string
+  networkMode: string
+  ports: PortMapping[]
+}
+
+export interface ManualPort {
+  id: number
+  name: string
+  port: number
+  proto: string
+  note: string
+}
+
+export interface ManualPortInput {
+  name: string
+  port: number
+  proto: string
+  note: string
+}
+
+export interface PortsData {
+  dockerAvailable: boolean
+  dockerError: string
+  containers: ContainerPorts[]
+  manual: ManualPort[]
+  conflicts: number[]
+}
+
+export interface Alerts {
+  certExpiring: { domain: string; label: string; daysLeft: number }[]
+  githubNew: { fullName: string; latestTag: string }[]
+}

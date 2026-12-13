@@ -1,0 +1,332 @@
+package api
+
+import (
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/liuziyi16/leopanel/internal/certs"
+	"github.com/liuziyi16/leopanel/internal/dockerports"
+	"github.com/liuziyi16/leopanel/internal/githubmon"
+	"github.com/liuziyi16/leopanel/internal/store"
+)
+
+// --- certs ---
+
+func (s *Server) handleListCerts(w http.ResponseWriter, r *http.Request) {
+	list, err := s.st.ListCerts()
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleCreateCert(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Domain string `json:"domain"`
+		Label  string `json:"label"`
+		Port   int    `json:"port"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	domain := certs.NormalizeDomain(req.Domain)
+	if domain == "" {
+		writeError(w, http.StatusBadRequest, "域名格式不正确")
+		return
+	}
+	port := req.Port
+	if port == 0 {
+		port = 443
+	}
+	if port < 1 || port > 65535 {
+		writeError(w, http.StatusBadRequest, "端口无效")
+		return
+	}
+	label := strings.TrimSpace(req.Label)
+	if len([]rune(label)) > 30 {
+		writeError(w, http.StatusBadRequest, "标签最多 30 字")
+		return
+	}
+	created, err := s.st.CreateCert(domain, label, port)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	// Immediate first check so the UI shows real data right away.
+	s.st.SaveCertSnapshot(certs.Check(r.Context(), created))
+	updated, err := s.st.GetCert(created.ID)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleDeleteCert(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if err := s.st.DeleteCert(id); err != nil {
+		storeError(w, err)
+		return
+	}
+	writeOK(w)
+}
+
+func (s *Server) handleCheckCert(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	cert, err := s.st.GetCert(id)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	s.st.SaveCertSnapshot(certs.Check(r.Context(), cert))
+	updated, err := s.st.GetCert(id)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+// --- github ---
+
+func (s *Server) handleListGithubRepos(w http.ResponseWriter, r *http.Request) {
+	repos, err := s.st.ListGithubRepos()
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, repos)
+}
+
+func (s *Server) handleCreateGithubRepo(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		FullName string `json:"fullName"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	fullName := strings.TrimSpace(req.FullName)
+	fullName = strings.TrimPrefix(fullName, "https://github.com/")
+	fullName = strings.TrimSuffix(fullName, "/")
+	if !githubmon.ValidFullName(fullName) {
+		writeError(w, http.StatusBadRequest, "仓库格式应为 owner/repo")
+		return
+	}
+	created, err := s.st.CreateGithubRepo(fullName)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE") {
+			writeError(w, http.StatusConflict, "该仓库已在监控清单中")
+			return
+		}
+		storeError(w, err)
+		return
+	}
+	s.github.RefreshRepo(r.Context(), created)
+	updated, err := s.st.GetGithubRepo(created.ID)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleDeleteGithubRepo(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if err := s.st.DeleteGithubRepo(id); err != nil {
+		storeError(w, err)
+		return
+	}
+	writeOK(w)
+}
+
+func (s *Server) handleUpdateGithubRepo(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Enabled bool `json:"enabled"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	updated, err := s.st.SetGithubRepoEnabled(id, req.Enabled)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleGithubRefresh(w http.ResponseWriter, r *http.Request) {
+	s.github.RefreshAll(r.Context())
+	writeOK(w)
+}
+
+func (s *Server) handleGithubSeen(w http.ResponseWriter, r *http.Request) {
+	if err := s.st.SetMeta("github_seen_at", time.Now().UTC().Format(time.RFC3339)); err != nil {
+		storeError(w, err)
+		return
+	}
+	writeOK(w)
+}
+
+func (s *Server) handleGithubTrending(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.github.Trending(r.Context()))
+}
+
+// --- ports ---
+
+func (s *Server) handlePorts(w http.ResponseWriter, r *http.Request) {
+	manual, err := s.st.ListManualPorts()
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, dockerports.List(r.Context(), s.dockerSocket, manual))
+}
+
+type manualPortRequest struct {
+	Name  string `json:"name"`
+	Port  int    `json:"port"`
+	Proto string `json:"proto"`
+	Note  string `json:"note"`
+}
+
+func (req manualPortRequest) validate(w http.ResponseWriter) (store.ManualPort, bool) {
+	m := store.ManualPort{
+		Name:  strings.TrimSpace(req.Name),
+		Port:  req.Port,
+		Proto: strings.ToLower(strings.TrimSpace(req.Proto)),
+		Note:  strings.TrimSpace(req.Note),
+	}
+	if m.Proto == "" {
+		m.Proto = "tcp"
+	}
+	if m.Name == "" {
+		writeError(w, http.StatusBadRequest, "名称不能为空")
+		return m, false
+	}
+	if m.Port < 1 || m.Port > 65535 {
+		writeError(w, http.StatusBadRequest, "端口无效")
+		return m, false
+	}
+	if m.Proto != "tcp" && m.Proto != "udp" {
+		writeError(w, http.StatusBadRequest, "proto 只能是 tcp 或 udp")
+		return m, false
+	}
+	return m, true
+}
+
+func (s *Server) handleCreateManualPort(w http.ResponseWriter, r *http.Request) {
+	var req manualPortRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	m, ok := req.validate(w)
+	if !ok {
+		return
+	}
+	created, err := s.st.CreateManualPort(m)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, created)
+}
+
+func (s *Server) handleUpdateManualPort(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req manualPortRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	m, ok := req.validate(w)
+	if !ok {
+		return
+	}
+	m.ID = id
+	updated, err := s.st.UpdateManualPort(m)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleDeleteManualPort(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if err := s.st.DeleteManualPort(id); err != nil {
+		storeError(w, err)
+		return
+	}
+	writeOK(w)
+}
+
+// --- alerts ---
+
+type certAlert struct {
+	Domain   string `json:"domain"`
+	Label    string `json:"label"`
+	DaysLeft int    `json:"daysLeft"`
+}
+
+type githubAlert struct {
+	FullName  string `json:"fullName"`
+	LatestTag string `json:"latestTag"`
+}
+
+func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
+	certList, err := s.st.ListCerts()
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	certExpiring := []certAlert{}
+	for _, c := range certList {
+		if c.DaysLeft != nil && *c.DaysLeft <= 15 {
+			certExpiring = append(certExpiring, certAlert{
+				Domain: c.Domain, Label: c.Label, DaysLeft: *c.DaysLeft,
+			})
+		}
+	}
+	sort.Slice(certExpiring, func(i, j int) bool {
+		return certExpiring[i].DaysLeft < certExpiring[j].DaysLeft
+	})
+
+	repos, err := s.st.ListGithubRepos()
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	githubNew := []githubAlert{}
+	for _, repo := range repos {
+		if repo.IsNew {
+			githubNew = append(githubNew, githubAlert{
+				FullName: repo.FullName, LatestTag: repo.LatestTag,
+			})
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"certExpiring": certExpiring,
+		"githubNew":    githubNew,
+	})
+}
