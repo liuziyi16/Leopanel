@@ -30,6 +30,34 @@ const kindOptions: { value: DeadLinkKind; label: string }[] = [
   { value: 'custom', label: '自定义地址' },
 ]
 const selectedKinds = ref<DeadLinkKind[]>(['lan', 'wan', 'custom'])
+/** 分组过滤：null = 全部组；否则只检测/只看这些组 */
+const selectedGroupIds = ref<Set<number> | null>(null)
+const groupCardCounts = computed(() => {
+  const map = new Map<number, number>()
+  for (const c of cards.value) map.set(c.groupId, (map.get(c.groupId) ?? 0) + 1)
+  return map
+})
+const targetCards = computed(() =>
+  selectedGroupIds.value === null
+    ? cards.value
+    : cards.value.filter((c) => selectedGroupIds.value!.has(c.groupId)),
+)
+function isGroupSelected(id: number): boolean {
+  return selectedGroupIds.value === null || selectedGroupIds.value.has(id)
+}
+function toggleGroup(id: number) {
+  // 从「全部」第一次点选某组 = 只选该组；再点其他组追加；全选齐 = 回到全部
+  const next =
+    selectedGroupIds.value === null
+      ? new Set([id])
+      : new Set(selectedGroupIds.value)
+  if (selectedGroupIds.value !== null) {
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+  }
+  selectedGroupIds.value =
+    next.size === 0 || next.size === groups.value.length ? null : next
+}
 
 const checking = ref(false)
 const progressDone = ref(0)
@@ -83,15 +111,20 @@ async function checkAll() {
   }
   await loadCards()
   if (loadError.value) return
+  const targets = targetCards.value
+  if (!targets.length) {
+    toast.info('所选分组里没有卡片')
+    return
+  }
   checking.value = true
   hasRun.value = true
   results.value = []
   progressDone.value = 0
-  progressTotal.value = cards.value.length
+  progressTotal.value = targets.length
   const kinds = kindsPayload()
   try {
-    for (let i = 0; i < cards.value.length; i += BATCH_SIZE) {
-      const batch = cards.value.slice(i, i + BATCH_SIZE)
+    for (let i = 0; i < targets.length; i += BATCH_SIZE) {
+      const batch = targets.slice(i, i + BATCH_SIZE)
       const res = await api.checkDeadLinks({
         cardIds: batch.map((c) => c.id),
         ...(kinds ? { kinds } : {}),
@@ -131,18 +164,24 @@ async function recheckRow(row: DeadLinkResult) {
   }
 }
 
+/** 结果先按分组过滤（检测后切换分组即时生效），汇总与列表同口径 */
+const groupResults = computed(() =>
+  selectedGroupIds.value === null
+    ? results.value
+    : results.value.filter((r) => selectedGroupIds.value!.has(r.groupId)),
+)
 const summary = computed(() => ({
-  total: results.value.length,
-  ok: results.value.filter((r) => r.status === 'ok').length,
-  down: results.value.filter((r) => r.status === 'down').length,
-  invalid: results.value.filter((r) => r.status === 'invalid').length,
+  total: groupResults.value.length,
+  ok: groupResults.value.filter((r) => r.status === 'ok').length,
+  down: groupResults.value.filter((r) => r.status === 'down').length,
+  invalid: groupResults.value.filter((r) => r.status === 'invalid').length,
 }))
 
 const visibleResults = computed(() => {
   const list =
     filter.value === 'dead'
-      ? results.value.filter((r) => r.status !== 'ok')
-      : [...results.value]
+      ? groupResults.value.filter((r) => r.status !== 'ok')
+      : [...groupResults.value]
   const rank = (r: DeadLinkResult) => (r.status === 'ok' ? 1 : 0)
   return list.sort(
     (a, b) =>
@@ -230,7 +269,28 @@ async function confirmDelete() {
       </div>
       <button class="btn btn-primary" :disabled="checking || loadingCards" @click="checkAll">
         <span v-if="checking" class="spinner" />
-        {{ hasRun ? '重新检测全部' : '检测全部卡片' }}
+        {{ hasRun ? '重新检测' : '开始检测' }}（{{ targetCards.length }} 张）
+      </button>
+    </div>
+
+    <div v-if="groups.length > 1" class="group-filter">
+      <span class="faint small">检测分组：</span>
+      <button
+        class="chip chip-btn"
+        :class="{ active: selectedGroupIds === null }"
+        @click="selectedGroupIds = null"
+      >
+        全部分组
+      </button>
+      <button
+        v-for="g in groups"
+        :key="g.id"
+        class="chip chip-btn"
+        :class="{ active: selectedGroupIds !== null && isGroupSelected(g.id) }"
+        :title="`只检测「${g.name}」（可多选，再点一次取消）`"
+        @click="toggleGroup(g.id)"
+      >
+        {{ g.name }} · {{ groupCardCounts.get(g.id) ?? 0 }}
       </button>
     </div>
 
@@ -264,8 +324,8 @@ async function confirmDelete() {
       还没有卡片，先去首页添加，再回来检测。
     </div>
     <div v-else-if="!hasRun" class="empty-state">
-      点「检测全部卡片」逐个探测每张卡片的内网 / 外网 / 自定义地址，
-      找出打不开的死链。共 {{ cards.length }} 张卡片，检测可能需要一些时间。
+      点「开始检测」逐个探测所选分组卡片的内网 / 外网 / 自定义地址，
+      找出打不开的死链。当前选中 {{ targetCards.length }} 张卡片，检测可能需要一些时间。
     </div>
 
     <template v-else>
@@ -282,14 +342,24 @@ async function confirmDelete() {
         </div>
       </div>
 
-      <div v-if="!checking && !results.length" class="empty-state">
+      <div v-if="!checking && !groupResults.length" class="empty-state">
         没有可检测的地址（卡片可能都没填地址，或所选类型下无地址）。
       </div>
       <div v-else-if="!visibleResults.length" class="empty-state">
         🎉 没有死链，全部地址正常。
       </div>
-      <div v-else class="table-wrap glass">
-        <table class="data">
+      <div v-else class="table-wrap glass deadlinks-wrap">
+        <table class="data deadlinks-table">
+          <colgroup>
+            <col class="col-card" />
+            <col class="col-kind" />
+            <col class="col-url" />
+            <col class="col-status" />
+            <col class="col-http" />
+            <col class="col-ms" />
+            <col class="col-time" />
+            <col class="col-actions" />
+          </colgroup>
           <thead>
             <tr>
               <th>卡片</th>
@@ -299,13 +369,13 @@ async function confirmDelete() {
               <th>HTTP</th>
               <th>响应</th>
               <th>检测时间</th>
-              <th>操作</th>
+              <th class="actions-head">操作</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="row in visibleResults" :key="`${row.cardId}:${row.kind}`">
-              <td>
-                <div class="card-name">{{ row.cardName }}</div>
+              <td class="card-cell">
+                <div class="card-name" :title="row.cardName">{{ row.cardName }}</div>
                 <div v-if="groupName(row.groupId)" class="faint small">
                   {{ groupName(row.groupId) }}
                 </div>
@@ -327,7 +397,7 @@ async function confirmDelete() {
               <td class="nowrap">{{ row.statusCode || '—' }}</td>
               <td class="nowrap">{{ row.responseMs ? `${row.responseMs} ms` : '—' }}</td>
               <td class="nowrap faint small">{{ formatDateTime(row.checkedAt) }}</td>
-              <td class="nowrap">
+              <td class="nowrap actions-cell">
                 <div class="row-actions">
                   <button
                     class="btn btn-ghost btn-sm"
@@ -429,15 +499,63 @@ async function confirmDelete() {
 .filter-seg {
   margin-left: auto;
 }
+.group-filter {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.chip-btn {
+  cursor: pointer;
+  border: 1px solid var(--border);
+  font: inherit;
+}
+.chip-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+/* 固定列宽：长 URL/错误文本只省略号截断，绝不把操作列挤出可视区 */
+.deadlinks-table {
+  table-layout: fixed;
+  min-width: 920px;
+}
+.deadlinks-table .col-card { width: 15%; }
+.deadlinks-table .col-kind { width: 9%; }
+.deadlinks-table .col-url { width: 24%; }
+.deadlinks-table .col-status { width: 17%; }
+.deadlinks-table .col-http { width: 7%; }
+.deadlinks-table .col-ms { width: 9%; }
+.deadlinks-table .col-time { width: 13%; }
+.deadlinks-table .col-actions { width: 176px; }
+.deadlinks-table td {
+  overflow: hidden;
+}
+/* 操作列吸右：窄屏横向滚动时复检/编辑/删除始终可见 */
+.deadlinks-table .actions-head,
+.deadlinks-table .actions-cell {
+  position: sticky;
+  right: 0;
+  background: var(--surface-solid);
+  box-shadow: -8px 0 12px -8px rgba(0, 0, 0, 0.25);
+  z-index: 1;
+}
+.card-cell .faint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .card-name {
   font-weight: 600;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .nowrap {
   white-space: nowrap;
 }
 .url-cell {
-  max-width: 320px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -445,7 +563,6 @@ async function confirmDelete() {
   color: var(--text-2);
 }
 .error-text {
-  max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -456,6 +573,8 @@ async function confirmDelete() {
 .row-actions {
   display: flex;
   gap: 2px;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
 }
 .danger-text {
   color: var(--red);

@@ -10,6 +10,7 @@ import type {
   CardHealth,
   CardIconStyle,
   CardInput,
+  AutobindMatch,
   DefaultOpenMode,
   Group,
   GroupDisplayMode,
@@ -476,6 +477,46 @@ const groupEditor = ref<{
 const dockerWizardOpen = ref(false)
 const bookmarkImportOpen = ref(false)
 
+/* ---------- 同名卡片一键绑定容器 ----------
+ * 旧卡片（绑定功能上线前建的/导入的）containerName 为空，只显示
+ * 健康点不显示 CPU/RAM。卡片名与容器名完全一致时，横幅提示一键
+ * 绑定（预览+确认，不静默改数据）。 */
+const autobindMatches = ref<AutobindMatch[]>([])
+const autobindDismissed = ref(sessionStorage.getItem('leopanel-autobind-dismissed') === '1')
+const autobindConfirmOpen = ref(false)
+const autobindBusy = ref(false)
+async function fetchAutobind() {
+  try {
+    const res = await api.dockerAutobindPreview()
+    autobindMatches.value = res.available ? (res.matches ?? []) : []
+  } catch {
+    autobindMatches.value = []
+  }
+}
+onMounted(fetchAutobind)
+function dismissAutobind() {
+  autobindDismissed.value = true
+  sessionStorage.setItem('leopanel-autobind-dismissed', '1')
+}
+async function applyAutobind() {
+  autobindBusy.value = true
+  try {
+    const res = await api.dockerAutobindApply(autobindMatches.value.map((m) => m.cardId))
+    for (const bound of res.bound ?? []) {
+      const idx = cards.value.findIndex((c) => c.id === bound.id)
+      if (idx >= 0) cards.value[idx] = bound
+    }
+    autobindConfirmOpen.value = false
+    toast.success(`已绑定 ${res.count} 张卡片，CPU/内存占用开始显示`)
+    await fetchAutobind()
+    void fetchContainers()
+  } catch (e) {
+    toast.error(`绑定失败：${errorText(e)}`)
+  } finally {
+    autobindBusy.value = false
+  }
+}
+
 function openGroupEditor(group: Group | null) {
   groupEditor.value = {
     group,
@@ -806,6 +847,25 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
       编辑模式：拖拽卡片排序（可跨组），拖分组标题旁的 ⠿ 排分组；触屏可用卡片/分组上的 ↑↓ 按钮排序；点击卡片编辑；分组标题旁 ☰/▦ 切换紧凑书签/普通卡片，页面底部可 Docker 一键建卡 / 导入浏览器书签。
     </p>
 
+    <div
+      v-if="autobindMatches.length && !autobindDismissed"
+      class="autobind-banner glass"
+      role="status"
+    >
+      <span>
+        🐳 发现 {{ autobindMatches.length }} 张卡片与 Docker 容器同名
+        （{{ autobindMatches.slice(0, 4).map((m) => m.cardName).join('、')
+        }}{{ autobindMatches.length > 4 ? ' 等' : '' }}），
+        绑定后卡片上直接显示 CPU/内存占用。
+      </span>
+      <button class="btn btn-sm btn-primary" @click="autobindConfirmOpen = true">
+        一键绑定
+      </button>
+      <button class="btn btn-sm btn-ghost" title="本次会话不再提示" @click="dismissAutobind">
+        忽略
+      </button>
+    </div>
+
     <ServiceCards />
     <div id="leo-widgets">
       <WidgetGrid :edit-mode="editMode" />
@@ -1037,6 +1097,16 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
       @cancel="pendingDelete = null"
     />
 
+    <ConfirmDialog
+      v-if="autobindConfirmOpen"
+      title="一键绑定同名容器"
+      :message="`将把 ${autobindMatches.length} 张卡片绑定到同名容器（${autobindMatches.map((m) => m.cardName).join('、')}），绑定后卡片显示 CPU/内存占用与运行状态点，不再显示健康点。地址、图标等其他设置不变，可随时在卡片编辑器里解除绑定。`"
+      confirm-text="绑定"
+      :busy="autobindBusy"
+      @confirm="applyAutobind"
+      @cancel="autobindConfirmOpen = false"
+    />
+
     <CardWindowModal
       v-if="cardWindow"
       :name="cardWindow.name"
@@ -1155,6 +1225,20 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
   align-items: center;
   gap: 10px;
   margin-left: auto;
+}
+.autobind-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 11px 16px;
+  margin: 14px 0 4px;
+  border-radius: var(--radius);
+  font-size: 13.5px;
+}
+.autobind-banner span {
+  flex: 1;
+  min-width: 220px;
 }
 .edit-hint {
   margin: 10px 2px 0;

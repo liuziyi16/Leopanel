@@ -45,7 +45,9 @@ const sizes: { value: CardSize; label: string }[] = [
   { value: '2x2', label: '大 2×2' },
 ]
 
-const unboundRows = computed(() => rows.value.filter((r) => !r.item.boundCardId))
+const unboundRows = computed(() =>
+  rows.value.filter((r) => !r.item.boundCardId && !r.item.nameMatchCardId),
+)
 const selectedRows = computed(() => unboundRows.value.filter((r) => r.selected))
 const allSelected = computed(
   () => unboundRows.value.length > 0 && selectedRows.value.length === unboundRows.value.length,
@@ -68,7 +70,7 @@ async function load() {
     }))
     // 默认选中未绑定且运行中的容器，省一步勾选
     for (const row of rows.value) {
-      if (!row.item.boundCardId && row.item.state === 'running') row.selected = true
+      if (!row.item.boundCardId && !row.item.nameMatchCardId && row.item.state === 'running') row.selected = true
     }
     targetGroup.value = props.groups.length ? String(props.groups[0].id) : 'new'
   } catch (e) {
@@ -283,6 +285,13 @@ async function create() {
               </span>
               <span v-if="row.item.boundCardId" class="chip amber">
                 已绑定「{{ row.item.boundCardName || '已有卡片' }}」
+              </span>
+              <span
+                v-else-if="row.item.nameMatchCardId"
+                class="chip amber"
+                title="已有同名未绑定卡片：回首页点横幅「一键绑定」即可显示 CPU/内存，无需新建"
+              >
+                已有同名卡片「{{ row.item.nameMatchCardName }}」，可一键绑定
               </span>
             </div>
             <div class="row-meta faint small">

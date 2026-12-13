@@ -337,6 +337,9 @@ export interface DockerWizardItem {
   /** 0 = 未绑定 */
   boundCardId: number
   boundCardName: string
+  /** 已有未绑定卡片与容器同名（可一键绑定而非新建）0 = 无 */
+  nameMatchCardId: number
+  nameMatchCardName: string
   suggestedName: string
   suggestedIcon: string
   suggestedIconStyle: CardIconStyle
@@ -422,4 +425,18 @@ export interface BookmarkImportResult {
   skippedDuplicates: number
   skippedInvalid: number
   totalLinks: number
+}
+
+export interface AutobindMatch {
+  cardId: number
+  cardName: string
+  groupId: number
+  containerName: string
+  state: string
+}
+export interface AutobindPreview {
+  available: boolean
+  error: string
+  matches: AutobindMatch[]
+  skipped: { cardId: number; cardName: string; containerName: string; reason: string }[]
 }

@@ -490,3 +490,36 @@ func (s *Store) CreateGroupsAndCards(items []GroupCards) (groupsCreated, cardsCr
 	}
 	return groupsCreated, cardsCreated, nil
 }
+
+// BindCardsToContainers sets container_name for the given cards, but
+// only where it is still empty (never steals/overwrites an existing
+// binding). Returns the updated cards.
+func (s *Store) BindCardsToContainers(bindings map[int64]string) ([]Card, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var ids []int64
+	for id, name := range bindings {
+		res, err := tx.Exec(`UPDATE cards SET container_name=?
+			WHERE id=? AND TRIM(container_name)=''`, name, id)
+		if err != nil {
+			return nil, err
+		}
+		if c, _ := res.RowsAffected(); c > 0 {
+			ids = append(ids, id)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	out := []Card{}
+	for _, id := range ids {
+		card, err := s.getCard(id)
+		if err == nil {
+			out = append(out, card)
+		}
+	}
+	return out, nil
+}

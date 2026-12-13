@@ -28,6 +28,11 @@ type dockerWizardItem struct {
 	Icon               string                  `json:"icon"`
 	BoundCardID        int64                   `json:"boundCardId"`
 	BoundCardName      string                  `json:"boundCardName"`
+	// NameMatch*: an existing UNBOUND card whose name exactly equals
+	// this container — the wizard/autobind can bind it instead of
+	// creating a duplicate card.
+	NameMatchCardID   int64  `json:"nameMatchCardId"`
+	NameMatchCardName string `json:"nameMatchCardName"`
 	SuggestedName      string                  `json:"suggestedName"`
 	SuggestedIcon      string                  `json:"suggestedIcon"`
 	SuggestedIconStyle string                  `json:"suggestedIconStyle"`
@@ -84,7 +89,7 @@ func isAllDigits(s string) bool {
 
 // wizardItemOf builds the suggestion for one container. bound maps
 // container name -> the card already bound to it (if any).
-func wizardItemOf(c widgets.Container, host string, bound map[string]store.Card) dockerWizardItem {
+func wizardItemOf(c widgets.Container, host string, bound map[string]store.Card, nameMatch ...map[string]store.Card) dockerWizardItem {
 	item := dockerWizardItem{
 		Name:               c.Name,
 		Image:              c.Image,
@@ -103,6 +108,11 @@ func wizardItemOf(c widgets.Container, host string, bound map[string]store.Card)
 	if card, ok := bound[c.Name]; ok {
 		item.BoundCardID = card.ID
 		item.BoundCardName = card.Name
+	} else if len(nameMatch) > 0 {
+		if card, ok := nameMatch[0][c.Name]; ok {
+			item.NameMatchCardID = card.ID
+			item.NameMatchCardName = card.Name
+		}
 	}
 	portURL := ""
 	if host != "" {
@@ -167,9 +177,18 @@ func (s *Server) handleDockerWizard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	bound := boundCardsByContainer(cards)
+	matches, _ := autobindMatches(cards, containers)
+	nameMatch := map[string]store.Card{}
+	byID := map[int64]store.Card{}
+	for _, c := range cards {
+		byID[c.ID] = c
+	}
+	for _, m := range matches {
+		nameMatch[m.ContainerName] = byID[m.CardID]
+	}
 	items := make([]dockerWizardItem, 0, len(containers))
 	for _, c := range containers {
-		items = append(items, wizardItemOf(c, host, bound))
+		items = append(items, wizardItemOf(c, host, bound, nameMatch))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"available": true,
@@ -251,6 +270,19 @@ func (s *Server) handleDockerWizardCreate(w http.ResponseWriter, r *http.Request
 		return
 	}
 	bound := boundCardsByContainer(cards)
+	// Same-name unbound cards: creating would duplicate them; the
+	// user should one-click bind the existing card instead.
+	nameMatch := map[string]store.Card{}
+	if containers, err := s.listContainersCached(r.Context()); err == nil {
+		matches, _ := autobindMatches(cards, containers)
+		byID := map[int64]store.Card{}
+		for _, c := range cards {
+			byID[c.ID] = c
+		}
+		for _, m := range matches {
+			nameMatch[m.ContainerName] = byID[m.CardID]
+		}
+	}
 
 	created := []store.Card{}
 	skipped := []dockerWizardSkipped{}
@@ -272,6 +304,10 @@ func (s *Server) handleDockerWizardCreate(w http.ResponseWriter, r *http.Request
 		seen[containerName] = true
 		if card, ok := bound[containerName]; ok {
 			skip(fmt.Sprintf("已绑定卡片「%s」", card.Name))
+			continue
+		}
+		if card, ok := nameMatch[containerName]; ok {
+			skip(fmt.Sprintf("已有同名卡片「%s」，请回首页一键绑定", card.Name))
 			continue
 		}
 		card, err := validateCardInput(cardRequest{
@@ -302,5 +338,141 @@ func (s *Server) handleDockerWizardCreate(w http.ResponseWriter, r *http.Request
 		"created": created,
 		"skipped": skipped,
 		"group":   group,
+	})
+}
+
+
+// --- auto-bind same-name cards ---
+//
+// Cards created before the container-binding feature (or imported)
+// have an empty containerName, so they show a health dot instead of
+// CPU/RAM. When an unbound card's name exactly equals a container
+// name, offer one-click binding (preview + confirm in the UI; never
+// applied silently).
+
+type autobindMatch struct {
+	CardID        int64  `json:"cardId"`
+	CardName      string `json:"cardName"`
+	GroupID       int64  `json:"groupId"`
+	ContainerName string `json:"containerName"`
+	State         string `json:"state"`
+}
+
+type autobindSkipped struct {
+	CardID        int64  `json:"cardId"`
+	CardName      string `json:"cardName"`
+	ContainerName string `json:"containerName"`
+	Reason        string `json:"reason"`
+}
+
+// autobindMatches is the pure matching rule: unbound card name
+// (trimmed) exactly equals a container name, the container is not
+// already bound to another card, and no second unbound card shares
+// the name (ambiguous duplicates are skipped, not guessed).
+func autobindMatches(cards []store.Card, containers []widgets.Container) ([]autobindMatch, []autobindSkipped) {
+	bound := boundCardsByContainer(cards)
+	byContainer := map[string]widgets.Container{}
+	for _, c := range containers {
+		byContainer[c.Name] = c
+	}
+	unboundByName := map[string][]store.Card{}
+	for _, c := range cards {
+		if strings.TrimSpace(c.ContainerName) != "" {
+			continue
+		}
+		name := strings.TrimSpace(c.Name)
+		if _, ok := byContainer[name]; ok {
+			unboundByName[name] = append(unboundByName[name], c)
+		}
+	}
+	matches := []autobindMatch{}
+	skipped := []autobindSkipped{}
+	for name, group := range unboundByName {
+		if owner, ok := bound[name]; ok {
+			for _, c := range group {
+				skipped = append(skipped, autobindSkipped{
+					CardID: c.ID, CardName: c.Name, ContainerName: name,
+					Reason: fmt.Sprintf("容器已绑定卡片「%s」", owner.Name)})
+			}
+			continue
+		}
+		if len(group) > 1 {
+			for _, c := range group {
+				skipped = append(skipped, autobindSkipped{
+					CardID: c.ID, CardName: c.Name, ContainerName: name,
+					Reason: "多张未绑定卡片同名，请在卡片编辑器里手动绑定"})
+			}
+			continue
+		}
+		c := group[0]
+		matches = append(matches, autobindMatch{
+			CardID: c.ID, CardName: c.Name, GroupID: c.GroupID,
+			ContainerName: name, State: byContainer[name].State})
+	}
+	return matches, skipped
+}
+
+func (s *Server) autobindPreview(r *http.Request) (bool, string, []autobindMatch, []autobindSkipped, error) {
+	containers, err := s.listContainersCached(r.Context())
+	if err != nil {
+		return false, err.Error(), []autobindMatch{}, []autobindSkipped{}, nil
+	}
+	cards, err := s.st.ListCards()
+	if err != nil {
+		return true, "", nil, nil, err
+	}
+	matches, skipped := autobindMatches(cards, containers)
+	return true, "", matches, skipped, nil
+}
+
+// handleDockerAutobindPreview: GET /api/docker/autobind
+func (s *Server) handleDockerAutobindPreview(w http.ResponseWriter, r *http.Request) {
+	available, errText, matches, skipped, err := s.autobindPreview(r)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"available": available, "error": errText,
+		"matches": matches, "skipped": skipped,
+	})
+}
+
+// handleDockerAutobindApply: POST /api/docker/autobind {cardIds?}
+// Recomputes matches server-side (never trusts client pairings);
+// empty cardIds binds all current matches.
+func (s *Server) handleDockerAutobindApply(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		CardIDs []int64 `json:"cardIds"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	available, errText, matches, skipped, err := s.autobindPreview(r)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	if !available {
+		writeError(w, http.StatusServiceUnavailable, "Docker 不可用："+errText)
+		return
+	}
+	want := map[int64]bool{}
+	for _, id := range req.CardIDs {
+		want[id] = true
+	}
+	bindings := map[int64]string{}
+	for _, m := range matches {
+		if len(want) == 0 || want[m.CardID] {
+			bindings[m.CardID] = m.ContainerName
+		}
+	}
+	boundCards, err := s.st.BindCardsToContainers(bindings)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"bound": boundCards, "count": len(boundCards), "skipped": skipped,
 	})
 }

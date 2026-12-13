@@ -214,3 +214,33 @@ func TestDockerWizardEndpoints(t *testing.T) {
 		t.Fatalf("wizard unavailable = %d %v", code, out)
 	}
 }
+
+func TestAutobindMatches(t *testing.T) {
+	cards := []store.Card{
+		{ID: 1, Name: "02qbittorrent"},                              // exact match
+		{ID: 2, Name: "04pt-nexus", ContainerName: "other"},        // already bound
+		{ID: 3, Name: "dup"}, {ID: 4, Name: "dup"},                 // ambiguous
+		{ID: 5, Name: "taken"},                                      // container bound elsewhere
+		{ID: 6, Name: "owner", ContainerName: "taken"},
+		{ID: 7, Name: "nope"},                                       // no container
+		{ID: 8, Name: "  spaced  "},                                 // trimmed match
+	}
+	containers := []widgets.Container{
+		{Name: "02qbittorrent", State: "running"},
+		{Name: "04pt-nexus", State: "running"},
+		{Name: "dup", State: "running"},
+		{Name: "taken", State: "running"},
+		{Name: "spaced", State: "exited"},
+	}
+	matches, skipped := autobindMatches(cards, containers)
+	got := map[int64]string{}
+	for _, m := range matches {
+		got[m.CardID] = m.ContainerName
+	}
+	if len(matches) != 2 || got[1] != "02qbittorrent" || got[8] != "spaced" {
+		t.Fatalf("matches = %+v", matches)
+	}
+	if len(skipped) != 3 { // dup x2 + taken
+		t.Fatalf("skipped = %+v", skipped)
+	}
+}

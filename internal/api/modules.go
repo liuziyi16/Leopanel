@@ -257,6 +257,62 @@ func (s *Server) handleUnblockPortContainer(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "unblocked": name})
 }
 
+
+// Batch block/unblock for the ports console multi-select. Invalid
+// names fail the whole request so the UI never half-applies silently.
+func parseContainerNames(w http.ResponseWriter, r *http.Request) ([]string, bool) {
+	var req struct {
+		Names []string `json:"names"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return nil, false
+	}
+	if len(req.Names) == 0 || len(req.Names) > 500 {
+		writeError(w, http.StatusBadRequest, "names 需为 1–500 个容器名")
+		return nil, false
+	}
+	seen := map[string]bool{}
+	names := []string{}
+	for _, raw := range req.Names {
+		name := strings.TrimSpace(raw)
+		if !validContainerName(name) {
+			writeError(w, http.StatusBadRequest, "容器名无效："+raw)
+			return nil, false
+		}
+		if !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	return names, true
+}
+
+func (s *Server) handleBlockPortContainers(w http.ResponseWriter, r *http.Request) {
+	names, ok := parseContainerNames(w, r)
+	if !ok {
+		return
+	}
+	n, err := s.st.BlockContainers(names)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "blocked": names, "count": n})
+}
+
+func (s *Server) handleUnblockPortContainers(w http.ResponseWriter, r *http.Request) {
+	names, ok := parseContainerNames(w, r)
+	if !ok {
+		return
+	}
+	n, err := s.st.UnblockContainers(names)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "unblocked": names, "count": n})
+}
+
 type manualPortRequest struct {
 	Name  string `json:"name"`
 	Port  int    `json:"port"`

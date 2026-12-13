@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { api } from '../../api'
 import { errorText, toast } from '../../composables/useToast'
 import type { ManualPort, ManualPortInput, PortsData } from '../../types'
@@ -20,15 +20,36 @@ const deleting = ref(false)
 const pendingBlock = ref<string | null>(null)
 const blocking = ref(false)
 const unblocking = ref<string | null>(null)
+/* 多选批量屏蔽 / 恢复（按容器名） */
+const selected = ref<Set<string>>(new Set())
+const selectedBlocked = ref<Set<string>>(new Set())
+const pendingBatchBlock = ref(false)
+const batchBusy = ref(false)
 
-async function load() {
-  loading.value = true
+/**
+ * silent=true 时不切 loading（表格不卸载、页面高度不塌陷），
+ * 并恢复滚动位置——屏蔽/恢复后不再跳回顶端。
+ */
+async function load(silent = false) {
+  const scrollY = window.scrollY
+  if (!silent) loading.value = true
   try {
     data.value = await api.ports()
+    // 清掉已不存在的勾选
+    const names = new Set(data.value.containers.map((c) => c.name))
+    selected.value = new Set([...selected.value].filter((n) => names.has(n)))
+    const blockedNames = new Set((data.value.blocked ?? []).map((b) => b.name))
+    selectedBlocked.value = new Set(
+      [...selectedBlocked.value].filter((n) => blockedNames.has(n)),
+    )
   } catch (e) {
     toast.error(errorText(e))
   } finally {
     loading.value = false
+    if (silent) {
+      await nextTick()
+      window.scrollTo({ top: scrollY })
+    }
   }
 }
 onMounted(load)
@@ -115,6 +136,40 @@ const manualRows = computed(() => {
     .sort((a, b) => (sortAsc.value ? a.port - b.port : b.port - a.port))
 })
 
+const visibleContainers = computed(() => [...new Set(rows.value.map((r) => r.container))])
+const allVisibleSelected = computed(
+  () =>
+    visibleContainers.value.length > 0 &&
+    visibleContainers.value.every((n) => selected.value.has(n)),
+)
+function toggleSelect(name: string) {
+  const next = new Set(selected.value)
+  if (next.has(name)) next.delete(name)
+  else next.add(name)
+  selected.value = next
+}
+function toggleSelectAll() {
+  selected.value = allVisibleSelected.value
+    ? new Set()
+    : new Set(visibleContainers.value)
+}
+function toggleSelectBlocked(name: string) {
+  const next = new Set(selectedBlocked.value)
+  if (next.has(name)) next.delete(name)
+  else next.add(name)
+  selectedBlocked.value = next
+}
+const allBlockedSelected = computed(
+  () =>
+    !!data.value?.blocked?.length &&
+    data.value.blocked.every((b) => selectedBlocked.value.has(b.name)),
+)
+function toggleSelectAllBlocked() {
+  selectedBlocked.value = allBlockedSelected.value
+    ? new Set()
+    : new Set((data.value?.blocked ?? []).map((b) => b.name))
+}
+
 function stateChip(state: string): string {
   const s = state.toLowerCase()
   if (s.includes('running') || s.startsWith('up')) return 'green'
@@ -151,7 +206,7 @@ async function saveManual() {
     else await api.createManualPort(input)
     editor.value = null
     toast.success('已保存')
-    load()
+    await load(true)
   } catch (e) {
     formError.value = errorText(e)
   } finally {
@@ -166,7 +221,7 @@ async function confirmBlock() {
     await api.blockPortContainer(pendingBlock.value)
     toast.success(`已屏蔽「${pendingBlock.value}」，可在下方「已屏蔽」恢复`)
     pendingBlock.value = null
-    load()
+    await load(true)
   } catch (e) {
     toast.error(errorText(e))
   } finally {
@@ -179,11 +234,44 @@ async function unblock(name: string) {
   try {
     await api.unblockPortContainer(name)
     toast.success(`已恢复「${name}」`)
-    load()
+    await load(true)
   } catch (e) {
     toast.error(errorText(e))
   } finally {
     unblocking.value = null
+  }
+}
+
+async function confirmBatchBlock() {
+  const names = [...selected.value]
+  if (!names.length) return
+  batchBusy.value = true
+  try {
+    const res = await api.blockPortContainers(names)
+    toast.success(`已屏蔽 ${res.count} 个容器，可在下方「已屏蔽」恢复`)
+    selected.value = new Set()
+    pendingBatchBlock.value = false
+    await load(true)
+  } catch (e) {
+    toast.error(errorText(e))
+  } finally {
+    batchBusy.value = false
+  }
+}
+
+async function batchUnblock() {
+  const names = [...selectedBlocked.value]
+  if (!names.length) return
+  batchBusy.value = true
+  try {
+    const res = await api.unblockPortContainers(names)
+    toast.success(`已恢复 ${res.count} 个容器`)
+    selectedBlocked.value = new Set()
+    await load(true)
+  } catch (e) {
+    toast.error(errorText(e))
+  } finally {
+    batchBusy.value = false
   }
 }
 
@@ -194,7 +282,7 @@ async function confirmDelete() {
     await api.deleteManualPort(pendingDelete.value.id)
     pendingDelete.value = null
     toast.success('已删除')
-    load()
+    await load(true)
   } catch (e) {
     toast.error(errorText(e))
   } finally {
@@ -207,7 +295,7 @@ async function confirmDelete() {
   <div>
     <div class="toolbar">
       <input v-model="search" placeholder="搜索容器 / 镜像 / 端口" class="search-input" />
-      <button class="btn" @click="load">↻ 刷新</button>
+      <button class="btn" @click="load(true)">↻ 刷新</button>
     </div>
 
     <div v-if="loading" class="empty-state"><span class="spinner" /> 加载中…</div>
@@ -218,10 +306,25 @@ async function confirmDelete() {
       </p>
 
       <template v-if="data.dockerAvailable">
+        <div v-if="selected.size" class="batch-bar glass">
+          <span>已选 {{ selected.size }} 个容器</span>
+          <button class="btn btn-sm btn-danger" :disabled="batchBusy" @click="pendingBatchBlock = true">
+            批量屏蔽
+          </button>
+          <button class="btn btn-sm btn-ghost" @click="selected = new Set()">清除选择</button>
+        </div>
         <div class="table-wrap glass">
           <table class="data">
             <thead>
               <tr>
+                <th class="check-col">
+                  <input
+                    type="checkbox"
+                    :checked="allVisibleSelected"
+                    title="全选当前列表的容器"
+                    @change="toggleSelectAll"
+                  />
+                </th>
                 <th>容器</th>
                 <th>镜像</th>
                 <th>状态</th>
@@ -235,6 +338,14 @@ async function confirmDelete() {
             </thead>
             <tbody>
               <tr v-for="row in rows" :key="row.key" :class="{ conflict: row.conflict }">
+                <td class="check-col">
+                  <input
+                    type="checkbox"
+                    :checked="selected.has(row.container)"
+                    :title="`选择 ${row.container}（批量屏蔽）`"
+                    @change="toggleSelect(row.container)"
+                  />
+                </td>
                 <td class="mono cell-name">{{ row.container }}</td>
                 <td class="mono muted cell-image">{{ row.image }}</td>
                 <td><span class="chip" :class="stateChip(row.state)">{{ row.state }}</span></td>
@@ -268,7 +379,7 @@ async function confirmDelete() {
                 </td>
               </tr>
               <tr v-if="!rows.length">
-                <td colspan="7" class="empty-cell">没有匹配的容器端口</td>
+                <td colspan="8" class="empty-cell">没有匹配的容器端口</td>
               </tr>
             </tbody>
           </table>
@@ -282,11 +393,29 @@ async function confirmDelete() {
         <div class="manual-head">
           <h2>已屏蔽</h2>
           <span class="faint small">这些容器不出现在端口清单，也不计入冲突；恢复后重新显示</span>
+          <span class="spacer" />
+          <button
+            v-if="selectedBlocked.size"
+            class="btn btn-sm"
+            :disabled="batchBusy"
+            @click="batchUnblock"
+          >
+            <span v-if="batchBusy" class="spinner" />
+            批量恢复（{{ selectedBlocked.size }}）
+          </button>
         </div>
         <div class="table-wrap glass">
           <table class="data">
             <thead>
               <tr>
+                <th class="check-col">
+                  <input
+                    type="checkbox"
+                    :checked="allBlockedSelected"
+                    title="全选已屏蔽容器"
+                    @change="toggleSelectAllBlocked"
+                  />
+                </th>
                 <th>容器</th>
                 <th>镜像</th>
                 <th>状态</th>
@@ -296,6 +425,14 @@ async function confirmDelete() {
             </thead>
             <tbody>
               <tr v-for="b in data.blocked" :key="b.name" class="blocked-row">
+                <td class="check-col">
+                  <input
+                    type="checkbox"
+                    :checked="selectedBlocked.has(b.name)"
+                    :title="`选择 ${b.name}（批量恢复）`"
+                    @change="toggleSelectBlocked(b.name)"
+                  />
+                </td>
                 <td class="mono cell-name">{{ b.name }}</td>
                 <td class="mono muted cell-image">{{ b.exists ? b.image || '—' : '容器已不存在' }}</td>
                 <td>
@@ -415,6 +552,16 @@ async function confirmDelete() {
     />
 
     <ConfirmDialog
+      v-if="pendingBatchBlock"
+      title="批量屏蔽容器"
+      :message="`确定屏蔽选中的 ${selected.size} 个容器？它们将不再出现在端口清单中，端口也不计入冲突统计，可随时在「已屏蔽」区批量恢复。`"
+      confirm-text="批量屏蔽"
+      :busy="batchBusy"
+      @confirm="confirmBatchBlock"
+      @cancel="pendingBatchBlock = false"
+    />
+
+    <ConfirmDialog
       v-if="pendingDelete"
       title="删除登记"
       :message="`确定删除手动登记「${pendingDelete.name}（${pendingDelete.port}）」？`"
@@ -502,5 +649,24 @@ tr.conflict td {
 }
 .blocked-row td {
   opacity: 0.72;
+}
+.check-col {
+  width: 36px;
+  text-align: center;
+}
+.check-col input {
+  width: auto;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.batch-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 14px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-sm);
+  font-size: 13.5px;
 }
 </style>

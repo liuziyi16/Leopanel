@@ -394,3 +394,47 @@ func (s *Store) UnblockContainer(name string) error {
 	}
 	return nil
 }
+
+// BlockContainers hides many containers at once (batch block from the
+// ports console). Idempotent; returns how many were newly blocked.
+func (s *Store) BlockContainers(names []string) (int, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	now := time.Now().UTC().Format(time.RFC3339)
+	n := 0
+	for _, name := range names {
+		res, err := tx.Exec(`INSERT OR IGNORE INTO port_blocked_containers(name, created_at)
+			VALUES(?, ?)`, name, now)
+		if err != nil {
+			return 0, err
+		}
+		if c, _ := res.RowsAffected(); c > 0 {
+			n++
+		}
+	}
+	return n, tx.Commit()
+}
+
+// UnblockContainers restores many blocked containers at once.
+// Missing names are ignored; returns how many were restored.
+func (s *Store) UnblockContainers(names []string) (int, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	n := 0
+	for _, name := range names {
+		res, err := tx.Exec(`DELETE FROM port_blocked_containers WHERE name=?`, name)
+		if err != nil {
+			return 0, err
+		}
+		if c, _ := res.RowsAffected(); c > 0 {
+			n++
+		}
+	}
+	return n, tx.Commit()
+}

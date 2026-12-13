@@ -115,6 +115,9 @@ func (s *Server) Handler() http.Handler {
 	// Docker one-click card wizard (list suggestions + batch create).
 	mux.Handle("GET /api/docker/wizard", s.requireAuth(s.handleDockerWizard))
 	mux.Handle("POST /api/docker/wizard/create", s.requireAuth(s.handleDockerWizardCreate))
+	// Auto-bind existing unbound cards whose name exactly matches a container.
+	mux.Handle("GET /api/docker/autobind", s.requireAuth(s.handleDockerAutobindPreview))
+	mux.Handle("POST /api/docker/autobind", s.requireAuth(s.handleDockerAutobindApply))
 
 	// Bookmark HTML import is session-only (like backup import).
 	mux.Handle("POST /api/bookmarks/preview", s.requireSession(s.handleBookmarksPreview))
@@ -157,6 +160,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/ports/manual/{id}", s.requireAuth(s.handleDeleteManualPort))
 	mux.Handle("POST /api/ports/block", s.requireAuth(s.handleBlockPortContainer))
 	mux.Handle("DELETE /api/ports/block/{name}", s.requireAuth(s.handleUnblockPortContainer))
+	mux.Handle("POST /api/ports/block/batch", s.requireAuth(s.handleBlockPortContainers))
+	mux.Handle("POST /api/ports/unblock/batch", s.requireAuth(s.handleUnblockPortContainers))
 
 	mux.Handle("GET /api/alerts", s.requireAuth(s.handleAlerts))
 

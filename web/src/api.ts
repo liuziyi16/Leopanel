@@ -9,6 +9,7 @@ import type {
   DockerWizardCreateInput,
   DockerWizardCreateResult,
   DockerWizardData,
+  AutobindPreview,
   IconifyIcon,
   AuthStatus,
   CreatedToken,
@@ -169,6 +170,10 @@ export const api = {
   dockerWizard: () => request<DockerWizardData>('/api/docker/wizard'),
   dockerWizardCreate: (input: DockerWizardCreateInput) =>
     post<DockerWizardCreateResult>('/api/docker/wizard/create', input),
+  /** 同名未绑定卡片预览（卡片名与容器名完全一致） */
+  dockerAutobindPreview: () => request<AutobindPreview>('/api/docker/autobind'),
+  dockerAutobindApply: (cardIds?: number[]) =>
+    post<{ bound: Card[]; count: number }>('/api/docker/autobind', { cardIds }),
 
   // 死链检测（手动检测不受全局健康开关影响）
   checkDeadLinks: (input: { cardIds?: number[]; kinds?: DeadLinkKind[] }) =>
@@ -227,6 +232,12 @@ export const api = {
     post<{ ok: boolean; blocked: string }>('/api/ports/block', { name }),
   unblockPortContainer: (name: string) =>
     del<{ ok: boolean; unblocked: string }>(`/api/ports/block/${encodeURIComponent(name)}`),
+  blockPortContainers: (names: string[]) =>
+    post<{ ok: boolean; blocked: string[]; count: number }>('/api/ports/block/batch', { names }),
+  unblockPortContainers: (names: string[]) =>
+    post<{ ok: boolean; unblocked: string[]; count: number }>('/api/ports/unblock/batch', {
+      names,
+    }),
 
   // 数据备份（仅 session；导出不含密钥/Token/密码）
   exportBackup: async (): Promise<{ blob: Blob; filename: string }> => {
