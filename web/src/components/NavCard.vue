@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useCardMenu } from '../composables/useCardMenu'
 import type { Card, CardHealth } from '../types'
+import CardContextMenu from './CardContextMenu.vue'
 import type { ContainerInfo } from '../widget-api'
 import { nameHue, normalizeUrl } from '../utils'
 
@@ -178,135 +180,31 @@ const ramBarWidth = computed(() =>
   Math.min(100, Math.max(0, props.container?.memoryPercent ?? 0)),
 )
 
-/* ---------- 右键 / 长按菜单 ---------- */
-interface MenuItem {
-  key: string
-  label: string
-  danger?: boolean
-  dividerBefore?: boolean
-  action: () => void
-}
-const menu = ref<{ x: number; y: number } | null>(null)
-const menuItems = computed<MenuItem[]>(() => {
-  const c = props.card
-  const items: MenuItem[] = [
-    { key: 'open', label: '打开', action: () => emit('open-url', c, 'default') },
-    { key: 'window', label: '在小窗口打开', action: () => emit('open-window', c) },
-  ]
-  if (c.lanUrl.trim())
-    items.push({ key: 'lan', label: '打开内网地址', action: () => emit('open-url', c, 'lan') })
-  if (c.wanUrl.trim())
-    items.push({ key: 'wan', label: '打开外网地址', action: () => emit('open-url', c, 'wan') })
-  if (c.customUrl?.trim())
-    items.push({
-      key: 'custom',
-      label: '打开自定义地址',
-      action: () => emit('open-url', c, 'custom'),
-    })
-  if (c.lanUrl.trim() || c.wanUrl.trim() || c.customUrl?.trim())
-    items.push({
-      key: 'copy-link',
-      label: '复制链接',
-      dividerBefore: true,
-      action: () => emit('copy-link', c),
-    })
-  items.push({
-    key: 'duplicate',
-    label: '复制卡片',
-    dividerBefore: !(c.lanUrl.trim() || c.wanUrl.trim() || c.customUrl?.trim()),
-    action: () => emit('duplicate', c),
-  })
-  items.push({ key: 'edit', label: '编辑', action: () => emit('edit', c) })
-  items.push({ key: 'remove', label: '删除', danger: true, action: () => emit('remove', c) })
-  return items
-})
+/* ---------- 右键 / 长按菜单（与紧凑书签 chip 共用 useCardMenu） ---------- */
+const {
+  menu,
+  menuItems,
+  onMenuItem,
+  onContextMenu,
+  onPointerDown,
+  onPointerMove,
+  onPointerUp,
+  consumeSuppressClick,
+} = useCardMenu(
+  () => props.card,
+  {
+    openUrl: (c, target) => emit('open-url', c, target),
+    openWindow: (c) => emit('open-window', c),
+    duplicate: (c) => emit('duplicate', c),
+    copyLink: (c) => emit('copy-link', c),
+    edit: (c) => emit('edit', c),
+    remove: (c) => emit('remove', c),
+  },
+  () => props.preview,
+)
 
-const MENU_WIDTH = 188
-function openMenu(clientX: number, clientY: number) {
-  const estHeight = menuItems.value.length * 38 + 18
-  menu.value = {
-    x: Math.max(8, Math.min(clientX, window.innerWidth - MENU_WIDTH - 8)),
-    y: Math.max(8, Math.min(clientY, window.innerHeight - estHeight - 8)),
-  }
-}
-function closeMenu() {
-  menu.value = null
-}
-function onMenuItem(item: MenuItem) {
-  closeMenu()
-  item.action()
-}
-function onDocPointerDown(e: PointerEvent) {
-  if (!(e.target as HTMLElement).closest('.card-context-menu')) closeMenu()
-}
-function onDocKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') closeMenu()
-}
-function onDocScroll() {
-  closeMenu()
-}
-watch(menu, (m) => {
-  if (m) {
-    document.addEventListener('pointerdown', onDocPointerDown, true)
-    document.addEventListener('keydown', onDocKey, true)
-    window.addEventListener('scroll', onDocScroll, true)
-    window.addEventListener('resize', closeMenu)
-  } else {
-    document.removeEventListener('pointerdown', onDocPointerDown, true)
-    document.removeEventListener('keydown', onDocKey, true)
-    window.removeEventListener('scroll', onDocScroll, true)
-    window.removeEventListener('resize', closeMenu)
-  }
-})
-onUnmounted(() => {
-  menu.value = null
-  cancelLongPress()
-})
-
-let longPressTimer: ReturnType<typeof setTimeout> | null = null
-let longPressStart: { x: number; y: number } | null = null
-let suppressClick = false
-let lastLongPressAt = 0
-
-function cancelLongPress() {
-  if (longPressTimer) clearTimeout(longPressTimer)
-  longPressTimer = null
-  longPressStart = null
-}
-function onPointerDown(e: PointerEvent) {
-  if (props.preview || e.pointerType !== 'touch') return
-  if ((e.target as HTMLElement).closest('button')) return
-  cancelLongPress()
-  longPressStart = { x: e.clientX, y: e.clientY }
-  longPressTimer = setTimeout(() => {
-    lastLongPressAt = Date.now()
-    suppressClick = true
-    if (longPressStart) openMenu(longPressStart.x, longPressStart.y)
-    longPressTimer = null
-  }, 500)
-}
-function onPointerMove(e: PointerEvent) {
-  if (!longPressStart) return
-  if (Math.hypot(e.clientX - longPressStart.x, e.clientY - longPressStart.y) > 10)
-    cancelLongPress()
-}
-function onPointerUp() {
-  cancelLongPress()
-  // 长按松手后紧跟的 click 要吞掉；若 click 没来（手指滑出），别误吞下一次点击
-  if (suppressClick) setTimeout(() => (suppressClick = false), 400)
-}
-function onContextMenu(e: MouseEvent) {
-  if (props.preview) return
-  e.preventDefault()
-  // 触屏长按已开菜单时，浏览器还会补一个 contextmenu，别重复定位
-  if (Date.now() - lastLongPressAt < 700) return
-  openMenu(e.clientX, e.clientY)
-}
 function onClick() {
-  if (suppressClick) {
-    suppressClick = false
-    return
-  }
+  if (consumeSuppressClick()) return
   if (props.preview) return
   emit('click', props.card)
 }
@@ -425,27 +323,7 @@ function onClick() {
       <button class="icon-btn danger" title="删除" @click="emit('remove', card)">✕</button>
     </div>
 
-    <Teleport to="body">
-      <div
-        v-if="menu"
-        class="card-context-menu"
-        role="menu"
-        :style="{ left: `${menu.x}px`, top: `${menu.y}px`, width: `${MENU_WIDTH}px` }"
-        @contextmenu.prevent
-      >
-        <template v-for="item in menuItems" :key="item.key">
-          <div v-if="item.dividerBefore" class="menu-divider" />
-          <button
-            class="menu-item"
-            :class="{ danger: item.danger }"
-            role="menuitem"
-            @click="onMenuItem(item)"
-          >
-            {{ item.label }}
-          </button>
-        </template>
-      </div>
-    </Teleport>
+    <CardContextMenu :menu="menu" :items="menuItems" @select="onMenuItem" />
   </div>
 </template>
 
@@ -454,7 +332,7 @@ function onClick() {
   position: relative;
   height: 100%;
   min-width: 0;
-  padding: 13px 15px;
+  padding: var(--density-card-pad-y) var(--density-card-pad-x);
   cursor: pointer;
   transition: transform 0.15s ease, background 0.15s ease, opacity 0.15s ease;
   user-select: none;
@@ -775,53 +653,15 @@ function onClick() {
   border: 1px solid var(--border);
 }
 
-/* 右键 / 长按菜单（Teleport 到 body，玻璃质感） */
-.card-context-menu {
-  position: fixed;
-  z-index: 300;
-  padding: 5px;
-  border-radius: 12px;
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-lg);
-  backdrop-filter: blur(18px) saturate(1.5);
-  -webkit-backdrop-filter: blur(18px) saturate(1.5);
-  animation: menu-in 0.12s ease;
+:root[data-density='loose'] .card-name {
+  font-size: 16px;
 }
-@keyframes menu-in {
-  from {
-    opacity: 0;
-    transform: translateY(3px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+:root[data-density='compact'] .card-name {
+  font-size: 14px;
 }
-.menu-item {
-  display: block;
-  width: 100%;
-  text-align: left;
-  border: none;
-  background: transparent;
-  color: var(--text);
-  font-size: 13.5px;
-  padding: 8px 11px;
-  border-radius: 8px;
-  white-space: nowrap;
+:root[data-density='compact'] .card-name.center {
+  font-size: 12.5px;
 }
-.menu-item:hover {
-  background: var(--chip-bg);
-}
-.menu-item.danger {
-  color: var(--red);
-}
-.menu-divider {
-  height: 1px;
-  background: var(--border);
-  margin: 5px 6px;
-}
-
 @media (hover: none) {
   .nav-card:hover {
     transform: none;
@@ -882,10 +722,6 @@ function onClick() {
   .size-1-1 .card-actions .icon-btn {
     width: 34px;
     height: 34px;
-  }
-  .menu-item {
-    padding: 11px;
-    font-size: 14px;
   }
 }
 </style>

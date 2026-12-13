@@ -137,6 +137,7 @@ func DefaultRegistry() *Registry {
 		briefingLinkWidget(),
 		todoSummaryWidget(),
 		magpieUsageWidget(),
+		calendarWidget(),
 	)
 }
 

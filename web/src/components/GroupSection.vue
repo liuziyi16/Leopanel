@@ -19,6 +19,7 @@ const emit = defineEmits<{
   'toggle-collapse': [group: Group]
   'move-group': [group: Group, dir: -1 | 1]
   rename: [group: Group]
+  'toggle-display-mode': [group: Group]
   remove: [group: Group]
   'group-dragstart': [group: Group, e: DragEvent]
   'section-dragover': [group: Group, e: DragEvent]
@@ -81,6 +82,14 @@ const emit = defineEmits<{
           ＋
         </button>
         <template v-if="editMode">
+          <button
+            class="icon-btn display-mode-btn"
+            :title="group.displayMode === 'compact' ? '当前紧凑书签，切换为普通卡片' : '当前普通卡片，切换为紧凑书签'"
+            :aria-label="group.displayMode === 'compact' ? '切换为普通卡片' : '切换为紧凑书签'"
+            @click="emit('toggle-display-mode', group)"
+          >
+            {{ group.displayMode === 'compact' ? '▦' : '☰' }}
+          </button>
           <button class="icon-btn" title="编辑分组" aria-label="编辑分组" @click="emit('rename', group)">✎</button>
           <button class="icon-btn danger" title="删除分组" aria-label="删除分组" @click="emit('remove', group)">✕</button>
         </template>
@@ -97,7 +106,7 @@ const emit = defineEmits<{
 <style scoped>
 .group-section {
   position: relative;
-  margin-top: 30px;
+  margin-top: var(--density-group-gap);
   border-radius: var(--radius);
   transition: opacity 0.15s ease;
 }
@@ -179,6 +188,9 @@ const emit = defineEmits<{
 }
 .add-btn {
   font-size: 16px;
+}
+.display-mode-btn {
+  font-size: 13px;
 }
 /* 折叠动画：grid 行高 1fr→0fr，展开时 overflow 可见以免裁掉拖拽指示/hover 位移 */
 .group-body {

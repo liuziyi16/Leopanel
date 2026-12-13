@@ -29,17 +29,32 @@ type Daily struct {
 	PrecipProb *float64 `json:"precipProb"`
 }
 
+// Hourly is one hour of forecast. Time is local wall-clock
+// ("2006-01-02T15:04" from Open-Meteo, RFC3339 with offset from
+// QWeather); Label is the display hour ("15时"). PrecipProb is a
+// percent, PrecipMm millimetres; nil when the provider has no data.
+type Hourly struct {
+	Time       string   `json:"time"`
+	Label      string   `json:"label"`
+	TempC      float64  `json:"tempC"`
+	Code       int      `json:"code"`
+	Text       string   `json:"text"`
+	PrecipProb *float64 `json:"precipProb"`
+	PrecipMm   *float64 `json:"precipMm"`
+}
+
 type Result struct {
-	City       string  `json:"city"`
-	TempC      float64 `json:"tempC"`
-	Text       string  `json:"text"`
-	FeelsLikeC float64 `json:"feelsLikeC"`
-	Humidity   int     `json:"humidity"`
-	WindText   string  `json:"windText"`
-	Code       int     `json:"code"`
-	Daily      []Daily `json:"daily"`
-	Provider   string  `json:"provider"`
-	UpdatedAt  string  `json:"updatedAt"`
+	City       string   `json:"city"`
+	TempC      float64  `json:"tempC"`
+	Text       string   `json:"text"`
+	FeelsLikeC float64  `json:"feelsLikeC"`
+	Humidity   int      `json:"humidity"`
+	WindText   string   `json:"windText"`
+	Code       int      `json:"code"`
+	Daily      []Daily  `json:"daily"`
+	Hourly     []Hourly `json:"hourly"` // next 24h; [] when provider has none
+	Provider   string   `json:"provider"`
+	UpdatedAt  string   `json:"updatedAt"`
 }
 
 // Config carries decrypted keys; keys never leave the server.
@@ -115,6 +130,12 @@ func (s *Service) Get(ctx context.Context, cfg Config) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	if result.Daily == nil {
+		result.Daily = []Daily{}
+	}
+	if result.Hourly == nil {
+		result.Hourly = []Hourly{}
+	}
 	result.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	s.mu.Lock()
 	s.cache[key] = cacheEntry{result: result, expires: time.Now().Add(10 * time.Minute)}
@@ -169,11 +190,14 @@ func (s *Service) fetchOpenMeteo(ctx context.Context, city string) (*Result, err
 		"longitude":     {strconv.FormatFloat(loc.Longitude, 'f', 4, 64)},
 		"current":       {"temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m"},
 		"daily":         {"weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"},
+		"hourly":        {"temperature_2m,weather_code,precipitation_probability,precipitation"},
 		"timezone":      {"auto"},
 		"forecast_days": {"3"},
 	}.Encode()
 	var fc struct {
-		Current struct {
+		Timezone string `json:"timezone"`
+		Current  struct {
+			Time        string  `json:"time"`
 			Temperature float64 `json:"temperature_2m"`
 			Humidity    float64 `json:"relative_humidity_2m"`
 			Apparent    float64 `json:"apparent_temperature"`
@@ -188,6 +212,13 @@ func (s *Service) fetchOpenMeteo(ctx context.Context, city string) (*Result, err
 			TempMin    []float64  `json:"temperature_2m_min"`
 			PrecipProb []*float64 `json:"precipitation_probability_max"`
 		} `json:"daily"`
+		Hourly struct {
+			Time       []string   `json:"time"`
+			Temp       []float64  `json:"temperature_2m"`
+			Code       []int      `json:"weather_code"`
+			PrecipProb []*float64 `json:"precipitation_probability"`
+			PrecipMm   []*float64 `json:"precipitation"`
+		} `json:"hourly"`
 	}
 	if err := s.getJSON(ctx, fcURL, nil, &fc); err != nil {
 		return nil, fmt.Errorf("Open-Meteo 预报: %w", err)
@@ -202,6 +233,9 @@ func (s *Service) fetchOpenMeteo(ctx context.Context, city string) (*Result, err
 		WindText:   windTextFromDegrees(fc.Current.WindDir, fc.Current.WindSpeed),
 		Provider:   "openmeteo",
 		Daily:      []Daily{},
+		Hourly: sliceOpenMeteoHourly(fc.Hourly.Time, fc.Hourly.Temp,
+			fc.Hourly.Code, fc.Hourly.PrecipProb, fc.Hourly.PrecipMm,
+			fc.Current.Time, time.Now(), fc.Timezone),
 	}
 	for i, date := range fc.Daily.Time {
 		d := Daily{Date: date, Label: dayLabel(date, i)}
@@ -301,6 +335,7 @@ func (s *Service) fetchGaode(ctx context.Context, cfg Config) (*Result, error) {
 		WindText:   strings.TrimSpace(live.WindDirection + "风 " + live.WindPower + "级"),
 		Provider:   "gaode",
 		Daily:      []Daily{},
+		Hourly:     []Hourly{}, // Gaode has no hourly forecast API
 	}
 	casts := all.Forecasts[0].Casts
 	if len(casts) > 3 {
@@ -410,6 +445,7 @@ func (s *Service) fetchQweather(ctx context.Context, cfg Config) (*Result, error
 		WindText:   strings.TrimSpace(now.Now.WindDir + " " + now.Now.WindScale + "级"),
 		Provider:   "qweather",
 		Daily:      []Daily{},
+		Hourly:     []Hourly{},
 	}
 	for i, d := range daily.Daily {
 		res.Daily = append(res.Daily, Daily{
@@ -422,7 +458,115 @@ func (s *Service) fetchQweather(ctx context.Context, cfg Config) (*Result, error
 			// QWeather precip is mm, not a probability; leave null.
 		})
 	}
+	// Hourly is best-effort: a 24h failure keeps the daily result.
+	res.Hourly = s.fetchQweatherHourly(ctx, base, locID, headers)
 	return res, nil
+}
+
+// qweatherHourlyEntry mirrors one /v7/weather/24h hourly item.
+type qweatherHourlyEntry struct {
+	FxTime string `json:"fxTime"`
+	Temp   string `json:"temp"`
+	Icon   string `json:"icon"`
+	Text   string `json:"text"`
+	Pop    string `json:"pop"`    // precipitation probability %
+	Precip string `json:"precip"` // precipitation mm
+}
+
+// parseQweatherHourly converts 24h entries to Hourly (max 24);
+// unparsable pop/precip stay nil instead of becoming 0.
+func parseQweatherHourly(entries []qweatherHourlyEntry) []Hourly {
+	out := []Hourly{}
+	for _, e := range entries {
+		if len(out) >= 24 {
+			break
+		}
+		h := Hourly{
+			Time:  e.FxTime,
+			TempC: parseFloat(e.Temp),
+			Code:  QweatherIconToWMO(e.Icon),
+			Text:  e.Text,
+		}
+		// QWeather fxTime has no seconds ("2026-12-13T20:00+08:00").
+		if t, err := time.Parse("2006-01-02T15:04-07:00", e.FxTime); err == nil {
+			h.Label = fmt.Sprintf("%d时", t.Hour())
+		} else if t, err := time.Parse(time.RFC3339, e.FxTime); err == nil {
+			h.Label = fmt.Sprintf("%d时", t.Hour())
+		}
+		if v, err := strconv.ParseFloat(strings.TrimSpace(e.Pop), 64); err == nil {
+			h.PrecipProb = &v
+		}
+		if v, err := strconv.ParseFloat(strings.TrimSpace(e.Precip), 64); err == nil {
+			h.PrecipMm = &v
+		}
+		out = append(out, h)
+	}
+	return out
+}
+
+func (s *Service) fetchQweatherHourly(ctx context.Context, base, locID string, headers map[string]string) []Hourly {
+	var hourly struct {
+		Code   string                `json:"code"`
+		Hourly []qweatherHourlyEntry `json:"hourly"`
+	}
+	url := base + "/v7/weather/24h?location=" + url.QueryEscape(locID)
+	if err := s.getJSON(ctx, url, headers, &hourly); err != nil || hourly.Code != "200" {
+		return []Hourly{}
+	}
+	return parseQweatherHourly(hourly.Hourly)
+}
+
+// sliceOpenMeteoHourly picks the next 24 hours starting at the
+// current local hour. currentTime is the API's current.time in the
+// forecast timezone ("2006-01-02T15:04"); when absent, now is
+// converted into tzName. Hourly timestamps use the same local
+// format, so the start index is a lexicographic scan.
+func sliceOpenMeteoHourly(times []string, temps []float64, codes []int,
+	precipProb, precipMm []*float64, currentTime string, now time.Time, tzName string) []Hourly {
+	out := []Hourly{}
+	if len(times) == 0 {
+		return out
+	}
+	startKey := ""
+	if len(currentTime) >= 13 {
+		startKey = currentTime[:13] // truncate to the hour
+	} else {
+		loc := now.Location()
+		if tzName != "" {
+			if loaded, err := time.LoadLocation(tzName); err == nil {
+				loc = loaded
+			}
+		}
+		startKey = now.In(loc).Format("2006-01-02T15")
+	}
+	start := len(times) - 1 // all in the past: keep at least the last
+	for i, ts := range times {
+		if len(ts) >= 13 && ts[:13] >= startKey {
+			start = i
+			break
+		}
+	}
+	for i := start; i < len(times) && len(out) < 24; i++ {
+		h := Hourly{Time: times[i]}
+		if t, err := time.Parse("2006-01-02T15:04", times[i]); err == nil {
+			h.Label = fmt.Sprintf("%d时", t.Hour())
+		}
+		if i < len(temps) {
+			h.TempC = temps[i]
+		}
+		if i < len(codes) {
+			h.Code = codes[i]
+			h.Text = WMOText(h.Code)
+		}
+		if i < len(precipProb) {
+			h.PrecipProb = precipProb[i]
+		}
+		if i < len(precipMm) {
+			h.PrecipMm = precipMm[i]
+		}
+		out = append(out, h)
+	}
+	return out
 }
 
 // --- shared helpers / mappings ---

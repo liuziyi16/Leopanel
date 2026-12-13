@@ -109,7 +109,16 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/cards/{id}", s.requireAuth(s.handleDeleteCard))
 	mux.Handle("POST /api/cards/{id}/duplicate", s.requireAuth(s.handleDuplicateCard))
 	mux.Handle("GET /api/cards/health", s.requireAuth(s.handleCardsHealth))
+	mux.Handle("POST /api/cards/deadlinks/check", s.requireAuth(s.handleDeadLinksCheck))
 	mux.Handle("POST /api/site-meta", s.requireAuth(s.handleSiteMeta))
+
+	// Docker one-click card wizard (list suggestions + batch create).
+	mux.Handle("GET /api/docker/wizard", s.requireAuth(s.handleDockerWizard))
+	mux.Handle("POST /api/docker/wizard/create", s.requireAuth(s.handleDockerWizardCreate))
+
+	// Bookmark HTML import is session-only (like backup import).
+	mux.Handle("POST /api/bookmarks/preview", s.requireSession(s.handleBookmarksPreview))
+	mux.Handle("POST /api/bookmarks/import", s.requireSession(s.handleBookmarksImport))
 
 	// Config backup is session-only (like tokens/password): an API
 	// token must not be able to exfiltrate or overwrite the whole panel.

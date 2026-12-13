@@ -2,6 +2,13 @@ import type {
   Alerts,
   ApiToken,
   BackupFile,
+  BookmarkImportResult,
+  BookmarkPreview,
+  DeadLinkCheckResponse,
+  DeadLinkKind,
+  DockerWizardCreateInput,
+  DockerWizardCreateResult,
+  DockerWizardData,
   IconifyIcon,
   AuthStatus,
   CreatedToken,
@@ -108,6 +115,7 @@ export const api = {
     icon: string
     iconStyle: Group['iconStyle']
     hideTitle: boolean
+    displayMode: Group['displayMode']
   }) => post<Group>('/api/groups', input),
   updateGroup: (
     id: number,
@@ -117,6 +125,7 @@ export const api = {
       icon?: string
       iconStyle?: Group['iconStyle']
       hideTitle?: boolean
+      displayMode?: Group['displayMode']
     },
   ) => put<Group>(`/api/groups/${id}`, patch),
   deleteGroup: (id: number) => del<{ ok: boolean }>(`/api/groups/${id}`),
@@ -155,6 +164,29 @@ export const api = {
     request<{ icons: IconifyIcon[]; total: number }>(
       `/api/iconify/search?q=${encodeURIComponent(q)}`,
     ),
+
+  // Docker 一键建卡向导
+  dockerWizard: () => request<DockerWizardData>('/api/docker/wizard'),
+  dockerWizardCreate: (input: DockerWizardCreateInput) =>
+    post<DockerWizardCreateResult>('/api/docker/wizard/create', input),
+
+  // 死链检测（手动检测不受全局健康开关影响）
+  checkDeadLinks: (input: { cardIds?: number[]; kinds?: DeadLinkKind[] }) =>
+    post<DeadLinkCheckResponse>('/api/cards/deadlinks/check', input),
+
+  // 浏览器书签 HTML 导入（仅 session）
+  previewBookmarks: (file: File) => {
+    const body = new FormData()
+    body.append('file', file)
+    return request<BookmarkPreview>('/api/bookmarks/preview', { method: 'POST', body })
+  },
+  importBookmarks: (file: File, mode: 'compact' | 'card', dedupe: boolean) => {
+    const body = new FormData()
+    body.append('file', file)
+    body.append('mode', mode)
+    body.append('dedupe', dedupe ? 'true' : 'false')
+    return request<BookmarkImportResult>('/api/bookmarks/import', { method: 'POST', body })
+  },
 
   // settings / weather / alerts
   getSettings: () => request<Settings>('/api/settings'),

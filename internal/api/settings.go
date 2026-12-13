@@ -15,27 +15,29 @@ import (
 // Setting keys in the settings table. API keys are stored AES-GCM
 // encrypted under *KeyEnc and never returned (has_* flags only).
 const (
-	setWeatherCity      = "weatherCity"
-	setWeatherProvider  = "weatherProvider"
-	setGaodeKeyEnc      = "gaodeKeyEnc"
-	setQweatherKeyEnc   = "qweatherKeyEnc"
-	setQweatherHost     = "qweatherHost"
-	setTheme            = "theme"
-	setLanCidrs         = "lanCidrs"
-	setWallpaperSource  = "wallpaperSource"
-	setWallpaperRefresh = "wallpaperRefresh"
-	setWallpaperURL     = "wallpaperUrl"
-	setWallpaperBlur    = "wallpaperBlur"
-	setWallpaperDim     = "wallpaperDim"
-	setDefaultOpenMode  = "defaultOpenMode" // new | current | window
-	setSearchEngine     = "searchEngine"    // site | baidu | bing | google | duckduckgo | custom
-	setCustomSearchURL  = "customSearchUrl" // URL template with %s placeholder
-	setCustomCSS        = "customCss"
-	setSiteTitle        = "siteTitle"       // '' = default "Leopanel"
-	setSiteLogo         = "siteLogo"        // icon value, '' = built-in logo
-	setSiteLogoStyle    = "siteLogoStyle"   // text | image | online | '' (infer)
-	setAccentColor      = "accentColor"     // '' = default orange, else #rrggbb
-	setCardHealthCheck  = "cardHealthCheck" // ''/'1' = on (default), '0' = off
+	setWeatherCity       = "weatherCity"
+	setWeatherProvider   = "weatherProvider"
+	setGaodeKeyEnc       = "gaodeKeyEnc"
+	setQweatherKeyEnc    = "qweatherKeyEnc"
+	setQweatherHost      = "qweatherHost"
+	setTheme             = "theme"
+	setLanCidrs          = "lanCidrs"
+	setWallpaperSource   = "wallpaperSource"
+	setWallpaperRefresh  = "wallpaperRefresh"
+	setWallpaperURL      = "wallpaperUrl"
+	setWallpaperBlur     = "wallpaperBlur"
+	setWallpaperDim      = "wallpaperDim"
+	setDefaultOpenMode   = "defaultOpenMode" // new | current | window
+	setSearchEngine      = "searchEngine"    // site | baidu | bing | google | duckduckgo | custom
+	setCustomSearchURL   = "customSearchUrl" // URL template with %s placeholder
+	setCustomCSS         = "customCss"
+	setSiteTitle         = "siteTitle"         // '' = default "Leopanel"
+	setSiteLogo          = "siteLogo"          // icon value, '' = built-in logo
+	setSiteLogoStyle     = "siteLogoStyle"     // text | image | online | '' (infer)
+	setAccentColor       = "accentColor"       // '' = default orange, else #rrggbb
+	setCardHealthCheck   = "cardHealthCheck"   // ''/'1' = on (default), '0' = off
+	setLayoutDensity     = "layoutDensity"     // loose | standard | compact
+	setCalendarWeekStart = "calendarWeekStart" // monday | sunday
 )
 
 // maxCustomCSSBytes caps the user stylesheet (plenty for panel tweaks,
@@ -75,6 +77,33 @@ func normalizeAccentColor(v string) (string, error) {
 // (default on; per-card opt-out lives on the card itself).
 func (s *Server) cardHealthCheckEnabled() bool {
 	return strings.TrimSpace(s.settingOr(setCardHealthCheck, "1")) != "0"
+}
+
+func validLayoutDensity(v string) bool {
+	return v == "loose" || v == "standard" || v == "compact"
+}
+
+func validCalendarWeekStart(v string) bool {
+	return v == "monday" || v == "sunday"
+}
+
+// layoutDensity is the homepage spacing density (default standard;
+// unknown stored values degrade to the default).
+func (s *Server) layoutDensity() string {
+	v := strings.TrimSpace(s.settingOr(setLayoutDensity, "standard"))
+	if !validLayoutDensity(v) {
+		return "standard"
+	}
+	return v
+}
+
+// calendarWeekStart is the global calendar week start (default monday).
+func (s *Server) calendarWeekStart() string {
+	v := strings.TrimSpace(s.settingOr(setCalendarWeekStart, "monday"))
+	if !validCalendarWeekStart(v) {
+		return "monday"
+	}
+	return v
 }
 
 func validSearchEngine(v string) bool {
@@ -126,28 +155,30 @@ func sanitizeCustomCSS(css string) string {
 }
 
 type settingsView struct {
-	WeatherCity      string `json:"weatherCity"`
-	WeatherProvider  string `json:"weatherProvider"`
-	HasGaodeKey      bool   `json:"hasGaodeKey"`
-	HasQweatherKey   bool   `json:"hasQweatherKey"`
-	QweatherHost     string `json:"qweatherHost"`
-	Theme            string `json:"theme"`
-	LanCidrs         string `json:"lanCidrs"`
-	WallpaperSource  string `json:"wallpaperSource"`  // off | bing | random | custom
-	WallpaperRefresh string `json:"wallpaperRefresh"` // open | hourly | daily
-	WallpaperURL     string `json:"wallpaperUrl"`
-	WallpaperBlur    int    `json:"wallpaperBlur"`   // px, 0..30
-	WallpaperDim     int    `json:"wallpaperDim"`    // overlay percent, 0..80
-	DefaultOpenMode  string `json:"defaultOpenMode"` // new | current | window
-	SearchEngine     string `json:"searchEngine"`
-	CustomSearchURL  string `json:"customSearchUrl"`
-	CustomCSS        string `json:"customCss"`
-	SiteTitle        string `json:"siteTitle"`
-	SiteLogo         string `json:"siteLogo"`
-	SiteLogoStyle    string `json:"siteLogoStyle"`
-	AccentColor      string `json:"accentColor"` // '' = default
-	CardHealthCheck  bool   `json:"cardHealthCheck"`
-	MasterKeySet     bool   `json:"masterKeySet"`
+	WeatherCity       string `json:"weatherCity"`
+	WeatherProvider   string `json:"weatherProvider"`
+	HasGaodeKey       bool   `json:"hasGaodeKey"`
+	HasQweatherKey    bool   `json:"hasQweatherKey"`
+	QweatherHost      string `json:"qweatherHost"`
+	Theme             string `json:"theme"`
+	LanCidrs          string `json:"lanCidrs"`
+	WallpaperSource   string `json:"wallpaperSource"`  // off | bing | random | custom
+	WallpaperRefresh  string `json:"wallpaperRefresh"` // open | hourly | daily
+	WallpaperURL      string `json:"wallpaperUrl"`
+	WallpaperBlur     int    `json:"wallpaperBlur"`   // px, 0..30
+	WallpaperDim      int    `json:"wallpaperDim"`    // overlay percent, 0..80
+	DefaultOpenMode   string `json:"defaultOpenMode"` // new | current | window
+	SearchEngine      string `json:"searchEngine"`
+	CustomSearchURL   string `json:"customSearchUrl"`
+	CustomCSS         string `json:"customCss"`
+	SiteTitle         string `json:"siteTitle"`
+	SiteLogo          string `json:"siteLogo"`
+	SiteLogoStyle     string `json:"siteLogoStyle"`
+	AccentColor       string `json:"accentColor"` // '' = default
+	CardHealthCheck   bool   `json:"cardHealthCheck"`
+	LayoutDensity     string `json:"layoutDensity"`     // loose | standard | compact
+	CalendarWeekStart string `json:"calendarWeekStart"` // monday | sunday
+	MasterKeySet      bool   `json:"masterKeySet"`
 }
 
 func (s *Server) settingOr(key, fallback string) string {
@@ -214,28 +245,30 @@ func (s *Server) settingsViewOf() settingsView {
 	gaodeEnc, _ := s.st.Setting(setGaodeKeyEnc)
 	qweatherEnc, _ := s.st.Setting(setQweatherKeyEnc)
 	return settingsView{
-		WeatherCity:      s.settingOr(setWeatherCity, "北京"),
-		WeatherProvider:  s.settingOr(setWeatherProvider, "openmeteo"),
-		HasGaodeKey:      gaodeEnc != "",
-		HasQweatherKey:   qweatherEnc != "",
-		QweatherHost:     s.settingOr(setQweatherHost, ""),
-		Theme:            s.settingOr(setTheme, "system"),
-		LanCidrs:         s.settingOr(setLanCidrs, ""),
-		WallpaperSource:  wp.Source,
-		WallpaperRefresh: wp.Refresh,
-		WallpaperURL:     wp.URL,
-		WallpaperBlur:    wp.Blur,
-		WallpaperDim:     wp.Dim,
-		DefaultOpenMode:  s.defaultOpenMode(),
-		SearchEngine:     s.searchEngine(),
-		CustomSearchURL:  strings.TrimSpace(s.settingOr(setCustomSearchURL, "")),
-		CustomCSS:        sanitizeCustomCSS(s.settingOr(setCustomCSS, "")),
-		SiteTitle:        s.siteTitle(),
-		SiteLogo:         siteLogo,
-		SiteLogoStyle:    siteLogoStyle,
-		AccentColor:      accentColorOf(s),
-		CardHealthCheck:  s.cardHealthCheckEnabled(),
-		MasterKeySet:     s.box != nil,
+		WeatherCity:       s.settingOr(setWeatherCity, "北京"),
+		WeatherProvider:   s.settingOr(setWeatherProvider, "openmeteo"),
+		HasGaodeKey:       gaodeEnc != "",
+		HasQweatherKey:    qweatherEnc != "",
+		QweatherHost:      s.settingOr(setQweatherHost, ""),
+		Theme:             s.settingOr(setTheme, "system"),
+		LanCidrs:          s.settingOr(setLanCidrs, ""),
+		WallpaperSource:   wp.Source,
+		WallpaperRefresh:  wp.Refresh,
+		WallpaperURL:      wp.URL,
+		WallpaperBlur:     wp.Blur,
+		WallpaperDim:      wp.Dim,
+		DefaultOpenMode:   s.defaultOpenMode(),
+		SearchEngine:      s.searchEngine(),
+		CustomSearchURL:   strings.TrimSpace(s.settingOr(setCustomSearchURL, "")),
+		CustomCSS:         sanitizeCustomCSS(s.settingOr(setCustomCSS, "")),
+		SiteTitle:         s.siteTitle(),
+		SiteLogo:          siteLogo,
+		SiteLogoStyle:     siteLogoStyle,
+		AccentColor:       accentColorOf(s),
+		CardHealthCheck:   s.cardHealthCheckEnabled(),
+		LayoutDensity:     s.layoutDensity(),
+		CalendarWeekStart: s.calendarWeekStart(),
+		MasterKeySet:      s.box != nil,
 	}
 }
 
@@ -277,15 +310,17 @@ type settingsRequest struct {
 	WallpaperBlur    *int    `json:"wallpaperBlur"`
 	WallpaperDim     *int    `json:"wallpaperDim"`
 	// Pointers for the same partial-update reason as wallpaper fields.
-	DefaultOpenMode *string `json:"defaultOpenMode"`
-	SearchEngine    *string `json:"searchEngine"`
-	CustomSearchURL *string `json:"customSearchUrl"`
-	CustomCSS       *string `json:"customCss"`
-	SiteTitle       *string `json:"siteTitle"`
-	SiteLogo        *string `json:"siteLogo"`
-	SiteLogoStyle   *string `json:"siteLogoStyle"`
-	AccentColor     *string `json:"accentColor"`
-	CardHealthCheck *bool   `json:"cardHealthCheck"`
+	DefaultOpenMode   *string `json:"defaultOpenMode"`
+	SearchEngine      *string `json:"searchEngine"`
+	CustomSearchURL   *string `json:"customSearchUrl"`
+	CustomCSS         *string `json:"customCss"`
+	SiteTitle         *string `json:"siteTitle"`
+	SiteLogo          *string `json:"siteLogo"`
+	SiteLogoStyle     *string `json:"siteLogoStyle"`
+	AccentColor       *string `json:"accentColor"`
+	CardHealthCheck   *bool   `json:"cardHealthCheck"`
+	LayoutDensity     *string `json:"layoutDensity"`
+	CalendarWeekStart *string `json:"calendarWeekStart"`
 }
 
 func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
@@ -440,27 +475,45 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 	if req.CardHealthCheck != nil {
 		cardHealthCheck = *req.CardHealthCheck
 	}
+	layoutDensity := s.layoutDensity()
+	if req.LayoutDensity != nil {
+		layoutDensity = strings.TrimSpace(*req.LayoutDensity)
+	}
+	if !validLayoutDensity(layoutDensity) {
+		writeError(w, http.StatusBadRequest, "layoutDensity 必须是 loose / standard / compact")
+		return
+	}
+	calendarWeekStart := s.calendarWeekStart()
+	if req.CalendarWeekStart != nil {
+		calendarWeekStart = strings.TrimSpace(*req.CalendarWeekStart)
+	}
+	if !validCalendarWeekStart(calendarWeekStart) {
+		writeError(w, http.StatusBadRequest, "calendarWeekStart 必须是 monday / sunday")
+		return
+	}
 
 	updates := map[string]string{
-		setWeatherCity:      city,
-		setWeatherProvider:  provider,
-		setQweatherHost:     qweatherHost,
-		setTheme:            theme,
-		setLanCidrs:         lanCidrs,
-		setWallpaperSource:  wp.Source,
-		setWallpaperRefresh: wp.Refresh,
-		setWallpaperURL:     wp.URL,
-		setWallpaperBlur:    strconv.Itoa(wp.Blur),
-		setWallpaperDim:     strconv.Itoa(wp.Dim),
-		setDefaultOpenMode:  defaultOpenMode,
-		setSearchEngine:     searchEngine,
-		setCustomSearchURL:  customSearchURL,
-		setCustomCSS:        customCSS,
-		setSiteTitle:        siteTitle,
-		setSiteLogo:         siteLogo,
-		setSiteLogoStyle:    siteLogoStyle,
-		setAccentColor:      accentColor,
-		setCardHealthCheck:  map[bool]string{true: "1", false: "0"}[cardHealthCheck],
+		setWeatherCity:       city,
+		setWeatherProvider:   provider,
+		setQweatherHost:      qweatherHost,
+		setTheme:             theme,
+		setLanCidrs:          lanCidrs,
+		setWallpaperSource:   wp.Source,
+		setWallpaperRefresh:  wp.Refresh,
+		setWallpaperURL:      wp.URL,
+		setWallpaperBlur:     strconv.Itoa(wp.Blur),
+		setWallpaperDim:      strconv.Itoa(wp.Dim),
+		setDefaultOpenMode:   defaultOpenMode,
+		setSearchEngine:      searchEngine,
+		setCustomSearchURL:   customSearchURL,
+		setCustomCSS:         customCSS,
+		setSiteTitle:         siteTitle,
+		setSiteLogo:          siteLogo,
+		setSiteLogoStyle:     siteLogoStyle,
+		setAccentColor:       accentColor,
+		setCardHealthCheck:   map[bool]string{true: "1", false: "0"}[cardHealthCheck],
+		setLayoutDensity:     layoutDensity,
+		setCalendarWeekStart: calendarWeekStart,
 	}
 	for key, plain := range map[string]string{
 		setGaodeKeyEnc:    strings.TrimSpace(req.GaodeKey),

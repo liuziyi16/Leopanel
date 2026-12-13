@@ -112,8 +112,9 @@ INSERT INTO cards(group_id, name, icon, lan_url, sort)
 	if err != nil || g.Icon != "🐳" || g.IconStyle != "text" || !g.HideTitle || g.Name != "改名组" {
 		t.Errorf("group icon = %+v err=%v", g, err)
 	}
-	createdGroup, err := st.CreateGroup("图标组", "/api/iconify/icon?name=mdi%3Ahome", "online", true)
-	if err != nil || createdGroup.IconStyle != "online" || !createdGroup.HideTitle {
+	createdGroup, err := st.CreateGroup("图标组", "/api/iconify/icon?name=mdi%3Ahome", "online", true, "compact")
+	if err != nil || createdGroup.IconStyle != "online" || !createdGroup.HideTitle ||
+		createdGroup.DisplayMode != "compact" {
 		t.Errorf("created group = %+v err=%v", createdGroup, err)
 	}
 

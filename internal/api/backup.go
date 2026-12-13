@@ -32,25 +32,27 @@ const (
 // backupSettings is the exportable subset of settings. Pointer fields
 // on import distinguish "absent" (keep current) from "set to empty".
 type backupSettings struct {
-	WeatherCity      *string `json:"weatherCity,omitempty"`
-	WeatherProvider  *string `json:"weatherProvider,omitempty"`
-	QweatherHost     *string `json:"qweatherHost,omitempty"`
-	Theme            *string `json:"theme,omitempty"`
-	LanCidrs         *string `json:"lanCidrs,omitempty"`
-	WallpaperSource  *string `json:"wallpaperSource,omitempty"`
-	WallpaperRefresh *string `json:"wallpaperRefresh,omitempty"`
-	WallpaperURL     *string `json:"wallpaperUrl,omitempty"`
-	WallpaperBlur    *int    `json:"wallpaperBlur,omitempty"`
-	WallpaperDim     *int    `json:"wallpaperDim,omitempty"`
-	DefaultOpenMode  *string `json:"defaultOpenMode,omitempty"`
-	SearchEngine     *string `json:"searchEngine,omitempty"`
-	CustomSearchURL  *string `json:"customSearchUrl,omitempty"`
-	CustomCSS        *string `json:"customCss,omitempty"`
-	SiteTitle        *string `json:"siteTitle,omitempty"`
-	SiteLogo         *string `json:"siteLogo,omitempty"`
-	SiteLogoStyle    *string `json:"siteLogoStyle,omitempty"`
-	AccentColor      *string `json:"accentColor,omitempty"`
-	CardHealthCheck  *bool   `json:"cardHealthCheck,omitempty"`
+	WeatherCity       *string `json:"weatherCity,omitempty"`
+	WeatherProvider   *string `json:"weatherProvider,omitempty"`
+	QweatherHost      *string `json:"qweatherHost,omitempty"`
+	Theme             *string `json:"theme,omitempty"`
+	LanCidrs          *string `json:"lanCidrs,omitempty"`
+	WallpaperSource   *string `json:"wallpaperSource,omitempty"`
+	WallpaperRefresh  *string `json:"wallpaperRefresh,omitempty"`
+	WallpaperURL      *string `json:"wallpaperUrl,omitempty"`
+	WallpaperBlur     *int    `json:"wallpaperBlur,omitempty"`
+	WallpaperDim      *int    `json:"wallpaperDim,omitempty"`
+	DefaultOpenMode   *string `json:"defaultOpenMode,omitempty"`
+	SearchEngine      *string `json:"searchEngine,omitempty"`
+	CustomSearchURL   *string `json:"customSearchUrl,omitempty"`
+	CustomCSS         *string `json:"customCss,omitempty"`
+	SiteTitle         *string `json:"siteTitle,omitempty"`
+	SiteLogo          *string `json:"siteLogo,omitempty"`
+	SiteLogoStyle     *string `json:"siteLogoStyle,omitempty"`
+	AccentColor       *string `json:"accentColor,omitempty"`
+	CardHealthCheck   *bool   `json:"cardHealthCheck,omitempty"`
+	LayoutDensity     *string `json:"layoutDensity,omitempty"`
+	CalendarWeekStart *string `json:"calendarWeekStart,omitempty"`
 }
 
 type backupFile struct {
@@ -91,25 +93,27 @@ func (s *Server) buildBackup() (backupFile, error) {
 		Cards:      cards,
 		Widgets:    instances,
 		Settings: backupSettings{
-			WeatherCity:      strPtr(view.WeatherCity),
-			WeatherProvider:  strPtr(view.WeatherProvider),
-			QweatherHost:     strPtr(view.QweatherHost),
-			Theme:            strPtr(view.Theme),
-			LanCidrs:         strPtr(view.LanCidrs),
-			WallpaperSource:  strPtr(view.WallpaperSource),
-			WallpaperRefresh: strPtr(view.WallpaperRefresh),
-			WallpaperURL:     strPtr(view.WallpaperURL),
-			WallpaperBlur:    intPtr(view.WallpaperBlur),
-			WallpaperDim:     intPtr(view.WallpaperDim),
-			DefaultOpenMode:  strPtr(view.DefaultOpenMode),
-			SearchEngine:     strPtr(view.SearchEngine),
-			CustomSearchURL:  strPtr(view.CustomSearchURL),
-			CustomCSS:        strPtr(view.CustomCSS),
-			SiteTitle:        strPtr(view.SiteTitle),
-			SiteLogo:         strPtr(view.SiteLogo),
-			SiteLogoStyle:    strPtr(view.SiteLogoStyle),
-			AccentColor:      strPtr(view.AccentColor),
-			CardHealthCheck:  &view.CardHealthCheck,
+			WeatherCity:       strPtr(view.WeatherCity),
+			WeatherProvider:   strPtr(view.WeatherProvider),
+			QweatherHost:      strPtr(view.QweatherHost),
+			Theme:             strPtr(view.Theme),
+			LanCidrs:          strPtr(view.LanCidrs),
+			WallpaperSource:   strPtr(view.WallpaperSource),
+			WallpaperRefresh:  strPtr(view.WallpaperRefresh),
+			WallpaperURL:      strPtr(view.WallpaperURL),
+			WallpaperBlur:     intPtr(view.WallpaperBlur),
+			WallpaperDim:      intPtr(view.WallpaperDim),
+			DefaultOpenMode:   strPtr(view.DefaultOpenMode),
+			SearchEngine:      strPtr(view.SearchEngine),
+			CustomSearchURL:   strPtr(view.CustomSearchURL),
+			CustomCSS:         strPtr(view.CustomCSS),
+			SiteTitle:         strPtr(view.SiteTitle),
+			SiteLogo:          strPtr(view.SiteLogo),
+			SiteLogoStyle:     strPtr(view.SiteLogoStyle),
+			AccentColor:       strPtr(view.AccentColor),
+			CardHealthCheck:   &view.CardHealthCheck,
+			LayoutDensity:     strPtr(view.LayoutDensity),
+			CalendarWeekStart: strPtr(view.CalendarWeekStart),
 		},
 	}, nil
 }
@@ -203,6 +207,12 @@ func (s *Server) validateBackup(file backupFile) (store.BackupData, int, error) 
 			return out, 0, fmt.Errorf("分组「%s」图标无效：%w", g.Name, err)
 		}
 		g.Icon, g.IconStyle = icon, iconStyle
+		// Old backups have no displayMode: '' normalizes to 'card'.
+		displayMode, err := validateDisplayMode(g.DisplayMode)
+		if err != nil {
+			return out, 0, fmt.Errorf("分组「%s」displayMode 无效：%w", g.Name, err)
+		}
+		g.DisplayMode = displayMode
 		groupIDs[g.ID] = true
 		out.Groups = append(out.Groups, g)
 	}
@@ -384,6 +394,14 @@ func validateBackupSettings(in backupSettings) (map[string]string, error) {
 	}
 	if in.CardHealthCheck != nil {
 		out[setCardHealthCheck] = map[bool]string{true: "1", false: "0"}[*in.CardHealthCheck]
+	}
+	if err := setStr(setLayoutDensity, in.LayoutDensity,
+		oneOf("layoutDensity", "loose", "standard", "compact")); err != nil {
+		return nil, err
+	}
+	if err := setStr(setCalendarWeekStart, in.CalendarWeekStart,
+		oneOf("calendarWeekStart", "monday", "sunday")); err != nil {
+		return nil, err
 	}
 	if in.CustomCSS != nil {
 		css := sanitizeCustomCSS(*in.CustomCSS)

@@ -46,7 +46,8 @@ CREATE TABLE IF NOT EXISTS groups (
 	collapsed  INTEGER NOT NULL DEFAULT 0,
 	icon       TEXT NOT NULL DEFAULT '',
 	icon_style TEXT NOT NULL DEFAULT '',
-	hide_title INTEGER NOT NULL DEFAULT 0
+	hide_title INTEGER NOT NULL DEFAULT 0,
+	display_mode TEXT NOT NULL DEFAULT 'card'
 );
 CREATE TABLE IF NOT EXISTS cards (
 	id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -153,6 +154,7 @@ var additiveColumns = []struct{ table, column, decl string }{
 	{"groups", "icon", "TEXT NOT NULL DEFAULT ''"},
 	{"groups", "icon_style", "TEXT NOT NULL DEFAULT ''"},
 	{"groups", "hide_title", "INTEGER NOT NULL DEFAULT 0"},
+	{"groups", "display_mode", "TEXT NOT NULL DEFAULT 'card'"},
 	{"cards", "container_name", "TEXT NOT NULL DEFAULT ''"},
 	{"cards", "size", "TEXT NOT NULL DEFAULT '1x2'"},
 	{"cards", "icon_style", "TEXT NOT NULL DEFAULT ''"},

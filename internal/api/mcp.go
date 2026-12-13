@@ -374,19 +374,21 @@ func (s *Server) mcpTools() []mcpTool {
 			},
 		},
 		{
-			Name: "create_group", Description: "新建导航分组（排在最后；可带图标与隐藏标题）", Write: true,
+			Name: "create_group", Description: "新建导航分组（排在最后；可带图标、隐藏标题与 displayMode 显示模式）", Write: true,
 			Schema: objSchema(map[string]any{
-				"name":      strProp("分组名"),
-				"icon":      strProp("分组小图标：emoji/文字或图标 URL（上传图 /api/card-icon/…、Iconify /api/iconify/icon?…、http(s) 图片），可空"),
-				"iconStyle": strProp("图标样式：text（文字）/ image（图片）/ online（在线图标）/ 空（按内容推断）"),
-				"hideTitle": map[string]any{"type": "boolean", "description": "隐藏分组标题文字、只显示图标（需同时有 icon 才生效），可选"},
+				"name":        strProp("分组名"),
+				"icon":        strProp("分组小图标：emoji/文字或图标 URL（上传图 /api/card-icon/…、Iconify /api/iconify/icon?…、http(s) 图片），可空"),
+				"iconStyle":   strProp("图标样式：text（文字）/ image（图片）/ online（在线图标）/ 空（按内容推断）"),
+				"hideTitle":   map[string]any{"type": "boolean", "description": "隐藏分组标题文字、只显示图标（需同时有 icon 才生效），可选"},
+				"displayMode": strProp("显示模式：card（卡片网格，默认）/ compact（紧凑书签列表），可选"),
 			}, "name"),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
 				var a struct {
-					Name      string `json:"name"`
-					Icon      string `json:"icon"`
-					IconStyle string `json:"iconStyle"`
-					HideTitle bool   `json:"hideTitle"`
+					Name        string `json:"name"`
+					Icon        string `json:"icon"`
+					IconStyle   string `json:"iconStyle"`
+					HideTitle   bool   `json:"hideTitle"`
+					DisplayMode string `json:"displayMode"`
 				}
 				if err := json.Unmarshal(args, &a); err != nil {
 					return nil, errors.New("参数无效: " + err.Error())
@@ -399,34 +401,47 @@ func (s *Server) mcpTools() []mcpTool {
 				if err != nil {
 					return nil, err
 				}
-				return s.st.CreateGroup(name, icon, iconStyle, a.HideTitle)
+				displayMode, err := validateDisplayMode(a.DisplayMode)
+				if err != nil {
+					return nil, err
+				}
+				return s.st.CreateGroup(name, icon, iconStyle, a.HideTitle, displayMode)
 			},
 		},
 		{
-			Name: "update_group", Description: "修改导航分组（name 重命名 / collapsed 折叠 / icon+iconStyle 图标 / hideTitle 隐藏标题只显图标，至少传一个；icon 传空字符串清除图标）", Write: true,
+			Name: "update_group", Description: "修改导航分组（name 重命名 / collapsed 折叠 / icon+iconStyle 图标 / hideTitle 隐藏标题只显图标 / displayMode 显示模式，至少传一个；icon 传空字符串清除图标）", Write: true,
 			Schema: objSchema(map[string]any{
-				"id":        intProp("分组 id"),
-				"name":      strProp("新分组名，可选"),
-				"collapsed": map[string]any{"type": "boolean", "description": "是否折叠，可选"},
-				"icon":      strProp("分组小图标：emoji/文字或图标 URL，空字符串清除，可选"),
-				"iconStyle": strProp("图标样式：text / image / online / 空（推断），可选"),
-				"hideTitle": map[string]any{"type": "boolean", "description": "隐藏标题文字只显图标，可选"},
+				"id":          intProp("分组 id"),
+				"name":        strProp("新分组名，可选"),
+				"collapsed":   map[string]any{"type": "boolean", "description": "是否折叠，可选"},
+				"icon":        strProp("分组小图标：emoji/文字或图标 URL，空字符串清除，可选"),
+				"iconStyle":   strProp("图标样式：text / image / online / 空（推断），可选"),
+				"hideTitle":   map[string]any{"type": "boolean", "description": "隐藏标题文字只显图标，可选"},
+				"displayMode": strProp("显示模式：card（卡片网格）/ compact（紧凑书签列表），可选"),
 			}, "id"),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
 				var a struct {
-					ID        int64   `json:"id"`
-					Name      *string `json:"name"`
-					Collapsed *bool   `json:"collapsed"`
-					Icon      *string `json:"icon"`
-					IconStyle *string `json:"iconStyle"`
-					HideTitle *bool   `json:"hideTitle"`
+					ID          int64   `json:"id"`
+					Name        *string `json:"name"`
+					Collapsed   *bool   `json:"collapsed"`
+					Icon        *string `json:"icon"`
+					IconStyle   *string `json:"iconStyle"`
+					HideTitle   *bool   `json:"hideTitle"`
+					DisplayMode *string `json:"displayMode"`
 				}
 				if err := json.Unmarshal(args, &a); err != nil {
 					return nil, errors.New("参数无效: " + err.Error())
 				}
 				if a.Name == nil && a.Collapsed == nil && a.Icon == nil &&
-					a.IconStyle == nil && a.HideTitle == nil {
-					return nil, errors.New("至少提供 name / collapsed / icon / iconStyle / hideTitle 之一")
+					a.IconStyle == nil && a.HideTitle == nil && a.DisplayMode == nil {
+					return nil, errors.New("至少提供 name / collapsed / icon / iconStyle / hideTitle / displayMode 之一")
+				}
+				if a.DisplayMode != nil {
+					displayMode, err := validateDisplayMode(*a.DisplayMode)
+					if err != nil {
+						return nil, err
+					}
+					a.DisplayMode = &displayMode
 				}
 				if a.Name != nil {
 					name := strings.TrimSpace(*a.Name)
@@ -456,6 +471,7 @@ func (s *Server) mcpTools() []mcpTool {
 				return s.st.UpdateGroup(a.ID, store.GroupPatch{
 					Name: a.Name, Collapsed: a.Collapsed,
 					Icon: a.Icon, IconStyle: a.IconStyle, HideTitle: a.HideTitle,
+					DisplayMode: a.DisplayMode,
 				})
 			},
 		},

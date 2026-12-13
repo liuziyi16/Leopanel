@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { api, ApiError } from '../api'
+import BookmarkImportModal from './BookmarkImportModal.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
 import IconPicker from './IconPicker.vue'
 import PanelIcon from './PanelIcon.vue'
@@ -16,6 +17,7 @@ import {
 } from '../service-api'
 import {
   applyAccentColor,
+  applyLayoutDensity,
   DEFAULT_ACCENT,
   setPanelSettings,
   settingsToInput,
@@ -25,9 +27,11 @@ import { applyWallpaper } from '../composables/useWallpaper'
 import { errorText, toast } from '../composables/useToast'
 import type {
   ApiToken,
+  CalendarWeekStart,
   CardIconStyle,
   BackupFile,
   DefaultOpenMode,
+  LayoutDensity,
   SearchEngine,
   Settings,
   ThemeMode,
@@ -66,7 +70,11 @@ const form = reactive({
   siteLogoStyle: '' as CardIconStyle,
   accentColor: '',
   cardHealthCheck: true,
+  layoutDensity: 'standard' as LayoutDensity,
+  calendarWeekStart: 'monday' as CalendarWeekStart,
 })
+
+const bookmarkImportOpen = ref(false)
 
 const pwd = reactive({ old: '', next: '', confirm: '' })
 const pwdBusy = ref(false)
@@ -98,6 +106,8 @@ async function load() {
     form.siteLogoStyle = s.siteLogoStyle ?? ''
     form.accentColor = s.accentColor ?? ''
     form.cardHealthCheck = s.cardHealthCheck ?? true
+    form.layoutDensity = s.layoutDensity ?? 'standard'
+    form.calendarWeekStart = s.calendarWeekStart ?? 'monday'
     setPanelSettings(s)
     setTheme(s.theme)
     applyWallpaper(s)
@@ -171,6 +181,49 @@ async function onCardHealthCheckChange(enabled: boolean) {
   }
 }
 
+const densities: { value: LayoutDensity; label: string }[] = [
+  { value: 'loose', label: '宽松' },
+  { value: 'standard', label: '标准' },
+  { value: 'compact', label: '紧凑' },
+]
+
+/** 布局密度：即时生效并立即存后端（同主题的做法） */
+async function onDensityChange(density: LayoutDensity) {
+  form.layoutDensity = density
+  applyLayoutDensity(density)
+  const s = loaded.value
+  if (!s) return
+  try {
+    const updated = await api.putSettings({ ...settingsToInput(s), layoutDensity: density })
+    loaded.value = updated
+    setPanelSettings(updated)
+  } catch (e) {
+    toast.error(`布局密度保存失败：${errorText(e)}`)
+  }
+}
+
+const weekStarts: { value: CalendarWeekStart; label: string }[] = [
+  { value: 'monday', label: '周一' },
+  { value: 'sunday', label: '周日' },
+]
+
+/** 日历一周起始：立即存后端，日历小组件下次刷新生效 */
+async function onWeekStartChange(weekStart: CalendarWeekStart) {
+  form.calendarWeekStart = weekStart
+  const s = loaded.value
+  if (!s) return
+  try {
+    const updated = await api.putSettings({
+      ...settingsToInput(s),
+      calendarWeekStart: weekStart,
+    })
+    loaded.value = updated
+    setPanelSettings(updated)
+  } catch (e) {
+    toast.error(`保存失败：${errorText(e)}`)
+  }
+}
+
 async function save() {
   saving.value = true
   try {
@@ -196,6 +249,8 @@ async function save() {
       siteLogoStyle: form.siteLogo.trim() ? form.siteLogoStyle : '',
       accentColor: form.accentColor,
       cardHealthCheck: form.cardHealthCheck,
+      layoutDensity: form.layoutDensity,
+      calendarWeekStart: form.calendarWeekStart,
     })
     loaded.value = updated
     form.customCss = updated.customCss ?? ''
@@ -204,6 +259,8 @@ async function save() {
     form.siteLogoStyle = updated.siteLogoStyle ?? ''
     form.accentColor = updated.accentColor ?? ''
     form.cardHealthCheck = updated.cardHealthCheck ?? true
+    form.layoutDensity = updated.layoutDensity ?? 'standard'
+    form.calendarWeekStart = updated.calendarWeekStart ?? 'monday'
     setPanelSettings(updated)
     form.gaodeKey = ''
     form.qweatherKey = ''
@@ -770,6 +827,38 @@ const themes: { value: ThemeMode; label: string }[] = [
         <p class="faint small" style="margin: 0 0 14px">
           按钮、链接、选中态等强调元素随之变色，立即生效；玻璃拟态与壁纸不受影响。自定义色太浅时白字按钮可能看不清。
         </p>
+        <div class="row" style="margin-bottom: 14px">
+          <span class="row-label">布局密度</span>
+          <div class="segmented">
+            <button
+              v-for="d in densities"
+              :key="d.value"
+              :class="{ active: form.layoutDensity === d.value }"
+              @click="onDensityChange(d.value)"
+            >
+              {{ d.label }}
+            </button>
+          </div>
+        </div>
+        <p class="faint small" style="margin: 0 0 14px">
+          影响卡片网格间距与内边距、分组间距、小组件间距和基准字号，立即生效；移动端紧凑档仍保留可点尺寸。
+        </p>
+        <div class="row" style="margin-bottom: 14px">
+          <span class="row-label">日历一周起始</span>
+          <div class="segmented">
+            <button
+              v-for="w in weekStarts"
+              :key="w.value"
+              :class="{ active: form.calendarWeekStart === w.value }"
+              @click="onWeekStartChange(w.value)"
+            >
+              {{ w.label }}
+            </button>
+          </div>
+        </div>
+        <p class="faint small" style="margin: 0 0 14px">
+          首页日历小组件的星期排列方式，保存后下次刷新小组件生效。
+        </p>
         <label class="field">
           <span>站点标题</span>
           <input
@@ -1223,6 +1312,15 @@ const themes: { value: ThemeMode; label: string }[] = [
             @change="onImportFile"
           />
         </div>
+        <div class="bookmark-import-row">
+          <div>
+            <div class="bookmark-import-title">浏览器书签导入</div>
+            <p class="faint small" style="margin: 2px 0 0">
+              把 Chrome / Edge / Firefox 导出的书签 HTML 导入为分组与卡片，可选紧凑书签展示与去重。
+            </p>
+          </div>
+          <button class="btn" @click="bookmarkImportOpen = true">导入书签…</button>
+        </div>
         <p v-if="importError" class="form-error" style="margin-top: 12px">{{ importError }}</p>
         <div v-if="importPreview" class="import-preview">
           <p style="margin: 0 0 10px">
@@ -1299,6 +1397,11 @@ const themes: { value: ThemeMode; label: string }[] = [
         </form>
       </section>
     </template>
+
+    <BookmarkImportModal
+      v-if="bookmarkImportOpen"
+      @close="bookmarkImportOpen = false"
+    />
 
     <Modal
       v-if="serviceEditor"
@@ -1629,6 +1732,20 @@ const themes: { value: ThemeMode; label: string }[] = [
   align-items: center;
   justify-content: space-between;
   gap: 16px;
+}
+.bookmark-import-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.bookmark-import-title {
+  font-weight: 650;
+  font-size: 14.5px;
 }
 .row-label {
   color: var(--text-2);

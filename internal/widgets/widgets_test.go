@@ -21,7 +21,8 @@ import (
 
 func TestCatalogComplete(t *testing.T) {
 	want := []string{"nas-status", "docker-containers", "health-check",
-		"device-online", "countdown", "briefing-link", "todo-summary", "magpie-usage"}
+		"device-online", "countdown", "briefing-link", "todo-summary", "magpie-usage",
+		"calendar"}
 	reg := DefaultRegistry()
 	if len(reg.Catalog()) != len(want) {
 		t.Fatalf("catalog size = %d, want %d", len(reg.Catalog()), len(want))

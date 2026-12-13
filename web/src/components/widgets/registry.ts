@@ -1,5 +1,6 @@
 import type { Component } from 'vue'
 import BriefingLinkWidget from './BriefingLinkWidget.vue'
+import CalendarWidget from './CalendarWidget.vue'
 import CountdownWidget from './CountdownWidget.vue'
 import DeviceOnlineWidget from './DeviceOnlineWidget.vue'
 import DockerContainersWidget from './DockerContainersWidget.vue'
@@ -22,4 +23,5 @@ export const widgetComponents: Record<string, Component> = {
   'briefing-link': BriefingLinkWidget,
   'todo-summary': TodoSummaryWidget,
   'magpie-usage': MagpieUsageWidget,
+  calendar: CalendarWidget,
 }

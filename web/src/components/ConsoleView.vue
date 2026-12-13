@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import CertsTab from './console/CertsTab.vue'
+import DeadLinksTab from './console/DeadLinksTab.vue'
 import GithubTab from './console/GithubTab.vue'
 import PortsTab from './console/PortsTab.vue'
 import UsageTab from './console/UsageTab.vue'
 
-export type ConsoleTab = 'usage' | 'certs' | 'github' | 'ports'
+export type ConsoleTab = 'usage' | 'certs' | 'github' | 'ports' | 'deadlinks'
 
 defineProps<{ tab: ConsoleTab }>()
 const emit = defineEmits<{ 'update:tab': [tab: ConsoleTab] }>()
@@ -14,6 +15,7 @@ const tabs: { value: ConsoleTab; label: string }[] = [
   { value: 'certs', label: '证书监控' },
   { value: 'github', label: 'GitHub 发布' },
   { value: 'ports', label: '端口清单' },
+  { value: 'deadlinks', label: '死链检测' },
 ]
 </script>
 
@@ -34,7 +36,8 @@ const tabs: { value: ConsoleTab; label: string }[] = [
     <UsageTab v-if="tab === 'usage'" />
     <CertsTab v-else-if="tab === 'certs'" />
     <GithubTab v-else-if="tab === 'github'" />
-    <PortsTab v-else />
+    <PortsTab v-else-if="tab === 'ports'" />
+    <DeadLinksTab v-else />
   </div>
 </template>
 

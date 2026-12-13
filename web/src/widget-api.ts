@@ -146,6 +146,13 @@ export interface TodoSummaryData {
   items: TodoSummaryItem[]
 }
 
+export interface CalendarWidgetData {
+  /** 服务端本地日期 YYYY-MM-DD */
+  today: string
+  weekStart: 'monday' | 'sunday'
+  showLunar: boolean
+}
+
 export interface MagpieUsageData {
   configured: boolean
   fetchedAt: string

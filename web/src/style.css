@@ -11,6 +11,34 @@
   --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
     'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* 布局密度变量（标准档为默认值，data-density 切换） */
+  --density-card-gap: 14px;
+  --density-card-pad-y: 13px;
+  --density-card-pad-x: 15px;
+  --density-group-gap: 30px;
+  --density-widget-gap: 14px;
+  --density-chip-gap: 8px;
+  --density-font-size: 15px;
+}
+
+:root[data-density='loose'] {
+  --density-card-gap: 20px;
+  --density-card-pad-y: 18px;
+  --density-card-pad-x: 20px;
+  --density-group-gap: 42px;
+  --density-widget-gap: 20px;
+  --density-chip-gap: 12px;
+  --density-font-size: 15.5px;
+}
+
+:root[data-density='compact'] {
+  --density-card-gap: 9px;
+  --density-card-pad-y: 9px;
+  --density-card-pad-x: 11px;
+  --density-group-gap: 20px;
+  --density-widget-gap: 9px;
+  --density-chip-gap: 6px;
+  --density-font-size: 14px;
 }
 
 :root[data-theme='light'] {
@@ -67,7 +95,7 @@ body {
   background-image: var(--bg-tint);
   background-attachment: fixed;
   color: var(--text);
-  font-size: 15px;
+  font-size: var(--density-font-size);
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
   min-height: 100vh;
@@ -574,4 +602,17 @@ input[type='range'] {
 }
 input[type='range']:focus {
   box-shadow: none;
+}
+
+@media (max-width: 720px) {
+  :root[data-density='loose'] {
+    --density-card-gap: 14px;
+    --density-group-gap: 32px;
+    --density-widget-gap: 14px;
+  }
+  :root[data-density='compact'] {
+    --density-card-gap: 8px;
+    --density-group-gap: 18px;
+    --density-widget-gap: 8px;
+  }
 }

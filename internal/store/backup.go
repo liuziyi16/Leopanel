@@ -69,9 +69,10 @@ func (s *Store) ApplyBackup(data BackupData, replace bool) error {
 		if g.HideTitle {
 			hideTitle = 1
 		}
-		res, err := tx.Exec(`INSERT INTO groups(name, sort, collapsed, icon, icon_style, hide_title)
-			VALUES(?, ?, ?, ?, ?, ?)`,
-			g.Name, g.Sort+groupSortOffset, collapsed, g.Icon, g.IconStyle, hideTitle)
+		res, err := tx.Exec(`INSERT INTO groups(name, sort, collapsed, icon, icon_style, hide_title, display_mode)
+			VALUES(?, ?, ?, ?, ?, ?, ?)`,
+			g.Name, g.Sort+groupSortOffset, collapsed, g.Icon, g.IconStyle, hideTitle,
+			NormalizeDisplayMode(g.DisplayMode))
 		if err != nil {
 			return err
 		}

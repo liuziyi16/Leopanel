@@ -8,6 +8,12 @@ export type WallpaperRefresh = 'open' | 'hourly' | 'daily'
 export type CardOpenMode = '' | 'new' | 'current' | 'window'
 export type DefaultOpenMode = Exclude<CardOpenMode, ''>
 export type SearchEngine = 'site' | 'baidu' | 'bing' | 'google' | 'duckduckgo' | 'custom'
+/** 分组展示方式：普通卡片 / 紧凑书签 chips */
+export type GroupDisplayMode = 'card' | 'compact'
+/** 布局密度 */
+export type LayoutDensity = 'loose' | 'standard' | 'compact'
+/** 日历一周起始 */
+export type CalendarWeekStart = 'monday' | 'sunday'
 
 export interface AuthStatus {
   initialized: boolean
@@ -33,6 +39,8 @@ export interface Group {
   iconStyle: CardIconStyle
   /** 隐藏标题文字、只显示图标（有图标时生效） */
   hideTitle: boolean
+  /** 展示方式：card 普通卡片 / compact 紧凑书签（老数据缺失按 card） */
+  displayMode: GroupDisplayMode
 }
 
 export type CardSize = '1x1' | '1x2' | '2x2'
@@ -115,6 +123,10 @@ export interface Settings {
   accentColor: string
   /** 卡片健康状态点全局开关（默认开） */
   cardHealthCheck: boolean
+  /** 布局密度（老数据缺失按 standard） */
+  layoutDensity: LayoutDensity
+  /** 日历一周起始（老数据缺失按 monday） */
+  calendarWeekStart: CalendarWeekStart
   masterKeySet: boolean
 }
 
@@ -140,6 +152,8 @@ export interface SettingsInput {
   siteLogoStyle: CardIconStyle
   accentColor: string
   cardHealthCheck: boolean
+  layoutDensity: LayoutDensity
+  calendarWeekStart: CalendarWeekStart
 }
 
 /** 配置备份文件（GET /api/backup/export），不含任何密钥/Token/密码 */
@@ -168,6 +182,16 @@ export interface WeatherDaily {
   precipProb: number | null
 }
 
+export interface WeatherHourly {
+  time: string
+  label: string
+  tempC: number
+  code: number
+  text: string
+  precipProb: number | null
+  precipMm: number | null
+}
+
 export interface WeatherData {
   city: string
   tempC: number
@@ -177,6 +201,8 @@ export interface WeatherData {
   windText: string
   code: number
   daily: WeatherDaily[]
+  /** 未来逐小时（部分服务商为空数组） */
+  hourly?: WeatherHourly[]
   provider: string
   updatedAt: string
 }
@@ -296,4 +322,104 @@ export interface ApiToken {
 /** 创建响应含明文 token，仅此一次 */
 export interface CreatedToken extends Omit<ApiToken, 'lastUsedAt'> {
   token: string
+}
+
+/* ---------- Docker 一键建卡向导 ---------- */
+
+export interface DockerWizardItem {
+  name: string
+  image: string
+  state: string
+  status: string
+  ports: PortMapping[]
+  webUrl: string
+  icon: string
+  /** 0 = 未绑定 */
+  boundCardId: number
+  boundCardName: string
+  suggestedName: string
+  suggestedIcon: string
+  suggestedIconStyle: CardIconStyle
+  lanUrl: string
+  wanUrl: string
+  customUrl: string
+}
+
+export interface DockerWizardData {
+  available: boolean
+  error: string
+  host: string
+  items: DockerWizardItem[]
+}
+
+export interface DockerWizardCreateItem {
+  containerName: string
+  name: string
+  icon: string
+  iconStyle: CardIconStyle
+  lanUrl: string
+  wanUrl: string
+  customUrl: string
+  note: string
+}
+
+export interface DockerWizardCreateInput {
+  groupId: number
+  newGroupName: string
+  size: CardSize
+  items: DockerWizardCreateItem[]
+}
+
+export interface DockerWizardCreateResult {
+  created: Card[]
+  skipped: { containerName: string; reason: string }[]
+  group: Group | null
+}
+
+/* ---------- 死链检测 ---------- */
+
+export type DeadLinkKind = 'lan' | 'wan' | 'custom'
+
+export interface DeadLinkResult {
+  cardId: number
+  cardName: string
+  groupId: number
+  kind: DeadLinkKind | string
+  url: string
+  status: 'ok' | 'down' | 'invalid'
+  statusCode: number
+  responseMs: number
+  checkedAt: string
+  error: string
+}
+
+export interface DeadLinkCheckResponse {
+  checkedAt: string
+  healthCheckEnabled: boolean
+  results: DeadLinkResult[]
+}
+
+/* ---------- 浏览器书签导入 ---------- */
+
+export interface BookmarkFolderNode {
+  name: string
+  path: string
+  count: number
+  children: BookmarkFolderNode[]
+}
+
+export interface BookmarkPreview {
+  totalLinks: number
+  totalFolders: number
+  invalidLinks: number
+  folders: { path: string; name: string; count: number }[]
+  tree: BookmarkFolderNode[]
+}
+
+export interface BookmarkImportResult {
+  groupsCreated: number
+  cardsCreated: number
+  skippedDuplicates: number
+  skippedInvalid: number
+  totalLinks: number
 }

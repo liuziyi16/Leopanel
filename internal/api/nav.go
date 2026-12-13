@@ -20,21 +20,35 @@ func (s *Server) handleListGroups(w http.ResponseWriter, r *http.Request) {
 }
 
 type groupRequest struct {
-	Name      string `json:"name"`
-	Icon      string `json:"icon"`
-	IconStyle string `json:"iconStyle"`
-	HideTitle bool   `json:"hideTitle"`
+	Name        string `json:"name"`
+	Icon        string `json:"icon"`
+	IconStyle   string `json:"iconStyle"`
+	HideTitle   bool   `json:"hideTitle"`
+	DisplayMode string `json:"displayMode"` // card | compact, '' = card
+}
+
+// validateDisplayMode normalizes ” to 'card' and rejects other
+// values. Shared by REST group create/update and MCP group tools.
+func validateDisplayMode(v string) (string, error) {
+	switch strings.TrimSpace(v) {
+	case "", "card":
+		return "card", nil
+	case "compact":
+		return "compact", nil
+	}
+	return "", errors.New("displayMode 必须是 card / compact")
 }
 
 // groupUpdateRequest is the partial PUT /api/groups/{id} body: at
 // least one field must be present. Legacy rename callers send {name}
 // only and keep working.
 type groupUpdateRequest struct {
-	Name      *string `json:"name"`
-	Collapsed *bool   `json:"collapsed"`
-	Icon      *string `json:"icon"`
-	IconStyle *string `json:"iconStyle"`
-	HideTitle *bool   `json:"hideTitle"`
+	Name        *string `json:"name"`
+	Collapsed   *bool   `json:"collapsed"`
+	Icon        *string `json:"icon"`
+	IconStyle   *string `json:"iconStyle"`
+	HideTitle   *bool   `json:"hideTitle"`
+	DisplayMode *string `json:"displayMode"`
 }
 
 func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
@@ -52,7 +66,12 @@ func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	g, err := s.st.CreateGroup(name, icon, iconStyle, req.HideTitle)
+	displayMode, err := validateDisplayMode(req.DisplayMode)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	g, err := s.st.CreateGroup(name, icon, iconStyle, req.HideTitle, displayMode)
 	if err != nil {
 		storeError(w, err)
 		return
@@ -70,9 +89,17 @@ func (s *Server) handleRenameGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Name == nil && req.Collapsed == nil && req.Icon == nil &&
-		req.IconStyle == nil && req.HideTitle == nil {
-		writeError(w, http.StatusBadRequest, "至少提供 name / collapsed / icon / iconStyle / hideTitle 之一")
+		req.IconStyle == nil && req.HideTitle == nil && req.DisplayMode == nil {
+		writeError(w, http.StatusBadRequest, "至少提供 name / collapsed / icon / iconStyle / hideTitle / displayMode 之一")
 		return
+	}
+	if req.DisplayMode != nil {
+		displayMode, err := validateDisplayMode(*req.DisplayMode)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		req.DisplayMode = &displayMode
 	}
 	if req.Name != nil {
 		name := strings.TrimSpace(*req.Name)
@@ -107,6 +134,7 @@ func (s *Server) handleRenameGroup(w http.ResponseWriter, r *http.Request) {
 	g, err := s.st.UpdateGroup(id, store.GroupPatch{
 		Name: req.Name, Collapsed: req.Collapsed,
 		Icon: req.Icon, IconStyle: req.IconStyle, HideTitle: req.HideTitle,
+		DisplayMode: req.DisplayMode,
 	})
 	if err != nil {
 		storeError(w, err)

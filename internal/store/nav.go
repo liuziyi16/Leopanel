@@ -20,6 +20,18 @@ type Group struct {
 	// HideTitle shows only the icon in the group header (title text
 	// hidden); only takes effect when Icon is non-empty.
 	HideTitle bool `json:"hideTitle"`
+	// DisplayMode: 'card' = regular card grid, 'compact' = dense
+	// bookmark-style list. '' (old rows/backups) normalizes to 'card'.
+	DisplayMode string `json:"displayMode"`
+}
+
+// NormalizeDisplayMode maps the empty legacy value to 'card'; other
+// values pass through (callers validate the enum).
+func NormalizeDisplayMode(v string) string {
+	if v == "" {
+		return "card"
+	}
+	return v
 }
 
 type Card struct {
@@ -44,14 +56,16 @@ type Card struct {
 	HealthCheckOff bool `json:"healthCheckOff"`
 }
 
-const groupCols = `id, name, sort, collapsed, icon, icon_style, hide_title`
+const groupCols = `id, name, sort, collapsed, icon, icon_style, hide_title, display_mode`
 
 func scanGroup(scan func(...any) error) (Group, error) {
 	var g Group
 	var collapsed, hideTitle int
-	err := scan(&g.ID, &g.Name, &g.Sort, &collapsed, &g.Icon, &g.IconStyle, &hideTitle)
+	err := scan(&g.ID, &g.Name, &g.Sort, &collapsed, &g.Icon, &g.IconStyle, &hideTitle,
+		&g.DisplayMode)
 	g.Collapsed = collapsed != 0
 	g.HideTitle = hideTitle != 0
+	g.DisplayMode = NormalizeDisplayMode(g.DisplayMode)
 	return g, err
 }
 
@@ -85,14 +99,14 @@ func (s *Store) ListGroups() ([]Group, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) CreateGroup(name, icon, iconStyle string, hideTitle bool) (Group, error) {
+func (s *Store) CreateGroup(name, icon, iconStyle string, hideTitle bool, displayMode string) (Group, error) {
 	hide := 0
 	if hideTitle {
 		hide = 1
 	}
-	res, err := s.db.Exec(`INSERT INTO groups(name, sort, icon, icon_style, hide_title)
-		VALUES(?, (SELECT COALESCE(MAX(sort), -1) + 1 FROM groups), ?, ?, ?)`,
-		name, icon, iconStyle, hide)
+	res, err := s.db.Exec(`INSERT INTO groups(name, sort, icon, icon_style, hide_title, display_mode)
+		VALUES(?, (SELECT COALESCE(MAX(sort), -1) + 1 FROM groups), ?, ?, ?, ?)`,
+		name, icon, iconStyle, hide, NormalizeDisplayMode(displayMode))
 	if err != nil {
 		return Group{}, err
 	}
@@ -111,11 +125,12 @@ func (s *Store) getGroup(id int64) (Group, error) {
 
 // GroupPatch is a partial group update: nil fields stay unchanged.
 type GroupPatch struct {
-	Name      *string
-	Collapsed *bool
-	Icon      *string
-	IconStyle *string
-	HideTitle *bool
+	Name        *string
+	Collapsed   *bool
+	Icon        *string
+	IconStyle   *string
+	HideTitle   *bool
+	DisplayMode *string
 }
 
 // UpdateGroup applies a partial update. Callers validate that at
@@ -140,6 +155,9 @@ func (s *Store) UpdateGroup(id int64, patch GroupPatch) (Group, error) {
 	if patch.HideTitle != nil {
 		g.HideTitle = *patch.HideTitle
 	}
+	if patch.DisplayMode != nil {
+		g.DisplayMode = NormalizeDisplayMode(*patch.DisplayMode)
+	}
 	collapsed, hideTitle := 0, 0
 	if g.Collapsed {
 		collapsed = 1
@@ -147,8 +165,8 @@ func (s *Store) UpdateGroup(id int64, patch GroupPatch) (Group, error) {
 	if g.HideTitle {
 		hideTitle = 1
 	}
-	if _, err := s.db.Exec(`UPDATE groups SET name=?, collapsed=?, icon=?, icon_style=?, hide_title=? WHERE id=?`,
-		g.Name, collapsed, g.Icon, g.IconStyle, hideTitle, id); err != nil {
+	if _, err := s.db.Exec(`UPDATE groups SET name=?, collapsed=?, icon=?, icon_style=?, hide_title=?, display_mode=? WHERE id=?`,
+		g.Name, collapsed, g.Icon, g.IconStyle, hideTitle, NormalizeDisplayMode(g.DisplayMode), id); err != nil {
 		return Group{}, err
 	}
 	return s.getGroup(id)
@@ -404,4 +422,71 @@ func (s *Store) DuplicateCard(id int64) (Card, error) {
 		return Card{}, err
 	}
 	return s.getCard(newID)
+}
+
+// GroupCards is one group plus the cards to append into it, for batch
+// imports (bookmark HTML). Group.ID != 0 reuses that existing group;
+// ID == 0 creates a new group from the other fields (appended last).
+type GroupCards struct {
+	Group Group
+	Cards []Card
+}
+
+// CreateGroupsAndCards inserts batch-import groups/cards in one
+// transaction. Card sort continues after each group's existing cards
+// (and in slice order within the batch). Returns how many groups were
+// newly created and how many cards were inserted.
+func (s *Store) CreateGroupsAndCards(items []GroupCards) (groupsCreated, cardsCreated int, err error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, 0, err
+	}
+	defer tx.Rollback()
+
+	var nextGroupSort int
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(sort), -1) + 1 FROM groups`).
+		Scan(&nextGroupSort); err != nil {
+		return 0, 0, err
+	}
+	for _, item := range items {
+		groupID := item.Group.ID
+		if groupID == 0 {
+			res, err := tx.Exec(`INSERT INTO groups(name, sort, icon, icon_style, hide_title, display_mode)
+				VALUES(?, ?, ?, ?, ?, ?)`,
+				item.Group.Name, nextGroupSort, item.Group.Icon, item.Group.IconStyle,
+				boolInt(item.Group.HideTitle), NormalizeDisplayMode(item.Group.DisplayMode))
+			if err != nil {
+				return 0, 0, err
+			}
+			groupID, _ = res.LastInsertId()
+			nextGroupSort++
+			groupsCreated++
+		}
+		var nextCardSort int
+		if err := tx.QueryRow(
+			`SELECT COALESCE(MAX(sort), -1) + 1 FROM cards WHERE group_id=?`, groupID).
+			Scan(&nextCardSort); err != nil {
+			return 0, 0, err
+		}
+		for _, c := range item.Cards {
+			size := c.Size
+			if size == "" {
+				size = "1x2"
+			}
+			if _, err := tx.Exec(`INSERT INTO cards(group_id, name, icon, lan_url, wan_url, note, sort,
+				container_name, size, icon_style, custom_url, open_mode, health_check_off)
+				VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				groupID, c.Name, c.Icon, c.LanURL, c.WanURL, c.Note, nextCardSort,
+				c.ContainerName, size, c.IconStyle, c.CustomURL, c.OpenMode,
+				boolInt(c.HealthCheckOff)); err != nil {
+				return 0, 0, err
+			}
+			nextCardSort++
+			cardsCreated++
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, 0, err
+	}
+	return groupsCreated, cardsCreated, nil
 }

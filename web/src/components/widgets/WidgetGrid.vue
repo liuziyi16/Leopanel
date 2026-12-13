@@ -607,7 +607,7 @@ function widgetName(inst: WidgetInstance): string {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   grid-auto-rows: 148px;
-  gap: 14px;
+  gap: var(--density-widget-gap);
 }
 .widget-cell {
   position: relative;

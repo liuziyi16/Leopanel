@@ -1,0 +1,115 @@
+package api
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+// TestDeadLinksCheck: per-address aggregation (ok/down/invalid),
+// container-bound cards included, kinds/cardIds filters, manual run
+// allowed with the global health switch off.
+func TestDeadLinksCheck(t *testing.T) {
+	ts, cookie := testServer(t)
+	auth := map[string]string{"Cookie": cookie}
+
+	if code, _ := doReq(t, "POST", ts.URL+"/api/cards/deadlinks/check", `{}`, nil); code != 401 {
+		t.Fatalf("deadlinks unauth want 401, got %d", code)
+	}
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/boom" {
+			w.WriteHeader(500)
+			return
+		}
+		w.WriteHeader(200)
+	}))
+	defer upstream.Close()
+
+	_, groups := doReqList(t, ts.URL+"/api/groups", auth)
+	gid := itoa(int(groups[0]["id"].(float64)))
+	mkCard := func(body string) map[string]any {
+		t.Helper()
+		code, card := doReq(t, "POST", ts.URL+"/api/cards", body, auth)
+		if code != 200 {
+			t.Fatalf("create card %s: %d %v", body, code, card)
+		}
+		return card
+	}
+	okCard := mkCard(`{"groupId":` + gid + `,"name":"OK","lanUrl":"` + upstream.URL + `/ok","wanUrl":"` + upstream.URL + `/boom"}`)
+	boundCard := mkCard(`{"groupId":` + gid + `,"name":"Bound","lanUrl":"http://127.0.0.1:1/","containerName":"nocodb","healthCheckOff":true}`)
+	badCard := mkCard(`{"groupId":` + gid + `,"name":"Bad","lanUrl":"http://user:pass@example.com/","customUrl":"ftp://example.com/x"}`)
+	mkCard(`{"groupId":` + gid + `,"name":"NoURL"}`)
+
+	check := func(body string) map[string]any {
+		t.Helper()
+		code, out := doReq(t, "POST", ts.URL+"/api/cards/deadlinks/check", body, auth)
+		if code != 200 {
+			t.Fatalf("deadlinks %s: %d %v", body, code, out)
+		}
+		return out
+	}
+	byKey := func(out map[string]any) map[string]map[string]any {
+		m := map[string]map[string]any{}
+		for _, raw := range out["results"].([]any) {
+			r := raw.(map[string]any)
+			m[r["cardName"].(string)+"/"+r["kind"].(string)] = r
+		}
+		return m
+	}
+
+	out := check(`{}`)
+	if out["healthCheckEnabled"] != true || out["checkedAt"] == "" {
+		t.Fatalf("deadlinks header = %v", out)
+	}
+	results := byKey(out)
+	if len(results) != 5 {
+		t.Fatalf("results = %v", out["results"])
+	}
+	if r := results["OK/lan"]; r["status"] != "ok" || r["statusCode"] != float64(200) ||
+		r["cardId"] != okCard["id"] || r["groupId"] != groups[0]["id"] || r["error"] != "" {
+		t.Errorf("OK/lan = %v", r)
+	}
+	if r := results["OK/wan"]; r["status"] != "down" || r["statusCode"] != float64(500) {
+		t.Errorf("OK/wan = %v", r)
+	}
+	if r := results["Bound/lan"]; r["status"] != "down" || r["cardId"] != boundCard["id"] {
+		t.Errorf("Bound/lan (container-bound + health off card) = %v", r)
+	}
+	if r := results["Bad/lan"]; r["status"] != "invalid" || r["statusCode"] != float64(0) ||
+		r["error"] == "" || r["cardId"] != badCard["id"] {
+		t.Errorf("Bad/lan credentialed = %v", r)
+	}
+	if r := results["Bad/custom"]; r["status"] != "invalid" {
+		t.Errorf("Bad/custom ftp = %v", r)
+	}
+
+	// kinds filter.
+	out = check(`{"kinds":["wan"]}`)
+	if results := byKey(out); len(results) != 1 || results["OK/wan"] == nil {
+		t.Errorf("kinds filter = %v", out["results"])
+	}
+	// cardIds filter.
+	out = check(`{"cardIds":[` + itoa(int(badCard["id"].(float64))) + `]}`)
+	if results := byKey(out); len(results) != 2 {
+		t.Errorf("cardIds filter = %v", out["results"])
+	}
+	// Invalid kind rejected.
+	if code, _ := doReq(t, "POST", ts.URL+"/api/cards/deadlinks/check",
+		`{"kinds":["dmz"]}`, auth); code != 400 {
+		t.Errorf("bad kind want 400, got %d", code)
+	}
+
+	// Global health switch off: manual check still runs, flag false.
+	if code, out := doReq(t, "PUT", ts.URL+"/api/settings",
+		`{"cardHealthCheck":false}`, auth); code != 200 {
+		t.Fatalf("settings off: %d %v", code, out)
+	}
+	out = check(`{"cardIds":[` + itoa(int(okCard["id"].(float64))) + `],"kinds":["lan"]}`)
+	if out["healthCheckEnabled"] != false {
+		t.Errorf("healthCheckEnabled = %v", out)
+	}
+	if results := byKey(out); len(results) != 1 || results["OK/lan"]["status"] != "ok" {
+		t.Errorf("manual run while off = %v", out["results"])
+	}
+}

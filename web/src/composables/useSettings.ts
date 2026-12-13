@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import { api } from '../api'
-import type { CardIconStyle, Settings, SettingsInput } from '../types'
+import type { CardIconStyle, LayoutDensity, Settings, SettingsInput } from '../types'
 
 /**
  * 全局设置单例：App 登录后加载一次，首页（打开方式/搜索引擎）与
@@ -38,6 +38,7 @@ export function setPanelSettings(settings: Settings) {
   panelSettings.value = settings
   applyCustomCss(settings.customCss ?? '')
   applyAccentColor(settings.accentColor ?? '')
+  applyLayoutDensity(settings.layoutDensity ?? 'standard')
   setSiteBranding(settings.siteTitle, settings.siteLogo, settings.siteLogoStyle)
 }
 
@@ -182,5 +183,31 @@ export function settingsToInput(s: Settings): SettingsInput {
     siteLogoStyle: s.siteLogoStyle ?? '',
     accentColor: s.accentColor ?? '',
     cardHealthCheck: s.cardHealthCheck ?? true,
+    layoutDensity: s.layoutDensity ?? 'standard',
+    calendarWeekStart: s.calendarWeekStart ?? 'monday',
   }
+}
+
+/* ---------- 布局密度 ----------
+ * 给 <html> 打 data-density，style.css 里的 --density-* 变量随之切换
+ * （卡片网格间距/内边距、分组间距、小组件间距、基准字号）。
+ * localStorage 缓存一份，模块加载时先行应用，避免刷新闪烁。 */
+const DENSITY_STORAGE_KEY = 'leopanel-density'
+const DENSITIES: LayoutDensity[] = ['loose', 'standard', 'compact']
+
+export function applyLayoutDensity(density: LayoutDensity) {
+  const v: LayoutDensity = DENSITIES.includes(density) ? density : 'standard'
+  document.documentElement.dataset.density = v
+  try {
+    localStorage.setItem(DENSITY_STORAGE_KEY, v)
+  } catch {
+    // 隐私模式等场景忽略
+  }
+}
+
+try {
+  const cachedDensity = localStorage.getItem(DENSITY_STORAGE_KEY) as LayoutDensity | null
+  if (cachedDensity && DENSITIES.includes(cachedDensity)) applyLayoutDensity(cachedDensity)
+} catch {
+  // 同上
 }

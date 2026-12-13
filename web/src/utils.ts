@@ -130,3 +130,26 @@ export function nameHue(name: string): number {
   for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % 360
   return h
 }
+
+/**
+ * 卡片图标解析（与 NavCard 同口径，供紧凑 chip 等复用）：
+ * text 风格或非地址内容 → 文字；image/online/历史 → 图片地址，
+ * icon 为空时回落自动抓取 favicon。
+ */
+export function resolveCardIcon(card: {
+  icon: string
+  iconStyle: string
+  lanUrl: string
+  wanUrl: string
+  customUrl?: string
+}): { imageUrl: string; text: string } {
+  const icon = card.icon.trim()
+  const isUrl = icon.startsWith('/') || /^https?:\/\//i.test(icon)
+  if (card.iconStyle !== 'text' && isUrl) return { imageUrl: icon, text: '' }
+  if (icon && !isUrl) return { imageUrl: '', text: icon }
+  if (!icon && card.iconStyle !== 'text' && card.iconStyle !== 'image') {
+    const target = normalizeUrl(card.lanUrl || card.wanUrl || card.customUrl || '')
+    if (target) return { imageUrl: `/api/site-icon?url=${encodeURIComponent(target)}`, text: '' }
+  }
+  return { imageUrl: '', text: '' }
+}

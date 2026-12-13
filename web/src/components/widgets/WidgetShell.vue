@@ -42,10 +42,11 @@ const emit = defineEmits<{ refresh: [] }>()
 
 <style scoped>
 .widget-shell {
+  position: relative;
   height: 100%;
   display: flex;
   flex-direction: column;
-  padding: 13px 15px;
+  padding: var(--density-card-pad-y) var(--density-card-pad-x);
   overflow: hidden;
 }
 .widget-head {

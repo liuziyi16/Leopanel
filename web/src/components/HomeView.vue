@@ -12,11 +12,15 @@ import type {
   CardInput,
   DefaultOpenMode,
   Group,
+  GroupDisplayMode,
   SearchEngine,
 } from '../types'
 import { copyText, normalizeUrl } from '../utils'
 import { widgetApi, type ContainerInfo } from '../widget-api'
 import AlertsBar from './AlertsBar.vue'
+import BookmarkImportModal from './BookmarkImportModal.vue'
+import CompactCardChip from './CompactCardChip.vue'
+import DockerWizardModal from './DockerWizardModal.vue'
 import CardEditor from './CardEditor.vue'
 import CardWindowModal from './CardWindowModal.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
@@ -31,7 +35,7 @@ import TodoWidget from './TodoWidget.vue'
 import ServiceCards from './ServiceCards.vue'
 
 const emit = defineEmits<{
-  navigateConsole: [tab: 'certs' | 'github']
+  navigateConsole: [tab: 'certs' | 'github' | 'deadlinks']
   openTodos: []
   navigateSettings: []
 }>()
@@ -97,8 +101,8 @@ const searching = computed(
   () => searchEngine.value === 'site' && search.value.trim().length > 0,
 )
 
-async function load() {
-  loading.value = true
+async function load(silent = false) {
+  if (!silent) loading.value = true
   loadError.value = ''
   try {
     const [g, c] = await Promise.all([api.listGroups(), api.listCards()])
@@ -366,6 +370,9 @@ const launcherActions = computed<LauncherAction[]>(() => [
   { key: 'console-certs', label: '控制台 · 证书监控', keywords: 'cert ssl 证书' },
   { key: 'console-github', label: '控制台 · GitHub 发布', keywords: 'github release' },
   { key: 'settings', label: '打开设置', keywords: 'settings 设置 外观 主题' },
+  { key: 'docker-wizard', label: 'Docker 一键建卡', keywords: 'docker container 容器 建卡 向导' },
+  { key: 'bookmark-import', label: '导入浏览器书签', keywords: 'bookmark import 书签 导入 html' },
+  { key: 'console-deadlinks', label: '控制台 · 死链检测', keywords: 'dead link 死链 检测 健康' },
 ])
 function onLauncherAction(key: string) {
   switch (key) {
@@ -392,6 +399,15 @@ function onLauncherAction(key: string) {
       break
     case 'settings':
       emit('navigateSettings')
+      break
+    case 'docker-wizard':
+      dockerWizardOpen.value = true
+      break
+    case 'bookmark-import':
+      bookmarkImportOpen.value = true
+      break
+    case 'console-deadlinks':
+      emit('navigateConsole', 'deadlinks')
       break
   }
 }
@@ -454,7 +470,11 @@ const groupEditor = ref<{
   icon: string
   iconStyle: CardIconStyle
   hideTitle: boolean
+  displayMode: GroupDisplayMode
 } | null>(null)
+
+const dockerWizardOpen = ref(false)
+const bookmarkImportOpen = ref(false)
 
 function openGroupEditor(group: Group | null) {
   groupEditor.value = {
@@ -463,6 +483,23 @@ function openGroupEditor(group: Group | null) {
     icon: group?.icon ?? '',
     iconStyle: group?.iconStyle ?? '',
     hideTitle: group?.hideTitle ?? false,
+    displayMode: group?.displayMode ?? 'card',
+  }
+}
+
+/** 分组头部一键切换卡片/紧凑书签（乐观更新，失败回滚） */
+async function toggleGroupDisplayMode(group: Group) {
+  const prev = group.displayMode ?? 'card'
+  const next: GroupDisplayMode = prev === 'compact' ? 'card' : 'compact'
+  group.displayMode = next
+  try {
+    const updated = await api.updateGroup(group.id, { displayMode: next })
+    const idx = groups.value.findIndex((g) => g.id === updated.id)
+    if (idx >= 0) groups.value[idx] = { ...updated, sort: groups.value[idx].sort }
+    toast.success(next === 'compact' ? '已切换为紧凑书签' : '已切换为普通卡片')
+  } catch (e) {
+    group.displayMode = prev
+    toast.error(`切换失败：${errorText(e)}`)
   }
 }
 const pendingDelete = ref<
@@ -502,6 +539,7 @@ async function saveGroup() {
       icon,
       iconStyle: (icon ? ed.iconStyle : '') as CardIconStyle,
       hideTitle: ed.hideTitle,
+      displayMode: ed.displayMode,
     }
     if (ed.group) {
       const updated = await api.updateGroup(ed.group.id, payload)
@@ -765,7 +803,7 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
       </div>
     </div>
     <p v-if="editMode" class="edit-hint faint small">
-      编辑模式：拖拽卡片排序（可跨组），拖分组标题旁的 ⠿ 排分组；触屏可用卡片/分组上的 ↑↓ 按钮排序；点击卡片编辑。
+      编辑模式：拖拽卡片排序（可跨组），拖分组标题旁的 ⠿ 排分组；触屏可用卡片/分组上的 ↑↓ 按钮排序；点击卡片编辑；分组标题旁 ☰/▦ 切换紧凑书签/普通卡片，页面底部可 Docker 一键建卡 / 导入浏览器书签。
     </p>
 
     <ServiceCards />
@@ -777,7 +815,7 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
     <div v-if="loading" class="empty-state"><span class="spinner" /> 加载中…</div>
     <div v-else-if="loadError" class="empty-state">
       加载失败：{{ loadError }}
-      <div style="margin-top: 12px"><button class="btn" @click="load">重试</button></div>
+      <div style="margin-top: 12px"><button class="btn" @click="load()">重试</button></div>
     </div>
     <template v-else>
       <div v-if="searching && visibleGroups.length === 0" class="empty-state">
@@ -798,13 +836,42 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
         @toggle-collapse="toggleGroupCollapse"
         @move-group="moveGroupBy"
         @rename="openGroupEditor($event)"
+        @toggle-display-mode="toggleGroupDisplayMode"
         @remove="pendingDelete = { type: 'group', group: $event }"
         @group-dragstart="onGroupDragStart"
         @section-dragover="onSectionDragOver"
         @section-drop="onSectionDrop"
         @group-dragend="clearDrag"
       >
-        <div v-if="cardsOf(group.id).length" class="card-grid">
+        <div
+          v-if="cardsOf(group.id).length && group.displayMode === 'compact'"
+          class="compact-grid"
+        >
+          <CompactCardChip
+            v-for="card in cardsOf(group.id)"
+            :key="card.id"
+            :card="card"
+            :edit-mode="editMode"
+            :draggable="canDrag"
+            :dragging="dragCardId === card.id"
+            :drop-before="dropCard?.id === card.id && dropCard.pos === 'before'"
+            :drop-after="dropCard?.id === card.id && dropCard.pos === 'after'"
+            :health="healthEnabled ? (healthByCard[card.id] ?? null) : null"
+            @click="openCard"
+            @open-url="openCardUrl"
+            @open-window="openCardInWindow"
+            @duplicate="duplicateCard"
+            @copy-link="copyCardLink"
+            @move="moveCardBy"
+            @edit="openCardEditor($event)"
+            @remove="pendingDelete = { type: 'card', card: $event }"
+            @dragstart="onCardDragStart"
+            @dragover="onCardDragOver"
+            @drop="onCardDrop"
+            @dragend="clearDrag"
+          />
+        </div>
+        <div v-else-if="cardsOf(group.id).length" class="card-grid">
           <NavCard
             v-for="card in cardsOf(group.id)"
             :key="card.id"
@@ -852,9 +919,14 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
         >
           ＋ 新建卡片
         </button>
+        <button class="btn" @click="dockerWizardOpen = true">🐳 Docker 一键建卡</button>
+        <button class="btn" @click="bookmarkImportOpen = true">🔖 导入浏览器书签</button>
       </div>
       <div v-if="!groups.length && !editMode" class="empty-state">
-        还没有分组，点右上角「编辑」开始添加
+        还没有分组，点右上角「编辑」开始添加，或
+        <a href="#" @click.prevent="dockerWizardOpen = true">从 Docker 容器一键建卡</a>
+        /
+        <a href="#" @click.prevent="bookmarkImportOpen = true">导入浏览器书签</a>
       </div>
     </template>
 
@@ -891,6 +963,26 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
             @update:icon-style="groupEditor.iconStyle = $event"
           />
         </div>
+        <div class="field">
+          <span>展示方式</span>
+          <div class="segmented">
+            <button
+              type="button"
+              :class="{ active: groupEditor.displayMode === 'card' }"
+              @click="groupEditor.displayMode = 'card'"
+            >
+              普通卡片
+            </button>
+            <button
+              type="button"
+              :class="{ active: groupEditor.displayMode === 'compact' }"
+              @click="groupEditor.displayMode = 'compact'"
+            >
+              紧凑书签
+            </button>
+          </div>
+          <p class="field-hint">紧凑书签以小图标 + 标题的密集 chips 排布，适合链接多的分组（如导入的书签）。</p>
+        </div>
         <div class="field group-hide-title">
           <label class="hide-title-toggle">
             <button
@@ -919,6 +1011,18 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
         </div>
       </form>
     </Modal>
+
+    <DockerWizardModal
+      v-if="dockerWizardOpen"
+      :groups="groups"
+      @close="dockerWizardOpen = false"
+      @created="load(true)"
+    />
+    <BookmarkImportModal
+      v-if="bookmarkImportOpen"
+      @close="bookmarkImportOpen = false"
+      @imported="load(true)"
+    />
 
     <ConfirmDialog
       v-if="pendingDelete"
@@ -1065,7 +1169,12 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
   grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
   grid-auto-rows: minmax(80px, auto);
   grid-auto-flow: dense;
-  gap: 14px;
+  gap: var(--density-card-gap);
+}
+.compact-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--density-chip-gap);
 }
 .group-empty {
   border: 1px dashed var(--border-strong);
@@ -1075,6 +1184,7 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
 }
 .add-group-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   margin-top: 34px;
 }
