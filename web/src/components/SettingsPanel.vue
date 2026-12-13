@@ -13,8 +13,17 @@ import {
   type ServiceType,
 } from '../service-api'
 import { setTheme } from '../composables/useTheme'
+import { applyWallpaper } from '../composables/useWallpaper'
 import { errorText, toast } from '../composables/useToast'
-import type { ApiToken, Settings, ThemeMode, TokenScope, WeatherProvider } from '../types'
+import type {
+  ApiToken,
+  Settings,
+  ThemeMode,
+  TokenScope,
+  WallpaperRefresh,
+  WallpaperSource,
+  WeatherProvider,
+} from '../types'
 import { formatDateTime, relativeTime } from '../utils'
 
 const emit = defineEmits<{ logout: [] }>()
@@ -31,6 +40,11 @@ const form = reactive({
   qweatherHost: '',
   theme: 'system' as ThemeMode,
   lanCidrs: '',
+  wallpaperSource: 'bing' as WallpaperSource,
+  wallpaperRefresh: 'daily' as WallpaperRefresh,
+  wallpaperUrl: '',
+  wallpaperBlur: 0,
+  wallpaperDim: 22,
 })
 
 const pwd = reactive({ old: '', next: '', confirm: '' })
@@ -49,7 +63,13 @@ async function load() {
     form.qweatherHost = s.qweatherHost
     form.theme = s.theme
     form.lanCidrs = s.lanCidrs
+    form.wallpaperSource = s.wallpaperSource
+    form.wallpaperRefresh = s.wallpaperRefresh
+    form.wallpaperUrl = s.wallpaperUrl
+    form.wallpaperBlur = s.wallpaperBlur
+    form.wallpaperDim = s.wallpaperDim
     setTheme(s.theme)
+    applyWallpaper(s)
   } catch (e) {
     toast.error(errorText(e))
   } finally {
@@ -77,6 +97,11 @@ async function onThemeChange(theme: ThemeMode) {
       qweatherHost: s.qweatherHost,
       theme,
       lanCidrs: s.lanCidrs,
+      wallpaperSource: s.wallpaperSource,
+      wallpaperRefresh: s.wallpaperRefresh,
+      wallpaperUrl: s.wallpaperUrl,
+      wallpaperBlur: s.wallpaperBlur,
+      wallpaperDim: s.wallpaperDim,
     })
     loaded.value = updated
   } catch (e) {
@@ -95,11 +120,17 @@ async function save() {
       qweatherHost: form.qweatherHost.trim(),
       theme: form.theme,
       lanCidrs: form.lanCidrs.trim(),
+      wallpaperSource: form.wallpaperSource,
+      wallpaperRefresh: form.wallpaperRefresh,
+      wallpaperUrl: form.wallpaperUrl.trim(),
+      wallpaperBlur: form.wallpaperBlur,
+      wallpaperDim: form.wallpaperDim,
     })
     loaded.value = updated
     form.gaodeKey = ''
     form.qweatherKey = ''
     setTheme(updated.theme)
+    applyWallpaper(updated, true)
     toast.success('设置已保存')
   } catch (e) {
     if (e instanceof ApiError && e.message === 'master_key_not_set') {
@@ -495,6 +526,17 @@ const providers: { value: WeatherProvider; label: string }[] = [
   { value: 'gaode', label: '高德' },
   { value: 'qweather', label: '和风' },
 ]
+const wallpaperSources: { value: WallpaperSource; label: string }[] = [
+  { value: 'off', label: '关闭' },
+  { value: 'bing', label: '必应每日' },
+  { value: 'random', label: '随机图片' },
+  { value: 'custom', label: '自定义 URL' },
+]
+const wallpaperRefreshes: { value: WallpaperRefresh; label: string }[] = [
+  { value: 'open', label: '每次打开' },
+  { value: 'hourly', label: '每小时' },
+  { value: 'daily', label: '每天' },
+]
 const themes: { value: ThemeMode; label: string }[] = [
   { value: 'light', label: '浅色' },
   { value: 'dark', label: '深色' },
@@ -523,6 +565,60 @@ const themes: { value: ThemeMode; label: string }[] = [
             </button>
           </div>
         </div>
+      </section>
+
+      <section class="glass panel">
+        <h2>背景</h2>
+        <div class="row" style="margin-bottom: 14px">
+          <span class="row-label">壁纸来源</span>
+          <div class="segmented">
+            <button
+              v-for="w in wallpaperSources"
+              :key="w.value"
+              :class="{ active: form.wallpaperSource === w.value }"
+              @click="form.wallpaperSource = w.value"
+            >
+              {{ w.label }}
+            </button>
+          </div>
+        </div>
+        <template v-if="form.wallpaperSource !== 'off'">
+          <div class="row" style="margin-bottom: 14px">
+            <span class="row-label">刷新频率</span>
+            <div class="segmented">
+              <button
+                v-for="w in wallpaperRefreshes"
+                :key="w.value"
+                :class="{ active: form.wallpaperRefresh === w.value }"
+                @click="form.wallpaperRefresh = w.value"
+              >
+                {{ w.label }}
+              </button>
+            </div>
+          </div>
+          <label v-if="form.wallpaperSource === 'custom'" class="field">
+            <span>图片 URL</span>
+            <input
+              v-model="form.wallpaperUrl"
+              class="mono"
+              placeholder="https://example.com/wallpaper.jpg"
+              autocomplete="off"
+            />
+          </label>
+          <label class="field">
+            <span>模糊度 {{ form.wallpaperBlur }}px</span>
+            <input v-model.number="form.wallpaperBlur" type="range" min="0" max="30" step="1" />
+          </label>
+          <label class="field">
+            <span>遮罩强度 {{ form.wallpaperDim }}%</span>
+            <input v-model.number="form.wallpaperDim" type="range" min="0" max="80" step="1" />
+          </label>
+          <p class="faint small" style="margin: 0">
+            必应每日一图来自 cn.bing.com，随机图片来自 Picsum；后端代理抓取并缓存到数据目录，
+            获取失败自动沿用上一张，不会白屏。保存后立即生效。
+          </p>
+        </template>
+        <p v-else class="faint small" style="margin: 0">关闭后恢复纯色主题背景。</p>
       </section>
 
       <section class="glass panel">

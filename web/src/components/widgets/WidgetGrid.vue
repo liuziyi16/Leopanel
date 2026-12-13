@@ -42,7 +42,11 @@ const fetchingIds = ref<Record<number, boolean>>({})
 const timers = new Map<number, number>()
 
 function refreshSecOf(inst: WidgetInstance): number {
-  return Math.max(5, catalogById.value.get(inst.widgetId)?.refreshSec ?? 60)
+  const param = Number(inst.params.refreshSec)
+  const base = Number.isFinite(param) && param > 0
+    ? param
+    : (catalogById.value.get(inst.widgetId)?.refreshSec ?? 60)
+  return Math.min(300, Math.max(5, base))
 }
 
 async function fetchData(inst: WidgetInstance, force = false) {

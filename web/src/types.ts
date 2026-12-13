@@ -2,6 +2,8 @@
 export type NetworkMode = 'lan' | 'wan'
 export type ThemeMode = 'light' | 'dark' | 'system'
 export type WeatherProvider = 'openmeteo' | 'gaode' | 'qweather'
+export type WallpaperSource = 'off' | 'bing' | 'random' | 'custom'
+export type WallpaperRefresh = 'open' | 'hourly' | 'daily'
 
 export interface AuthStatus {
   initialized: boolean
@@ -47,6 +49,11 @@ export interface Settings {
   qweatherHost: string
   theme: ThemeMode
   lanCidrs: string
+  wallpaperSource: WallpaperSource
+  wallpaperRefresh: WallpaperRefresh
+  wallpaperUrl: string
+  wallpaperBlur: number
+  wallpaperDim: number
   masterKeySet: boolean
 }
 
@@ -58,6 +65,11 @@ export interface SettingsInput {
   qweatherHost: string
   theme: ThemeMode
   lanCidrs: string
+  wallpaperSource: WallpaperSource
+  wallpaperRefresh: WallpaperRefresh
+  wallpaperUrl: string
+  wallpaperBlur: number
+  wallpaperDim: number
 }
 
 export interface WeatherDaily {

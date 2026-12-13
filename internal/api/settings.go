@@ -3,6 +3,8 @@ package api
 import (
 	"log"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/liuziyi16/leopanel/internal/netmode"
@@ -12,24 +14,34 @@ import (
 // Setting keys in the settings table. API keys are stored AES-GCM
 // encrypted under *KeyEnc and never returned (has_* flags only).
 const (
-	setWeatherCity     = "weatherCity"
-	setWeatherProvider = "weatherProvider"
-	setGaodeKeyEnc     = "gaodeKeyEnc"
-	setQweatherKeyEnc  = "qweatherKeyEnc"
-	setQweatherHost    = "qweatherHost"
-	setTheme           = "theme"
-	setLanCidrs        = "lanCidrs"
+	setWeatherCity      = "weatherCity"
+	setWeatherProvider  = "weatherProvider"
+	setGaodeKeyEnc      = "gaodeKeyEnc"
+	setQweatherKeyEnc   = "qweatherKeyEnc"
+	setQweatherHost     = "qweatherHost"
+	setTheme            = "theme"
+	setLanCidrs         = "lanCidrs"
+	setWallpaperSource  = "wallpaperSource"
+	setWallpaperRefresh = "wallpaperRefresh"
+	setWallpaperURL     = "wallpaperUrl"
+	setWallpaperBlur    = "wallpaperBlur"
+	setWallpaperDim     = "wallpaperDim"
 )
 
 type settingsView struct {
-	WeatherCity     string `json:"weatherCity"`
-	WeatherProvider string `json:"weatherProvider"`
-	HasGaodeKey     bool   `json:"hasGaodeKey"`
-	HasQweatherKey  bool   `json:"hasQweatherKey"`
-	QweatherHost    string `json:"qweatherHost"`
-	Theme           string `json:"theme"`
-	LanCidrs        string `json:"lanCidrs"`
-	MasterKeySet    bool   `json:"masterKeySet"`
+	WeatherCity      string `json:"weatherCity"`
+	WeatherProvider  string `json:"weatherProvider"`
+	HasGaodeKey      bool   `json:"hasGaodeKey"`
+	HasQweatherKey   bool   `json:"hasQweatherKey"`
+	QweatherHost     string `json:"qweatherHost"`
+	Theme            string `json:"theme"`
+	LanCidrs         string `json:"lanCidrs"`
+	WallpaperSource  string `json:"wallpaperSource"`  // off | bing | random | custom
+	WallpaperRefresh string `json:"wallpaperRefresh"` // open | hourly | daily
+	WallpaperURL     string `json:"wallpaperUrl"`
+	WallpaperBlur    int    `json:"wallpaperBlur"` // px, 0..30
+	WallpaperDim     int    `json:"wallpaperDim"`  // overlay percent, 0..80
+	MasterKeySet     bool   `json:"masterKeySet"`
 }
 
 func (s *Server) settingOr(key, fallback string) string {
@@ -40,20 +52,65 @@ func (s *Server) settingOr(key, fallback string) string {
 	return v
 }
 
+func (s *Server) settingIntOr(key string, fallback, min, max int) int {
+	v, err := strconv.Atoi(strings.TrimSpace(s.settingOr(key, "")))
+	if err != nil {
+		return fallback
+	}
+	if v < min {
+		return min
+	}
+	if v > max {
+		return max
+	}
+	return v
+}
+
+func validWallpaperSource(v string) bool {
+	return v == "off" || v == "bing" || v == "random" || v == "custom"
+}
+
+func validWallpaperRefresh(v string) bool {
+	return v == "open" || v == "hourly" || v == "daily"
+}
+
+func (s *Server) wallpaperConfig() wallpaperConfig {
+	source := s.settingOr(setWallpaperSource, "bing")
+	if !validWallpaperSource(source) {
+		source = "bing"
+	}
+	refresh := s.settingOr(setWallpaperRefresh, "daily")
+	if !validWallpaperRefresh(refresh) {
+		refresh = "daily"
+	}
+	return wallpaperConfig{
+		Source: source, Refresh: refresh,
+		URL:  strings.TrimSpace(s.settingOr(setWallpaperURL, "")),
+		Blur: s.settingIntOr(setWallpaperBlur, 0, 0, 30),
+		Dim:  s.settingIntOr(setWallpaperDim, 22, 0, 80),
+	}
+}
+
 // settingsViewOf is the sanitized settings view (no key material),
 // shared by the REST handler and the MCP get_settings tool.
 func (s *Server) settingsViewOf() settingsView {
+	wp := s.wallpaperConfig()
 	gaodeEnc, _ := s.st.Setting(setGaodeKeyEnc)
 	qweatherEnc, _ := s.st.Setting(setQweatherKeyEnc)
 	return settingsView{
-		WeatherCity:     s.settingOr(setWeatherCity, "北京"),
-		WeatherProvider: s.settingOr(setWeatherProvider, "openmeteo"),
-		HasGaodeKey:     gaodeEnc != "",
-		HasQweatherKey:  qweatherEnc != "",
-		QweatherHost:    s.settingOr(setQweatherHost, ""),
-		Theme:           s.settingOr(setTheme, "system"),
-		LanCidrs:        s.settingOr(setLanCidrs, ""),
-		MasterKeySet:    s.box != nil,
+		WeatherCity:      s.settingOr(setWeatherCity, "北京"),
+		WeatherProvider:  s.settingOr(setWeatherProvider, "openmeteo"),
+		HasGaodeKey:      gaodeEnc != "",
+		HasQweatherKey:   qweatherEnc != "",
+		QweatherHost:     s.settingOr(setQweatherHost, ""),
+		Theme:            s.settingOr(setTheme, "system"),
+		LanCidrs:         s.settingOr(setLanCidrs, ""),
+		WallpaperSource:  wp.Source,
+		WallpaperRefresh: wp.Refresh,
+		WallpaperURL:     wp.URL,
+		WallpaperBlur:    wp.Blur,
+		WallpaperDim:     wp.Dim,
+		MasterKeySet:     s.box != nil,
 	}
 }
 
@@ -69,6 +126,13 @@ type settingsRequest struct {
 	QweatherHost    string `json:"qweatherHost"`
 	Theme           string `json:"theme"`
 	LanCidrs        string `json:"lanCidrs"`
+	// Pointers: omitted wallpaper fields preserve current values, so older
+	// clients / partial updates do not silently reset the background.
+	WallpaperSource  *string `json:"wallpaperSource"`
+	WallpaperRefresh *string `json:"wallpaperRefresh"`
+	WallpaperURL     *string `json:"wallpaperUrl"`
+	WallpaperBlur    *int    `json:"wallpaperBlur"`
+	WallpaperDim     *int    `json:"wallpaperDim"`
 }
 
 func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
@@ -113,12 +177,61 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		city = "北京"
 	}
 
+	wp := s.wallpaperConfig()
+	if req.WallpaperSource != nil {
+		wp.Source = strings.TrimSpace(*req.WallpaperSource)
+	}
+	if req.WallpaperRefresh != nil {
+		wp.Refresh = strings.TrimSpace(*req.WallpaperRefresh)
+	}
+	if req.WallpaperURL != nil {
+		wp.URL = strings.TrimSpace(*req.WallpaperURL)
+	}
+	if req.WallpaperBlur != nil {
+		wp.Blur = *req.WallpaperBlur
+	}
+	if req.WallpaperDim != nil {
+		wp.Dim = *req.WallpaperDim
+	}
+	if !validWallpaperSource(wp.Source) {
+		writeError(w, http.StatusBadRequest, "wallpaperSource 无效")
+		return
+	}
+	if !validWallpaperRefresh(wp.Refresh) {
+		writeError(w, http.StatusBadRequest, "wallpaperRefresh 无效")
+		return
+	}
+	if wp.Blur < 0 || wp.Blur > 30 {
+		writeError(w, http.StatusBadRequest, "wallpaperBlur 须在 0..30 之间")
+		return
+	}
+	if wp.Dim < 0 || wp.Dim > 80 {
+		writeError(w, http.StatusBadRequest, "wallpaperDim 须在 0..80 之间")
+		return
+	}
+	if wp.URL != "" {
+		u, err := url.Parse(wp.URL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+			writeError(w, http.StatusBadRequest, "wallpaperUrl 不是有效的 http(s) 图片地址")
+			return
+		}
+	}
+	if wp.Source == "custom" && wp.URL == "" {
+		writeError(w, http.StatusBadRequest, "自定义壁纸需要填写图片 URL")
+		return
+	}
+
 	updates := map[string]string{
-		setWeatherCity:     city,
-		setWeatherProvider: provider,
-		setQweatherHost:    qweatherHost,
-		setTheme:           theme,
-		setLanCidrs:        lanCidrs,
+		setWeatherCity:      city,
+		setWeatherProvider:  provider,
+		setQweatherHost:     qweatherHost,
+		setTheme:            theme,
+		setLanCidrs:         lanCidrs,
+		setWallpaperSource:  wp.Source,
+		setWallpaperRefresh: wp.Refresh,
+		setWallpaperURL:     wp.URL,
+		setWallpaperBlur:    strconv.Itoa(wp.Blur),
+		setWallpaperDim:     strconv.Itoa(wp.Dim),
 	}
 	for key, plain := range map[string]string{
 		setGaodeKeyEnc:    strings.TrimSpace(req.GaodeKey),

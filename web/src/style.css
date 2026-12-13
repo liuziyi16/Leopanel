@@ -61,6 +61,7 @@ body {
 }
 
 body {
+  position: relative;
   font-family: var(--font);
   background: var(--bg);
   background-image: var(--bg-tint);
@@ -71,6 +72,77 @@ body {
   -webkit-font-smoothing: antialiased;
   min-height: 100vh;
   transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+/* ---------- 自动背景（壁纸） ----------
+   useWallpaper 预加载成功后给 <html> 打 data-wallpaper="on" 并写入
+   --wallpaper-image/blur/dim；无壁纸时完全保持纯色主题外观。 */
+:root {
+  --wallpaper-image: none;
+  --wallpaper-blur: 0px;
+  --wallpaper-dim: 0.22;
+}
+body::before,
+body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.6s ease;
+}
+body::before {
+  inset: -48px;
+  background-image: var(--wallpaper-image);
+  background-size: cover;
+  background-position: center;
+  filter: blur(var(--wallpaper-blur)) saturate(1.08);
+  transform: scale(1.02);
+}
+body::after {
+  background: rgba(8, 10, 14, var(--wallpaper-dim));
+}
+:root[data-theme='light'] body::after {
+  /* 浅色主题用白色面纱保文字可读，强度仍由同一滑杆控制 */
+  background: rgba(248, 247, 243, calc(var(--wallpaper-dim) * 0.72));
+}
+:root[data-wallpaper='on'] body::before,
+:root[data-wallpaper='on'] body::after {
+  opacity: 1;
+}
+#app {
+  position: relative;
+  z-index: 1;
+}
+/* 壁纸模式：卡片更透、毛玻璃更强；标题加轻微投影保可读性 */
+:root[data-wallpaper='on'][data-theme='light'] {
+  --surface: rgba(255, 255, 255, 0.58);
+  --surface-hover: rgba(255, 255, 255, 0.82);
+  --border: rgba(255, 255, 255, 0.45);
+  --input-bg: rgba(255, 255, 255, 0.72);
+  --chip-bg: rgba(255, 255, 255, 0.42);
+}
+:root[data-wallpaper='on'][data-theme='dark'] {
+  --surface: rgba(24, 24, 28, 0.52);
+  --surface-hover: rgba(34, 34, 40, 0.78);
+  --border: rgba(255, 255, 255, 0.16);
+  --input-bg: rgba(20, 20, 24, 0.55);
+  --chip-bg: rgba(255, 255, 255, 0.12);
+}
+:root[data-wallpaper='on'] .glass {
+  backdrop-filter: blur(18px) saturate(1.55);
+  -webkit-backdrop-filter: blur(18px) saturate(1.55);
+}
+:root[data-wallpaper='on'] h1,
+:root[data-wallpaper='on'] h2,
+:root[data-wallpaper='on'] .page-title {
+  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.18);
+}
+:root[data-wallpaper='on'][data-theme='dark'] h1,
+:root[data-wallpaper='on'][data-theme='dark'] h2,
+:root[data-wallpaper='on'][data-theme='dark'] .page-title {
+  text-shadow: 0 1px 14px rgba(0, 0, 0, 0.55);
 }
 
 a {
@@ -481,4 +553,15 @@ table.data tbody tr:hover {
   .form-row {
     grid-template-columns: 1fr;
   }
+}
+
+input[type='range'] {
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  accent-color: var(--accent);
+}
+input[type='range']:focus {
+  box-shadow: none;
 }

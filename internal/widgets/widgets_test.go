@@ -313,12 +313,26 @@ func fakeDocker(t *testing.T) (socket string, actions *[]string) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`[
 			{"Id":"aaa111","Names":["/leopanel"],"Image":"leopanel:latest","State":"running","Status":"Up 2 days",
+			 "Labels":{"leopanel.url":"http://192.168.1.10:3004/","leopanel.icon":"🦁"},
 			 "Ports":[{"IP":"0.0.0.0","PrivatePort":3003,"PublicPort":3004,"Type":"tcp"}]},
 			{"Id":"bbb222","Names":["/old-job"],"Image":"busybox","State":"exited","Status":"Exited (0) 3 days ago","Ports":[]},
 			{"Id":"ccc333","Names":["/flappy"],"Image":"x","State":"restarting","Status":"Restarting","Ports":[]}
 		]`))
 	})
 	mux.HandleFunc("/containers/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/stats") {
+			// cpuDelta=100, systemDelta=1000, 4 CPUs -> 40%.
+			// memory usage 1GiB - 256MiB cache = 768MiB of 2GiB -> 37.5%.
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{
+				"cpu_stats":{"cpu_usage":{"total_usage":200,"percpu_usage":[50,50,50,50]},
+					"system_cpu_usage":2000,"online_cpus":4},
+				"precpu_stats":{"cpu_usage":{"total_usage":100},"system_cpu_usage":1000},
+				"memory_stats":{"usage":1073741824,"limit":2147483648,
+					"stats":{"inactive_file":268435456}}
+			}`))
+			return
+		}
 		*got = append(*got, r.Method+" "+r.URL.Path)
 		if strings.Contains(r.URL.Path, "missing") {
 			w.WriteHeader(http.StatusNotFound)
@@ -350,6 +364,30 @@ func TestDockerListAndAction(t *testing.T) {
 	}
 	if leo == nil || leo.ID != "aaa111" || len(leo.Ports) != 1 || leo.Ports[0].HostPort != 3004 {
 		t.Errorf("leopanel container = %+v", leo)
+	}
+
+	withStats, err := ListContainersWithStats(context.Background(), socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range withStats {
+		if c.Name == "leopanel" {
+			if c.CPUPercent == nil || *c.CPUPercent != 40 {
+				t.Errorf("cpu percent = %v, want 40", c.CPUPercent)
+			}
+			if c.MemoryUsageBytes != 768<<20 || c.MemoryLimitBytes != 2<<30 {
+				t.Errorf("memory = %d/%d", c.MemoryUsageBytes, c.MemoryLimitBytes)
+			}
+			if c.MemoryPercent == nil || *c.MemoryPercent != 37.5 {
+				t.Errorf("memory percent = %v, want 37.5", c.MemoryPercent)
+			}
+			if c.WebURL != "http://192.168.1.10:3004/" || c.Icon != "🦁" {
+				t.Errorf("labels = %q %q", c.WebURL, c.Icon)
+			}
+		}
+		if c.Name == "old-job" && c.CPUPercent != nil {
+			t.Errorf("stopped container should have no cpu percent: %+v", c)
+		}
 	}
 
 	engine := NewEngine(&Deps{DockerSocket: socket})

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { errorText, toast } from '../../composables/useToast'
+import { nameHue, normalizeUrl } from '../../utils'
 import {
   widgetApi,
   type ContainerAction,
@@ -39,7 +40,6 @@ onMounted(async () => {
 
 const busyId = ref('')
 const pending = ref<{ container: ContainerInfo; action: ContainerAction } | null>(null)
-
 const actionLabel: Record<ContainerAction, string> = {
   start: '启动',
   stop: '停止',
@@ -54,11 +54,8 @@ function actionsOf(c: ContainerInfo): ContainerAction[] {
 }
 
 function onAction(c: ContainerInfo, action: ContainerAction) {
-  if (action === 'start') {
-    runAction(c, action)
-  } else {
-    pending.value = { container: c, action }
-  }
+  if (action === 'start') runAction(c, action)
+  else pending.value = { container: c, action }
 }
 
 async function runAction(c: ContainerInfo, action: ContainerAction) {
@@ -75,14 +72,101 @@ async function runAction(c: ContainerInfo, action: ContainerAction) {
   }
 }
 
-function stateText(c: ContainerInfo): string {
-  return c.status || c.state
+function isRunning(c: ContainerInfo): boolean {
+  return c.state === 'running' || c.state === 'paused'
 }
 
-function stateClass(c: ContainerInfo): string {
-  if (c.state === 'running') return 'green'
-  if (c.state === 'restarting' || c.state === 'dead') return 'red'
-  if (c.state === 'exited') return 'amber'
+function stateLabel(c: ContainerInfo): string {
+  if (c.state === 'running') return '运行中'
+  if (c.state === 'paused') return '已暂停'
+  if (c.state === 'restarting') return '重启中'
+  if (c.state === 'created') return '未启动'
+  return '已停止'
+}
+
+/* 站点图标：标签地址 > Web 端口 favicon > 镜像通用图标 > 首字母 */
+const iconFailed = ref<Record<string, boolean>>({})
+
+function siteUrlOf(c: ContainerInfo): string {
+  if (c.webUrl) return normalizeUrl(c.webUrl)
+  const port = c.ports.find((p) => p.hostPort > 0 && p.proto === 'tcp')
+  if (!port) return ''
+  return `http://${window.location.hostname || 'localhost'}:${port.hostPort}/`
+}
+
+function iconUrlOf(c: ContainerInfo): string {
+  if (iconFailed.value[c.id]) return ''
+  const icon = (c.icon ?? '').trim()
+  if (icon.startsWith('/') || /^https?:\/\//i.test(icon)) {
+    return icon.startsWith('/api/')
+      ? icon
+      : `/api/site-icon?url=${encodeURIComponent(icon)}`
+  }
+  const site = siteUrlOf(c)
+  return site ? `/api/site-icon?url=${encodeURIComponent(site)}` : ''
+}
+
+const genericIcons: [string, string][] = [
+  ['qbittorrent', '🧲'], ['transmission', '⬇️'], ['emby', '▶️'],
+  ['jellyfin', '🎬'], ['plex', '🎞️'], ['homeassistant', '🏠'],
+  ['home-assistant', '🏠'], ['moviepilot', '🎥'], ['nocodb', '🗄️'],
+  ['hermes', '🤖'], ['alist', '📁'], ['vaultwarden', '🔐'],
+  ['portainer', '🐳'], ['grafana', '📊'], ['prometheus', '🔥'],
+  ['nextcloud', '☁️'], ['immich', '🖼️'], ['syncthing', '🔄'],
+  ['nginx', '🌐'], ['postgres', '🐘'], ['redis', '🧱'],
+  ['mysql', '🐬'], ['mariadb', '🦭'], ['wireguard', '🛡️'],
+  ['tailscale', '🔗'], ['docker', '🐳'],
+]
+
+function genericIconOf(c: ContainerInfo): string {
+  const haystack = `${c.name} ${c.image}`.toLowerCase()
+  for (const [key, icon] of genericIcons) {
+    if (haystack.includes(key)) return icon
+  }
+  const icon = (c.icon ?? '').trim()
+  return icon && !icon.startsWith('/') && !/^https?:\/\//i.test(icon) ? icon : ''
+}
+
+function initialOf(c: ContainerInfo): string {
+  return (c.name.trim()[0] ?? '?').toUpperCase()
+}
+
+function tileStyle(c: ContainerInfo) {
+  const hue = nameHue(c.name)
+  return {
+    background: `linear-gradient(135deg, hsl(${hue} 62% 52%), hsl(${(hue + 36) % 360} 62% 42%))`,
+  }
+}
+
+/* CPU / RAM 占用 */
+function formatBytes(bytes: number): string {
+  if (!bytes) return '0 B'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)))
+  const value = bytes / 1024 ** i
+  return `${value >= 100 ? value.toFixed(0) : value.toFixed(1)} ${units[i]}`
+}
+
+function cpuText(c: ContainerInfo): string {
+  if (!isRunning(c)) return '已停止'
+  return c.cpuPercent === null ? 'CPU —' : `CPU ${c.cpuPercent.toFixed(1)}%`
+}
+
+function ramText(c: ContainerInfo): string {
+  if (!isRunning(c)) return c.status || '—'
+  if (!c.memoryUsageBytes) return 'RAM —'
+  return `RAM ${formatBytes(c.memoryUsageBytes)}`
+}
+
+function barWidth(percent: number | null): string {
+  if (percent === null || !Number.isFinite(percent)) return '0%'
+  return `${Math.min(100, Math.max(0, percent))}%`
+}
+
+function barClass(percent: number | null): string {
+  if (percent === null) return ''
+  if (percent >= 90) return 'hot'
+  if (percent >= 70) return 'warm'
   return ''
 }
 </script>
@@ -110,11 +194,56 @@ function stateClass(c: ContainerInfo): string {
           <span v-if="data.abnormal" class="chip red">{{ data.abnormal }} 异常</span>
           <span v-else class="chip green">全部正常</span>
         </div>
-        <div class="list">
-          <div v-for="c in data.containers" :key="c.id" class="row">
-            <span class="name" :title="`${c.name} · ${c.image}`">{{ c.name }}</span>
-            <span class="chip" :class="stateClass(c)">{{ stateText(c) }}</span>
-            <span v-if="controlEnabled" class="row-actions">
+        <div class="container-grid">
+          <article
+            v-for="c in data.containers"
+            :key="c.id"
+            class="container-card"
+            :class="{ stopped: !isRunning(c) }"
+            :title="`${c.name} · ${c.image} · ${c.status}`"
+          >
+            <span
+              class="state-dot"
+              :class="{
+                running: c.state === 'running',
+                warn: c.state === 'restarting' || c.state === 'paused',
+              }"
+              :title="stateLabel(c)"
+            />
+            <div class="container-main">
+              <div v-if="iconUrlOf(c)" class="container-icon image">
+                <img :src="iconUrlOf(c)" alt="" loading="lazy" @error="iconFailed[c.id] = true" />
+              </div>
+              <div v-else-if="genericIconOf(c)" class="container-icon emoji">
+                {{ genericIconOf(c) }}
+              </div>
+              <div v-else class="container-icon letter" :style="tileStyle(c)">
+                {{ initialOf(c) }}
+              </div>
+              <div class="usage">
+                <div class="usage-line"><span>{{ cpuText(c) }}</span></div>
+                <div class="bar" aria-hidden="true">
+                  <span
+                    :class="barClass(c.cpuPercent)"
+                    :style="{ width: isRunning(c) ? barWidth(c.cpuPercent) : '0%' }"
+                  />
+                </div>
+                <div class="usage-line">
+                  <span>{{ ramText(c) }}</span>
+                  <span v-if="isRunning(c) && c.memoryPercent !== null" class="faint">
+                    {{ c.memoryPercent.toFixed(1) }}%
+                  </span>
+                </div>
+                <div class="bar" aria-hidden="true">
+                  <span
+                    :class="barClass(c.memoryPercent)"
+                    :style="{ width: isRunning(c) ? barWidth(c.memoryPercent) : '0%' }"
+                  />
+                </div>
+              </div>
+            </div>
+            <div class="container-name">{{ c.name }}</div>
+            <div v-if="controlEnabled" class="row-actions">
               <button
                 v-for="action in actionsOf(c)"
                 :key="action"
@@ -125,8 +254,8 @@ function stateClass(c: ContainerInfo): string {
                 <span v-if="busyId === c.id" class="spinner" />
                 {{ actionLabel[action] }}
               </button>
-            </span>
-          </div>
+            </div>
+          </article>
           <div v-if="!data.containers.length" class="faint small">没有容器</div>
         </div>
       </template>
@@ -150,6 +279,7 @@ function stateClass(c: ContainerInfo): string {
   display: flex;
   align-items: baseline;
   gap: 8px;
+  margin-bottom: 8px;
 }
 .big {
   font-size: 26px;
@@ -157,35 +287,126 @@ function stateClass(c: ContainerInfo): string {
   font-variant-numeric: tabular-nums;
   line-height: 1.1;
 }
-.list {
-  margin-top: 6px;
-  overflow-y: auto;
+.container-grid {
+  flex: 1;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 10px;
+  align-content: start;
+  padding-right: 2px;
 }
-.row {
+.container-card {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--chip-bg);
+  padding: 12px 12px 9px;
+  backdrop-filter: blur(12px) saturate(1.4);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+}
+.container-card.stopped {
+  opacity: 0.72;
+}
+.state-dot {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #9ca3af;
+}
+.state-dot.running {
+  background: var(--green);
+  box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.16);
+}
+.state-dot.warn {
+  background: var(--amber);
+}
+.container-main {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 3px 0;
-  font-size: 13.5px;
+  gap: 11px;
+  min-height: 52px;
 }
-.row .name {
+.container-icon {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.container-icon.image,
+.container-icon.emoji {
+  background: var(--surface);
+}
+.container-icon.image img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 5px;
+}
+.container-icon.emoji {
+  font-size: 27px;
+}
+.container-icon.letter {
+  color: #fff;
+  font-size: 20px;
+  font-weight: 700;
+}
+.usage {
   flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.usage-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.row .chip {
-  max-width: 46%;
+.bar {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(127, 127, 127, 0.28);
+  overflow: hidden;
+  margin: 3px 0 6px;
+}
+.bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.45s ease;
+}
+.bar > span.warm {
+  background: var(--amber);
+}
+.bar > span.hot {
+  background: var(--red);
+}
+.container-name {
+  margin-top: 7px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .row-actions {
-  display: inline-flex;
+  display: flex;
+  justify-content: center;
   gap: 2px;
-  flex: none;
+  margin-top: 3px;
 }
 .action-btn {
   padding: 2px 7px;
@@ -197,5 +418,22 @@ function stateClass(c: ContainerInfo): string {
   gap: 3px;
   justify-content: center;
   flex: 1;
+}
+@media (max-width: 720px) {
+  .container-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .container-card {
+    padding: 10px 9px 8px;
+  }
+  .container-icon {
+    width: 42px;
+    height: 42px;
+    border-radius: 11px;
+  }
+  .usage {
+    font-size: 11px;
+  }
 }
 </style>

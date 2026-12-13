@@ -27,6 +27,16 @@ type Server struct {
 
 	loginMu       sync.Mutex
 	loginFailures map[string][]time.Time
+
+	// Media proxy/cache (wallpaper + site icons). Fields are injectable
+	// for tests; zero values use production endpoints/clients.
+	mediaMu        sync.Mutex
+	iconFailures   map[string]time.Time
+	mediaClient    *http.Client
+	iconClient     *http.Client
+	bingBaseURL    string
+	randomImageURL string
+	nowFunc        func() time.Time
 }
 
 func New(st *store.Store, box *secret.Box, dockerSocket string) *Server {
@@ -78,6 +88,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/settings", s.requireAuth(s.handleGetSettings))
 	mux.Handle("PUT /api/settings", s.requireAuth(s.handlePutSettings))
 	mux.Handle("GET /api/weather", s.requireAuth(s.handleWeather))
+	mux.Handle("GET /api/wallpaper", s.requireAuth(s.handleWallpaper))
+	mux.Handle("GET /api/site-icon", s.requireAuth(s.handleSiteIcon))
+	mux.Handle("POST /api/site-icon/fetch", s.requireAuth(s.handleFetchSiteIcon))
 
 	mux.Handle("GET /api/certs", s.requireAuth(s.handleListCerts))
 	mux.Handle("POST /api/certs", s.requireAuth(s.handleCreateCert))

@@ -76,6 +76,12 @@ export interface ContainerInfo {
   state: string
   status: string
   ports: ContainerPort[]
+  webUrl?: string
+  icon?: string
+  cpuPercent: number | null
+  memoryUsageBytes: number
+  memoryLimitBytes: number
+  memoryPercent: number | null
 }
 
 export interface DockerContainersData {

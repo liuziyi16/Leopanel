@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { Card } from '../types'
-import { nameHue } from '../utils'
+import { nameHue, normalizeUrl } from '../utils'
 
 const props = defineProps<{
   card: Card
@@ -24,6 +24,27 @@ const emit = defineEmits<{
 }>()
 
 const initial = computed(() => (props.card.name.trim()[0] ?? '?').toUpperCase())
+
+/**
+ * 图标优先级：icon 字段存的站点图标地址 > 自动抓取的站点 favicon >
+ * emoji > 首字母色块。图片加载失败自动回落，不留破图。
+ */
+const iconFailed = ref(false)
+watch(
+  () => [props.card.icon, props.card.lanUrl, props.card.wanUrl],
+  () => (iconFailed.value = false),
+)
+const storedIconUrl = computed(() => {
+  const icon = props.card.icon.trim()
+  return icon.startsWith('/') || /^https?:\/\//i.test(icon) ? icon : ''
+})
+const autoIconUrl = computed(() => {
+  if (props.card.icon.trim()) return ''
+  const target = normalizeUrl(props.card.lanUrl || props.card.wanUrl)
+  return target ? `/api/site-icon?url=${encodeURIComponent(target)}` : ''
+})
+const iconUrl = computed(() => storedIconUrl.value || autoIconUrl.value)
+const showIconImage = computed(() => !!iconUrl.value && !iconFailed.value)
 const tileStyle = computed(() => ({
   background: `linear-gradient(135deg, hsl(${nameHue(props.card.name)} 62% 52%), hsl(${(nameHue(props.card.name) + 36) % 360} 62% 42%))`,
 }))
@@ -46,7 +67,10 @@ const tileStyle = computed(() => ({
     @drop="emit('drop', card, $event)"
     @dragend="emit('dragend')"
   >
-    <div v-if="card.icon" class="icon-tile emoji">{{ card.icon }}</div>
+    <div v-if="showIconImage" class="icon-tile image">
+      <img :src="iconUrl" alt="" loading="lazy" @error="iconFailed = true" />
+    </div>
+    <div v-else-if="card.icon && !storedIconUrl" class="icon-tile emoji">{{ card.icon }}</div>
     <div v-else class="icon-tile letter" :style="tileStyle">{{ initial }}</div>
     <div class="card-text">
       <div class="card-name">{{ card.name }}</div>
@@ -109,6 +133,16 @@ const tileStyle = computed(() => ({
   display: flex;
   align-items: center;
   justify-content: center;
+}
+.icon-tile.image {
+  background: var(--chip-bg);
+  overflow: hidden;
+}
+.icon-tile.image img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 5px;
 }
 .icon-tile.emoji {
   font-size: 26px;
@@ -185,7 +219,17 @@ const tileStyle = computed(() => ({
     height: 40px;
     border-radius: 11px;
   }
-  .icon-tile.emoji {
+  .icon-tile.image {
+  background: var(--chip-bg);
+  overflow: hidden;
+}
+.icon-tile.image img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 5px;
+}
+.icon-tile.emoji {
     font-size: 23px;
   }
   .card-name {

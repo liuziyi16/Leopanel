@@ -13,7 +13,8 @@ import (
 )
 
 type Store struct {
-	db *sql.DB
+	db      *sql.DB
+	dataDir string
 }
 
 // SeedGitHubRepos is the built-in popular-repo watchlist (contract).
@@ -118,7 +119,7 @@ func Open(dataDir string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
-	s := &Store{db: db}
+	s := &Store{db: db, dataDir: dataDir}
 	if err := s.seed(); err != nil {
 		db.Close()
 		return nil, err
@@ -127,6 +128,10 @@ func Open(dataDir string) (*Store, error) {
 }
 
 func (s *Store) Close() error { return s.db.Close() }
+
+// DataDir returns the directory holding the SQLite file and cached media
+// (wallpaper / site icons). It is the same directory operators back up.
+func (s *Store) DataDir() string { return s.dataDir }
 
 // seed runs once ever (guarded by meta flag) so deleting everything later
 // does not resurrect the defaults on restart.

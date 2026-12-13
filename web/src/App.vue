@@ -9,6 +9,7 @@ import SettingsPanel from './components/SettingsPanel.vue'
 import TodoView from './components/TodoView.vue'
 import { initNetwork } from './composables/useNetwork'
 import { setTheme } from './composables/useTheme'
+import { applyWallpaper } from './composables/useWallpaper'
 import { errorText, toast, toasts } from './composables/useToast'
 
 type View = 'home' | 'todo' | 'console' | 'settings'
@@ -25,6 +26,7 @@ async function enterApp() {
   try {
     const settings = await api.getSettings()
     setTheme(settings.theme)
+    applyWallpaper(settings)
   } catch {
     // 主题同步失败不阻塞，沿用本地缓存
   }

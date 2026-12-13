@@ -111,6 +111,12 @@ export const api = {
   getSettings: () => request<Settings>('/api/settings'),
   putSettings: (input: SettingsInput) => put<Settings>('/api/settings', input),
   weather: () => request<WeatherResponse>('/api/weather'),
+  /** 强制抓取站点 favicon 并缓存，返回可存进卡片 icon 字段的地址 */
+  fetchSiteIcon: (url: string) =>
+    post<{ iconUrl: string; sourceUrl: string; contentType: string; stale: boolean }>(
+      '/api/site-icon/fetch',
+      { url },
+    ),
   alerts: () => request<Alerts>('/api/alerts'),
 
   // certs

@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
+import { api } from '../api'
+import { errorText, toast } from '../composables/useToast'
+import { normalizeUrl } from '../utils'
 import Modal from './Modal.vue'
 import type { Card, CardInput, Group } from '../types'
 
@@ -22,11 +25,19 @@ const form = reactive<CardInput>({
   note: '',
 })
 const error = ref('')
+const autoIcon = ref(true)
+const fetchingIcon = ref(false)
+const iconPreviewFailed = ref(false)
+const iconIsUrl = computed(
+  () => form.icon.startsWith('/') || /^https?:\/\//i.test(form.icon.trim()),
+)
 
 watch(
   () => props.card,
   (card) => {
     error.value = ''
+    iconPreviewFailed.value = false
+    autoIcon.value = !card?.icon || card.icon.startsWith('/api/site-icon')
     if (card) {
       Object.assign(form, {
         groupId: card.groupId,
@@ -50,7 +61,28 @@ watch(
   { immediate: true },
 )
 
-function submit() {
+async function fetchIcon(): Promise<boolean> {
+  const target = normalizeUrl(form.lanUrl || form.wanUrl)
+  if (!target) {
+    error.value = '先填写内网或外网地址，再获取站点图标'
+    return false
+  }
+  fetchingIcon.value = true
+  try {
+    const result = await api.fetchSiteIcon(target)
+    form.icon = result.iconUrl
+    iconPreviewFailed.value = false
+    toast.success(result.stale ? '已沿用缓存的站点图标' : '站点图标已获取')
+    return true
+  } catch (e) {
+    toast.error(`获取站点图标失败：${errorText(e)}`)
+    return false
+  } finally {
+    fetchingIcon.value = false
+  }
+}
+
+async function submit() {
   if (!form.name.trim()) {
     error.value = '请填写名称'
     return
@@ -58,6 +90,11 @@ function submit() {
   if (!form.groupId) {
     error.value = '请选择所属分组'
     return
+  }
+  // 自动获取开启且没填 emoji 时，保存前抓一次站点图标；
+  // 抓取失败不阻塞保存，卡片显示时还会自动重试并回落首字母。
+  if (autoIcon.value && !form.icon.trim()) {
+    await fetchIcon()
   }
   emit(
     'save',
@@ -82,10 +119,40 @@ function submit() {
           <span>名称</span>
           <input v-model="form.name" placeholder="如：群晖 DSM" autofocus />
         </label>
-        <label class="field">
-          <span>图标（emoji，可空）</span>
-          <input v-model="form.icon" placeholder="留空显示首字母" maxlength="8" />
-        </label>
+        <div class="field">
+          <span>图标</span>
+          <div class="icon-row">
+            <span v-if="iconIsUrl && !iconPreviewFailed" class="icon-preview">
+              <img :src="form.icon" alt="" @error="iconPreviewFailed = true" />
+            </span>
+            <input
+              v-model="form.icon"
+              placeholder="emoji / 图标地址，留空自动获取"
+              @input="iconPreviewFailed = false"
+            />
+          </div>
+          <div class="icon-actions">
+            <label class="auto-icon">
+              <button
+                type="button"
+                class="switch"
+                :class="{ on: autoIcon }"
+                aria-label="自动获取站点图标"
+                @click="autoIcon = !autoIcon"
+              />
+              自动获取站点图标
+            </label>
+            <button
+              type="button"
+              class="btn btn-sm"
+              :disabled="fetchingIcon"
+              @click="fetchIcon"
+            >
+              <span v-if="fetchingIcon" class="spinner" />
+              获取站点图标
+            </button>
+          </div>
+        </div>
       </div>
       <label class="field">
         <span>内网地址</span>
@@ -115,3 +182,42 @@ function submit() {
     </form>
   </Modal>
 </template>
+
+<style scoped>
+.icon-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.icon-preview {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--chip-bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.icon-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 4px;
+}
+.icon-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+}
+.auto-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+</style>

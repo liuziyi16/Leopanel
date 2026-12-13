@@ -29,7 +29,7 @@ func (s *Server) containerControlEnabled() bool {
 // handleListContainers degrades to available:false (still HTTP 200) when
 // docker.sock is not mounted, mirroring the ports endpoint.
 func (s *Server) handleListContainers(w http.ResponseWriter, r *http.Request) {
-	containers, err := widgets.ListContainers(r.Context(), s.dockerSocket)
+	containers, err := widgets.ListContainersWithStats(r.Context(), s.dockerSocket)
 	resp := map[string]any{
 		"available":      err == nil,
 		"controlEnabled": s.containerControlEnabled(),

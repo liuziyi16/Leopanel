@@ -290,7 +290,7 @@ func NewEngineWithRegistry(registry *Registry, deps *Deps) *Engine {
 	return &Engine{
 		registry: registry,
 		deps:     deps,
-		timeout:  5 * time.Second,
+		timeout:  8 * time.Second,
 		cache:    map[string]cacheEntry{},
 	}
 }
@@ -337,8 +337,18 @@ func (e *Engine) Data(ctx context.Context, inst store.WidgetInstance, force bool
 	// Errors are cached too (same TTL): a dead upstream should not be
 	// hammered by every homepage poll, and recovery shows within one
 	// refresh interval.
+	ttl := w.RefreshSec
+	if v := paramInt(params, "refreshSec", 0); v > 0 {
+		ttl = v
+	}
+	if ttl < 5 {
+		ttl = 5
+	}
+	if ttl > 300 {
+		ttl = 300
+	}
 	e.mu.Lock()
-	e.cache[key] = cacheEntry{result: result, expires: now.Add(time.Duration(w.RefreshSec) * time.Second)}
+	e.cache[key] = cacheEntry{result: result, expires: now.Add(time.Duration(ttl) * time.Second)}
 	e.mu.Unlock()
 	return result
 }
