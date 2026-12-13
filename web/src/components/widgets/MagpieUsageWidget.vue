@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { relativeTime } from '../../utils'
 import type { MagpieUsageData, WidgetInstance } from '../../widget-api'
 import {
@@ -19,39 +19,51 @@ const emit = defineEmits<{ refresh: [] }>()
 
 /**
  * magpie_cache 的 'usage' 条目是控制台用量接口的整包快照
- * {usage:{today:{...},'7d':{...},'30d':{...},all:{...}}}：
- * 每个时间窗显示总计 token（中文计量）+ 输入/输出明细。
+ * {usage:{today:{...},'7d':{...},'30d':{...},all:{...}}}。
+ * 四个时间窗做成横向可滑的迷你卡片（24h/7d/30d/全部），
+ * 每卡：窗标签 + 总计 token 大字（中文计量）+ 输入/输出小字。
  * 形状对不上时回落到通用渲染。
  */
-interface TokenRow {
-  key: string
-  label: string
-  total: string
-  detail: string
+const WINDOW_BADGES: Record<string, string> = {
+  today: '24h',
+  '7d': '7d',
+  '30d': '30d',
+  all: '全部',
 }
 
-const tokenRows = computed<TokenRow[]>(() => {
+interface TokenCard {
+  key: string
+  badge: string
+  label: string
+  total: string
+  exact: string
+  input: string
+  output: string
+  cached: string
+  hasData: boolean
+}
+
+const tokenCards = computed<TokenCard[]>(() => {
   const entries = props.data?.entries ?? {}
   const snapshot = (entries['usage']?.value ?? null) as
     | { usage?: Record<string, unknown> }
     | null
   const usage = snapshot?.usage
   if (!usage || typeof usage !== 'object') return []
-  const rows: TokenRow[] = []
-  for (const w of MAGPIE_WINDOWS) {
+  return MAGPIE_WINDOWS.map((w) => {
     const t = extractTokenTotals(usage[w.key])
-    if (!t) continue
-    const parts: string[] = []
-    if (t.input !== null) parts.push(`入 ${formatTokensCn(t.input)}`)
-    if (t.output !== null) parts.push(`出 ${formatTokensCn(t.output)}`)
-    rows.push({
+    return {
       key: w.key,
+      badge: WINDOW_BADGES[w.key] ?? w.label,
       label: w.label,
-      total: `${formatTokensCn(t.total)} token`,
-      detail: parts.join(' · '),
-    })
-  }
-  return rows
+      total: t ? formatTokensCn(t.total) : '—',
+      exact: t ? `${Math.round(t.total).toLocaleString('zh-CN')} token` : '',
+      input: t?.input != null ? formatTokensCn(t.input) : '—',
+      output: t?.output != null ? formatTokensCn(t.output) : '—',
+      cached: t?.cached != null ? formatTokensCn(t.cached) : '',
+      hasData: !!t,
+    }
+  })
 })
 
 const lines = computed(() => {
@@ -76,6 +88,82 @@ function summarize(value: unknown): string {
   }
   return '—'
 }
+
+/* ---------- 横向卡带：scroll-snap + 拖拽 + 滚轮 + 圆点 ---------- */
+const strip = ref<HTMLElement | null>(null)
+const activeIdx = ref(0)
+
+function cardStep(): number {
+  const el = strip.value
+  if (!el || !el.firstElementChild) return 0
+  const card = el.firstElementChild as HTMLElement
+  const gap = parseFloat(getComputedStyle(el).columnGap || '0') || 0
+  return card.offsetWidth + gap
+}
+
+function onScroll() {
+  const el = strip.value
+  const step = cardStep()
+  if (!el || !step) return
+  const idx = Math.round(el.scrollLeft / step)
+  activeIdx.value = Math.max(0, Math.min(tokenCards.value.length - 1, idx))
+}
+
+function goTo(idx: number) {
+  const el = strip.value
+  const step = cardStep()
+  if (!el || !step) return
+  el.scrollTo({ left: idx * step, behavior: 'smooth' })
+}
+
+/* 鼠标拖拽滑动（触摸走原生滚动） */
+let dragStartX = 0
+let dragStartLeft = 0
+let dragging = false
+
+function onPointerDown(e: PointerEvent) {
+  if (e.pointerType !== 'mouse' || e.button !== 0) return
+  const el = strip.value
+  if (!el) return
+  dragging = true
+  dragStartX = e.clientX
+  dragStartLeft = el.scrollLeft
+  el.setPointerCapture(e.pointerId)
+  el.classList.add('dragging')
+}
+function onPointerMove(e: PointerEvent) {
+  if (!dragging || !strip.value) return
+  strip.value.scrollLeft = dragStartLeft - (e.clientX - dragStartX)
+}
+function endDrag() {
+  if (!dragging) return
+  dragging = false
+  const el = strip.value
+  if (!el) return
+  el.classList.remove('dragging')
+  // 松手吸附到最近一张
+  goTo(activeIdx.value)
+}
+
+/* 滚轮：纵向滚轮转横向（仅当卡带还能横滚时拦截，不劫持页面滚动到头） */
+function onWheel(e: WheelEvent) {
+  const el = strip.value
+  if (!el) return
+  const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY
+  if (!delta) return
+  const max = el.scrollWidth - el.clientWidth
+  const next = el.scrollLeft + delta
+  if ((delta > 0 && el.scrollLeft < max - 1) || (delta < 0 && el.scrollLeft > 1)) {
+    e.preventDefault()
+    el.scrollLeft = Math.max(0, Math.min(max, next))
+  }
+}
+
+watch(tokenCards, () => {
+  activeIdx.value = 0
+  if (strip.value) strip.value.scrollLeft = 0
+})
+onBeforeUnmount(endDrag)
 </script>
 
 <template>
@@ -93,23 +181,77 @@ function summarize(value: unknown): string {
         </span>
       </div>
       <template v-else>
-        <div v-if="tokenRows.length" class="list">
-          <div v-for="row in tokenRows" :key="row.key" class="row">
-            <span class="key muted small">{{ row.label }}</span>
-            <span class="value token-value">{{ row.total }}</span>
-            <span v-if="row.detail" class="detail faint small">{{ row.detail }}</span>
+        <template v-if="tokenCards.length">
+          <div
+            ref="strip"
+            class="strip"
+            :class="`size-${instance.size}`"
+            @scroll.passive="onScroll"
+            @pointerdown="onPointerDown"
+            @pointermove="onPointerMove"
+            @pointerup="endDrag"
+            @pointercancel="endDrag"
+            @wheel="onWheel"
+          >
+            <article
+              v-for="card in tokenCards"
+              :key="card.key"
+              class="mini"
+              :title="card.exact"
+            >
+              <header class="mini-head">
+                <span class="badge">{{ card.badge }}</span>
+                <span class="mini-label">{{ card.label }}</span>
+              </header>
+              <div class="mini-total" :class="{ faint: !card.hasData }">
+                {{ card.total }}<span v-if="card.hasData" class="unit">token</span>
+              </div>
+              <dl class="mini-io">
+                <div>
+                  <dt>输入</dt>
+                  <dd>{{ card.input }}</dd>
+                </div>
+                <div>
+                  <dt>输出</dt>
+                  <dd>{{ card.output }}</dd>
+                </div>
+                <div v-if="card.cached">
+                  <dt>缓存</dt>
+                  <dd>{{ card.cached }}</dd>
+                </div>
+              </dl>
+            </article>
           </div>
-        </div>
-        <div v-else class="list">
-          <div v-for="line in lines" :key="line.key" class="row">
-            <span class="key muted small">{{ line.key }}</span>
-            <span class="value">{{ line.text }}</span>
+          <div class="strip-nav">
+            <div class="dots" role="tablist" aria-label="用量时间窗">
+              <button
+                v-for="(card, i) in tokenCards"
+                :key="card.key"
+                type="button"
+                class="dot-btn"
+                :class="{ active: i === activeIdx }"
+                :aria-label="card.label"
+                @click="goTo(i)"
+              />
+            </div>
+            <span class="foot faint small">
+              详情见控制台用量 tab
+              <span v-if="data.fetchedAt">· 更新于 {{ relativeTime(data.fetchedAt) }}</span>
+            </span>
           </div>
-        </div>
-        <div class="foot faint small">
-          {{ data.note }}
-          <span v-if="data.fetchedAt">· 更新于 {{ relativeTime(data.fetchedAt) }}</span>
-        </div>
+        </template>
+        <template v-else>
+          <div class="list">
+            <div v-for="line in lines" :key="line.key" class="row">
+              <span class="key muted small">{{ line.key }}</span>
+              <span class="value">{{ line.text }}</span>
+            </div>
+          </div>
+          <div class="foot faint small">
+            {{ data.note }}
+            <span v-if="data.fetchedAt">· 更新于 {{ relativeTime(data.fetchedAt) }}</span>
+          </div>
+        </template>
       </template>
     </template>
     <div v-else class="faint small">加载中…</div>
@@ -117,10 +259,168 @@ function summarize(value: unknown): string {
 </template>
 
 <style scoped>
+/* ---------- 横向卡带 ---------- */
+.strip {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  cursor: grab;
+  /* 两侧留白让首尾卡片也能吸附居中感，下一张露边提示可滑 */
+  padding: 2px 1px 4px;
+  -webkit-overflow-scrolling: touch;
+}
+.strip::-webkit-scrollbar {
+  display: none;
+}
+.strip.dragging {
+  cursor: grabbing;
+  scroll-snap-type: none;
+  user-select: none;
+}
+.mini {
+  flex: none;
+  scroll-snap-align: start;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(10px) saturate(1.3);
+  -webkit-backdrop-filter: blur(10px) saturate(1.3);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+/* 尺寸适配：下一张露边（peek）提示横滑 */
+.strip.size-1x1 .mini {
+  flex-basis: 84%;
+}
+.strip.size-2x1 .mini {
+  flex-basis: calc(50% - 14px);
+}
+.strip.size-2x2 .mini {
+  flex-basis: calc(50% - 14px);
+  padding: 14px 16px;
+  gap: 8px;
+}
+.mini-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.badge {
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 999px;
+  padding: 1.5px 8px;
+  line-height: 1.5;
+}
+.mini-label {
+  font-size: 12px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.mini-total {
+  font-size: 25px;
+  font-weight: 800;
+  line-height: 1.12;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.strip.size-1x1 .mini-total {
+  font-size: 22px;
+}
+.strip.size-2x2 .mini-total {
+  font-size: 32px;
+}
+.mini-total .unit {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-3);
+  margin-left: 5px;
+  letter-spacing: 0.03em;
+}
+.mini-io {
+  display: flex;
+  gap: 14px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.mini-io > div {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+}
+.mini-io dt {
+  font-size: 11px;
+  color: var(--text-3);
+  flex: none;
+}
+.mini-io dd {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.strip.size-2x2 .mini-io dd {
+  font-size: 14px;
+}
+
+/* ---------- 圆点 + 页脚 ---------- */
+.strip-nav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 5px;
+  min-height: 16px;
+}
+.dots {
+  display: flex;
+  gap: 5px;
+  flex: none;
+}
+.dot-btn {
+  width: 6px;
+  height: 6px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: var(--border-strong);
+  cursor: pointer;
+  transition: width 0.2s ease, background 0.2s ease;
+}
+.dot-btn.active {
+  width: 16px;
+  background: var(--accent);
+}
+.foot {
+  flex: 1;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- 回落列表（形状对不上时） ---------- */
 .list {
   flex: 1;
-  overflow-y: auto;
   min-height: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -145,21 +445,6 @@ function summarize(value: unknown): string {
   overflow: hidden;
   text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
-}
-.token-value {
-  font-weight: 700;
-  flex: none;
-}
-.detail {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.foot {
-  margin-top: 6px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .empty {
   display: flex;
