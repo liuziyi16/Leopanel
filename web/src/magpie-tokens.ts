@@ -10,8 +10,8 @@ export interface TokenTotals {
 }
 
 /**
- * 中文计量：不足一万显示原数；以上按量级选 万/百万/千万/亿，
- * 保留一位小数（.0 省略，如 3200万、1.2亿）。
+ * 中文计量：不足一万显示原数；以上按量级选 万/百万/千万/亿/十亿/百亿/千亿/万亿
+ * （1 billion = 十亿），保留一位小数（.0 省略，如 3200万、1.2十亿）。
  */
 export function formatTokensCn(n: number): string {
   if (!Number.isFinite(n)) return '—'
@@ -20,6 +20,10 @@ export function formatTokensCn(n: number): string {
     const text = v.toFixed(1).replace(/\.0$/, '')
     return `${text}${unit}`
   }
+  if (abs >= 1e12) return scaled(n / 1e12, '万亿')
+  if (abs >= 1e11) return scaled(n / 1e11, '千亿')
+  if (abs >= 1e10) return scaled(n / 1e10, '百亿')
+  if (abs >= 1e9) return scaled(n / 1e9, '十亿')
   if (abs >= 1e8) return scaled(n / 1e8, '亿')
   if (abs >= 1e7) return scaled(n / 1e7, '千万')
   if (abs >= 1e6) return scaled(n / 1e6, '百万')
