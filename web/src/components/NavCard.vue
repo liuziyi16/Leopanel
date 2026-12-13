@@ -26,6 +26,9 @@ const emit = defineEmits<{
   click: [card: Card]
   /** 右键菜单指定地址打开：lan / wan / custom */
   'open-url': [card: Card, target: 'default' | 'lan' | 'wan' | 'custom']
+  /** 右键菜单「在小窗口打开」（默认地址） */
+  'open-window': [card: Card]
+  duplicate: [card: Card]
   move: [card: Card, dir: -1 | 1]
   edit: [card: Card]
   remove: [card: Card]
@@ -152,6 +155,7 @@ const menuItems = computed<MenuItem[]>(() => {
   const c = props.card
   const items: MenuItem[] = [
     { key: 'open', label: '打开', action: () => emit('open-url', c, 'default') },
+    { key: 'window', label: '在小窗口打开', action: () => emit('open-window', c) },
   ]
   if (c.lanUrl.trim())
     items.push({ key: 'lan', label: '打开内网地址', action: () => emit('open-url', c, 'lan') })
@@ -164,11 +168,12 @@ const menuItems = computed<MenuItem[]>(() => {
       action: () => emit('open-url', c, 'custom'),
     })
   items.push({
-    key: 'edit',
-    label: '编辑',
+    key: 'duplicate',
+    label: '复制卡片',
     dividerBefore: true,
-    action: () => emit('edit', c),
+    action: () => emit('duplicate', c),
   })
+  items.push({ key: 'edit', label: '编辑', action: () => emit('edit', c) })
   items.push({ key: 'remove', label: '删除', danger: true, action: () => emit('remove', c) })
   return items
 })

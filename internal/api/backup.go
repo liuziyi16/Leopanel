@@ -1,0 +1,346 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/liuziyi16/leopanel/internal/netmode"
+	"github.com/liuziyi16/leopanel/internal/store"
+	"github.com/liuziyi16/leopanel/internal/weather"
+	"github.com/liuziyi16/leopanel/internal/widgets"
+)
+
+// Config export/import （数据备份）: a JSON snapshot of groups, cards
+// (all fields), widget instances and non-secret settings. Secrets are
+// never exported — no weather/service keys, no API tokens, no password
+// hash — and import only accepts the same allowlisted settings keys.
+// Both endpoints are session-only (see api.go route registration).
+
+const (
+	backupVersion      = 1
+	maxBackupBytes     = 8 << 20
+	maxBackupGroups    = 500
+	maxBackupCards     = 5000
+	maxBackupWidgets   = 500
+	backupAppSignature = "leopanel"
+)
+
+// backupSettings is the exportable subset of settings. Pointer fields
+// on import distinguish "absent" (keep current) from "set to empty".
+type backupSettings struct {
+	WeatherCity      *string `json:"weatherCity,omitempty"`
+	WeatherProvider  *string `json:"weatherProvider,omitempty"`
+	QweatherHost     *string `json:"qweatherHost,omitempty"`
+	Theme            *string `json:"theme,omitempty"`
+	LanCidrs         *string `json:"lanCidrs,omitempty"`
+	WallpaperSource  *string `json:"wallpaperSource,omitempty"`
+	WallpaperRefresh *string `json:"wallpaperRefresh,omitempty"`
+	WallpaperURL     *string `json:"wallpaperUrl,omitempty"`
+	WallpaperBlur    *int    `json:"wallpaperBlur,omitempty"`
+	WallpaperDim     *int    `json:"wallpaperDim,omitempty"`
+	DefaultOpenMode  *string `json:"defaultOpenMode,omitempty"`
+	SearchEngine     *string `json:"searchEngine,omitempty"`
+	CustomSearchURL  *string `json:"customSearchUrl,omitempty"`
+	CustomCSS        *string `json:"customCss,omitempty"`
+}
+
+type backupFile struct {
+	App        string                 `json:"app"`
+	Version    int                    `json:"version"`
+	ExportedAt string                 `json:"exportedAt"`
+	Groups     []store.Group          `json:"groups"`
+	Cards      []store.Card           `json:"cards"`
+	Widgets    []store.WidgetInstance `json:"widgets"`
+	Settings   backupSettings         `json:"settings"`
+}
+
+func strPtr(v string) *string { return &v }
+func intPtr(v int) *int       { return &v }
+
+func (s *Server) buildBackup() (backupFile, error) {
+	if err := s.st.EnsureWidgetTables(); err != nil {
+		return backupFile{}, err
+	}
+	groups, err := s.st.ListGroups()
+	if err != nil {
+		return backupFile{}, err
+	}
+	cards, err := s.st.ListCards()
+	if err != nil {
+		return backupFile{}, err
+	}
+	instances, err := s.st.ListWidgetInstances()
+	if err != nil {
+		return backupFile{}, err
+	}
+	view := s.settingsViewOf()
+	return backupFile{
+		App:        backupAppSignature,
+		Version:    backupVersion,
+		ExportedAt: s.now().UTC().Format(time.RFC3339),
+		Groups:     groups,
+		Cards:      cards,
+		Widgets:    instances,
+		Settings: backupSettings{
+			WeatherCity:      strPtr(view.WeatherCity),
+			WeatherProvider:  strPtr(view.WeatherProvider),
+			QweatherHost:     strPtr(view.QweatherHost),
+			Theme:            strPtr(view.Theme),
+			LanCidrs:         strPtr(view.LanCidrs),
+			WallpaperSource:  strPtr(view.WallpaperSource),
+			WallpaperRefresh: strPtr(view.WallpaperRefresh),
+			WallpaperURL:     strPtr(view.WallpaperURL),
+			WallpaperBlur:    intPtr(view.WallpaperBlur),
+			WallpaperDim:     intPtr(view.WallpaperDim),
+			DefaultOpenMode:  strPtr(view.DefaultOpenMode),
+			SearchEngine:     strPtr(view.SearchEngine),
+			CustomSearchURL:  strPtr(view.CustomSearchURL),
+			CustomCSS:        strPtr(view.CustomCSS),
+		},
+	}, nil
+}
+
+// handleBackupExport: GET /api/backup/export downloads the JSON file.
+func (s *Server) handleBackupExport(w http.ResponseWriter, r *http.Request) {
+	backup, err := s.buildBackup()
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	body, err := json.MarshalIndent(backup, "", "  ")
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	filename := "leopanel-backup-" + s.now().Format("20060102-150405") + ".json"
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
+}
+
+type backupImportRequest struct {
+	Mode string     `json:"mode"` // merge | replace
+	Data backupFile `json:"data"`
+}
+
+// handleBackupImport: POST /api/backup/import {mode, data}. The
+// frontend parses the chosen file first to preview counts; the server
+// re-validates everything before touching the database.
+func (s *Server) handleBackupImport(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBackupBytes)
+	var req backupImportRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "备份文件不是有效的 JSON")
+		return
+	}
+	if req.Mode != "merge" && req.Mode != "replace" {
+		writeError(w, http.StatusBadRequest, "mode 必须是 merge（合并追加）或 replace（覆盖现有）")
+		return
+	}
+	data, skippedWidgets, err := s.validateBackup(req.Data)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.st.ApplyBackup(data, req.Mode == "replace"); err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":             true,
+		"mode":           req.Mode,
+		"groups":         len(data.Groups),
+		"cards":          len(data.Cards),
+		"widgets":        len(data.Widgets),
+		"skippedWidgets": skippedWidgets,
+	})
+}
+
+// validateBackup checks an imported file end to end and converts it to
+// store rows. Unknown widget types are skipped (forward compatibility
+// with backups from a newer panel) and reported, not fatal.
+func (s *Server) validateBackup(file backupFile) (store.BackupData, int, error) {
+	var out store.BackupData
+	if file.App != "" && file.App != backupAppSignature {
+		return out, 0, fmt.Errorf("不是 Leopanel 备份文件（app=%q）", file.App)
+	}
+	if file.Version != backupVersion {
+		return out, 0, fmt.Errorf("备份版本 %d 不受支持（本面板支持版本 %d）",
+			file.Version, backupVersion)
+	}
+	if len(file.Groups) > maxBackupGroups || len(file.Cards) > maxBackupCards ||
+		len(file.Widgets) > maxBackupWidgets {
+		return out, 0, fmt.Errorf("备份内容过多（分组 ≤%d、卡片 ≤%d、小组件 ≤%d）",
+			maxBackupGroups, maxBackupCards, maxBackupWidgets)
+	}
+
+	groupIDs := map[int64]bool{}
+	for _, g := range file.Groups {
+		g.Name = strings.TrimSpace(g.Name)
+		if g.Name == "" || len([]rune(g.Name)) > 100 {
+			return out, 0, fmt.Errorf("分组名无效：%q", g.Name)
+		}
+		if g.ID <= 0 || groupIDs[g.ID] {
+			return out, 0, fmt.Errorf("分组 id 无效或重复：%d", g.ID)
+		}
+		groupIDs[g.ID] = true
+		out.Groups = append(out.Groups, g)
+	}
+
+	for _, c := range file.Cards {
+		if !groupIDs[c.GroupID] {
+			return out, 0, fmt.Errorf("卡片「%s」引用了不存在的分组 %d", c.Name, c.GroupID)
+		}
+		card, err := validateCardInput(cardRequest{
+			GroupID: c.GroupID, Name: c.Name, Icon: c.Icon,
+			LanURL: c.LanURL, WanURL: c.WanURL, Note: c.Note,
+			ContainerName: c.ContainerName, Size: c.Size,
+			IconStyle: c.IconStyle, CustomURL: c.CustomURL, OpenMode: c.OpenMode,
+		})
+		if err != nil {
+			return out, 0, fmt.Errorf("卡片「%s」无效：%w", c.Name, err)
+		}
+		card.Sort = c.Sort
+		out.Cards = append(out.Cards, card)
+	}
+
+	registry := widgets.DefaultRegistry()
+	skipped := 0
+	for _, inst := range file.Widgets {
+		def, ok := registry.Get(inst.WidgetID)
+		if !ok {
+			skipped++
+			continue
+		}
+		params, err := widgets.ValidateParams(def, inst.Params)
+		if err != nil {
+			return out, 0, fmt.Errorf("小组件 %s 参数无效：%w", inst.WidgetID, err)
+		}
+		size := inst.Size
+		if size == "" {
+			size = def.DefaultSize
+		}
+		if !widgets.ValidSize(size) {
+			return out, 0, fmt.Errorf("小组件 %s 尺寸无效：%s", inst.WidgetID, size)
+		}
+		inst.Params = params
+		inst.Size = size
+		out.Widgets = append(out.Widgets, inst)
+	}
+
+	settings, err := validateBackupSettings(file.Settings)
+	if err != nil {
+		return out, 0, err
+	}
+	out.Settings = settings
+	return out, skipped, nil
+}
+
+// validateBackupSettings maps the allowlisted settings to raw
+// key/value pairs, applying the same validation as PUT /api/settings.
+func validateBackupSettings(in backupSettings) (map[string]string, error) {
+	out := map[string]string{}
+	setStr := func(key string, v *string, validate func(string) error) error {
+		if v == nil {
+			return nil
+		}
+		value := strings.TrimSpace(*v)
+		if validate != nil {
+			if err := validate(value); err != nil {
+				return err
+			}
+		}
+		out[key] = value
+		return nil
+	}
+	oneOf := func(field string, allowed ...string) func(string) error {
+		return func(v string) error {
+			for _, a := range allowed {
+				if v == a {
+					return nil
+				}
+			}
+			return fmt.Errorf("设置 %s 无效：%q", field, v)
+		}
+	}
+
+	if err := setStr(setWeatherCity, in.WeatherCity, func(v string) error {
+		if v == "" {
+			return fmt.Errorf("设置 weatherCity 不能为空")
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := setStr(setWeatherProvider, in.WeatherProvider,
+		oneOf("weatherProvider", "openmeteo", "gaode", "qweather")); err != nil {
+		return nil, err
+	}
+	if in.QweatherHost != nil {
+		host, err := weather.NormalizeQweatherHost(*in.QweatherHost)
+		if err != nil {
+			return nil, err
+		}
+		out[setQweatherHost] = host
+	}
+	if err := setStr(setTheme, in.Theme, oneOf("theme", "light", "dark", "system")); err != nil {
+		return nil, err
+	}
+	if err := setStr(setLanCidrs, in.LanCidrs, func(v string) error {
+		_, err := netmode.ParseCIDRs(v)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	if err := setStr(setWallpaperSource, in.WallpaperSource,
+		oneOf("wallpaperSource", "off", "bing", "random", "custom")); err != nil {
+		return nil, err
+	}
+	if err := setStr(setWallpaperRefresh, in.WallpaperRefresh,
+		oneOf("wallpaperRefresh", "open", "hourly", "daily")); err != nil {
+		return nil, err
+	}
+	if err := setStr(setWallpaperURL, in.WallpaperURL, nil); err != nil {
+		return nil, err
+	}
+	if in.WallpaperBlur != nil {
+		if *in.WallpaperBlur < 0 || *in.WallpaperBlur > 30 {
+			return nil, fmt.Errorf("设置 wallpaperBlur 须在 0..30 之间")
+		}
+		out[setWallpaperBlur] = strconv.Itoa(*in.WallpaperBlur)
+	}
+	if in.WallpaperDim != nil {
+		if *in.WallpaperDim < 0 || *in.WallpaperDim > 80 {
+			return nil, fmt.Errorf("设置 wallpaperDim 须在 0..80 之间")
+		}
+		out[setWallpaperDim] = strconv.Itoa(*in.WallpaperDim)
+	}
+	if err := setStr(setDefaultOpenMode, in.DefaultOpenMode,
+		oneOf("defaultOpenMode", "new", "current", "window")); err != nil {
+		return nil, err
+	}
+	if err := setStr(setSearchEngine, in.SearchEngine, func(v string) error {
+		if !validSearchEngine(v) {
+			return fmt.Errorf("设置 searchEngine 无效：%q", v)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := setStr(setCustomSearchURL, in.CustomSearchURL, validateCustomSearchURL); err != nil {
+		return nil, err
+	}
+	if in.CustomCSS != nil {
+		css := sanitizeCustomCSS(*in.CustomCSS)
+		if len(css) > maxCustomCSSBytes {
+			return nil, fmt.Errorf("设置 customCss 过长（最多 %d 字节）", maxCustomCSSBytes)
+		}
+		out[setCustomCSS] = css
+	}
+	return out, nil
+}

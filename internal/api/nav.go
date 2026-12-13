@@ -126,6 +126,7 @@ type cardRequest struct {
 	Size          string `json:"size"`
 	IconStyle     string `json:"iconStyle"`
 	CustomURL     string `json:"customUrl"`
+	OpenMode      string `json:"openMode"`
 }
 
 // validateCardInput is shared by the REST handlers and MCP tools.
@@ -141,6 +142,7 @@ func validateCardInput(req cardRequest) (store.Card, error) {
 		Size:          strings.TrimSpace(req.Size),
 		IconStyle:     strings.TrimSpace(req.IconStyle),
 		CustomURL:     strings.TrimSpace(req.CustomURL),
+		OpenMode:      strings.TrimSpace(req.OpenMode),
 	}
 	if card.Name == "" {
 		return card, errors.New("卡片名不能为空")
@@ -175,6 +177,9 @@ func validateCardExtras(card store.Card) error {
 	}
 	if len(card.CustomURL) > 2048 {
 		return errors.New("customUrl 过长")
+	}
+	if !validCardOpenMode(card.OpenMode) {
+		return errors.New("openMode 必须是 new / current / window 或空（跟随全局）")
 	}
 	return nil
 }
@@ -249,4 +254,19 @@ func (s *Server) handleReorderCards(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeOK(w)
+}
+
+// handleDuplicateCard: POST /api/cards/{id}/duplicate — copy the card
+// right after the original in the same group (" 副本" suffix).
+func (s *Server) handleDuplicateCard(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	created, err := s.st.DuplicateCard(id)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, created)
 }

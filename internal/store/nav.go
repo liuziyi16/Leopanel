@@ -27,6 +27,9 @@ type Card struct {
 	Size          string `json:"size"`
 	IconStyle     string `json:"iconStyle"`
 	CustomURL     string `json:"customUrl"`
+	// OpenMode: '' = follow the global default, 'new' = new tab,
+	// 'current' = same tab, 'window' = in-page small window (iframe).
+	OpenMode string `json:"openMode"`
 }
 
 const groupCols = `id, name, sort, collapsed`
@@ -40,12 +43,12 @@ func scanGroup(scan func(...any) error) (Group, error) {
 }
 
 const cardCols = `id, group_id, name, icon, lan_url, wan_url, note, sort,
-	container_name, size, icon_style, custom_url`
+	container_name, size, icon_style, custom_url, open_mode`
 
 func scanCard(scan func(...any) error) (Card, error) {
 	var c Card
 	err := scan(&c.ID, &c.GroupID, &c.Name, &c.Icon, &c.LanURL, &c.WanURL,
-		&c.Note, &c.Sort, &c.ContainerName, &c.Size, &c.IconStyle, &c.CustomURL)
+		&c.Note, &c.Sort, &c.ContainerName, &c.Size, &c.IconStyle, &c.CustomURL, &c.OpenMode)
 	return c, err
 }
 
@@ -264,11 +267,11 @@ func (s *Store) CreateCard(c Card) (Card, error) {
 		c.Size = "1x2"
 	}
 	res, err := s.db.Exec(`INSERT INTO cards(group_id, name, icon, lan_url, wan_url, note, sort,
-		container_name, size, icon_style, custom_url)
+		container_name, size, icon_style, custom_url, open_mode)
 		VALUES(?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort), -1) + 1 FROM cards WHERE group_id=?),
-		?, ?, ?, ?)`,
+		?, ?, ?, ?, ?)`,
 		c.GroupID, c.Name, c.Icon, c.LanURL, c.WanURL, c.Note, c.GroupID,
-		c.ContainerName, c.Size, c.IconStyle, c.CustomURL)
+		c.ContainerName, c.Size, c.IconStyle, c.CustomURL, c.OpenMode)
 	if err != nil {
 		return Card{}, err
 	}
@@ -284,9 +287,9 @@ func (s *Store) UpdateCard(c Card) (Card, error) {
 		c.Size = "1x2"
 	}
 	res, err := s.db.Exec(`UPDATE cards SET group_id=?, name=?, icon=?, lan_url=?, wan_url=?, note=?,
-		container_name=?, size=?, icon_style=?, custom_url=?
+		container_name=?, size=?, icon_style=?, custom_url=?, open_mode=?
 		WHERE id=?`, c.GroupID, c.Name, c.Icon, c.LanURL, c.WanURL, c.Note,
-		c.ContainerName, c.Size, c.IconStyle, c.CustomURL, c.ID)
+		c.ContainerName, c.Size, c.IconStyle, c.CustomURL, c.OpenMode, c.ID)
 	if err != nil {
 		return Card{}, err
 	}
@@ -324,4 +327,37 @@ func (s *Store) ReorderCards(groupID int64, ids []int64) error {
 		}
 	}
 	return tx.Commit()
+}
+
+// DuplicateCard copies a card within its group, inserted directly after
+// the original (later cards in the group shift down one sort step).
+// The copy's name gets a " 副本" suffix; every other field is preserved.
+func (s *Store) DuplicateCard(id int64) (Card, error) {
+	orig, err := s.getCard(id)
+	if err != nil {
+		return Card{}, err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Card{}, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE cards SET sort=sort+1 WHERE group_id=? AND sort>?`,
+		orig.GroupID, orig.Sort); err != nil {
+		return Card{}, err
+	}
+	res, err := tx.Exec(`INSERT INTO cards(group_id, name, icon, lan_url, wan_url, note, sort,
+		container_name, size, icon_style, custom_url, open_mode)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		orig.GroupID, orig.Name+" 副本", orig.Icon, orig.LanURL, orig.WanURL,
+		orig.Note, orig.Sort+1, orig.ContainerName, orig.Size, orig.IconStyle,
+		orig.CustomURL, orig.OpenMode)
+	if err != nil {
+		return Card{}, err
+	}
+	newID, _ := res.LastInsertId()
+	if err := tx.Commit(); err != nil {
+		return Card{}, err
+	}
+	return s.getCard(newID)
 }

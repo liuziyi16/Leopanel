@@ -37,13 +37,19 @@ type Server struct {
 	containersCache containersCacheEntry
 	containersFetch func(ctx context.Context, socket string) ([]widgets.Container, error)
 
-	mediaMu        sync.Mutex
-	iconFailures   map[string]time.Time
-	mediaClient    *http.Client
-	iconClient     *http.Client
-	bingBaseURL    string
-	randomImageURL string
-	nowFunc        func() time.Time
+	mediaMu      sync.Mutex
+	iconFailures map[string]time.Time
+
+	// Iconify online-icon proxy/cache (see iconify.go). Injectable for tests.
+	iconifyMu       sync.Mutex
+	iconifySearches map[string]iconifySearchCacheEntry
+	iconifyBaseURL  string
+	iconifyClient   *http.Client
+	mediaClient     *http.Client
+	iconClient      *http.Client
+	bingBaseURL     string
+	randomImageURL  string
+	nowFunc         func() time.Time
 }
 
 func New(st *store.Store, box *secret.Box, dockerSocket string) *Server {
@@ -91,6 +97,15 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/cards/reorder", s.requireAuth(s.handleReorderCards))
 	mux.Handle("PUT /api/cards/{id}", s.requireAuth(s.handleUpdateCard))
 	mux.Handle("DELETE /api/cards/{id}", s.requireAuth(s.handleDeleteCard))
+	mux.Handle("POST /api/cards/{id}/duplicate", s.requireAuth(s.handleDuplicateCard))
+
+	// Config backup is session-only (like tokens/password): an API
+	// token must not be able to exfiltrate or overwrite the whole panel.
+	mux.Handle("GET /api/backup/export", s.requireSession(s.handleBackupExport))
+	mux.Handle("POST /api/backup/import", s.requireSession(s.handleBackupImport))
+
+	mux.Handle("GET /api/iconify/search", s.requireAuth(s.handleIconifySearch))
+	mux.Handle("GET /api/iconify/icon", s.requireAuth(s.handleIconifyIcon))
 
 	mux.Handle("GET /api/settings", s.requireAuth(s.handleGetSettings))
 	mux.Handle("PUT /api/settings", s.requireAuth(s.handlePutSettings))

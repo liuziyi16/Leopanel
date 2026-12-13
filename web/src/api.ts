@@ -1,6 +1,8 @@
 import type {
   Alerts,
   ApiToken,
+  BackupFile,
+  IconifyIcon,
   AuthStatus,
   CreatedToken,
   Card,
@@ -110,6 +112,7 @@ export const api = {
   createCard: (input: CardInput) => post<Card>('/api/cards', input),
   updateCard: (id: number, input: CardInput) => put<Card>(`/api/cards/${id}`, input),
   deleteCard: (id: number) => del<{ ok: boolean }>(`/api/cards/${id}`),
+  duplicateCard: (id: number) => post<Card>(`/api/cards/${id}/duplicate`),
   reorderCards: (groupId: number, ids: number[]) =>
     post<{ ok: boolean }>('/api/cards/reorder', { groupId, ids }),
 
@@ -124,6 +127,11 @@ export const api = {
   },
   /** 图库：已上传 / 已缓存的卡片图标列表 */
   listCardIcons: () => request<{ icons: CardIcon[] }>('/api/card-icons'),
+  /** Iconify 在线图标搜索（后端代理 + 缓存，离线时报错） */
+  iconifySearch: (q: string) =>
+    request<{ icons: IconifyIcon[]; total: number }>(
+      `/api/iconify/search?q=${encodeURIComponent(q)}`,
+    ),
 
   // settings / weather / alerts
   getSettings: () => request<Settings>('/api/settings'),
@@ -164,6 +172,22 @@ export const api = {
     post<{ ok: boolean; blocked: string }>('/api/ports/block', { name }),
   unblockPortContainer: (name: string) =>
     del<{ ok: boolean; unblocked: string }>(`/api/ports/block/${encodeURIComponent(name)}`),
+
+  // 数据备份（仅 session；导出不含密钥/Token/密码）
+  exportBackup: async (): Promise<{ blob: Blob; filename: string }> => {
+    const res = await fetch('/api/backup/export', { credentials: 'same-origin' })
+    if (!res.ok) {
+      if (res.status === 401) unauthorizedHandler?.()
+      throw new ApiError(res.status, `导出失败（${res.status}）`)
+    }
+    const match = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')
+    return { blob: await res.blob(), filename: match?.[1] ?? 'leopanel-backup.json' }
+  },
+  importBackup: (mode: 'merge' | 'replace', data: BackupFile) =>
+    post<{ ok: boolean; groups: number; cards: number; widgets: number; skippedWidgets: number }>(
+      '/api/backup/import',
+      { mode, data },
+    ),
 
   // API tokens（仅 session 可管理；明文只在创建时返回一次）
   listTokens: () => request<ApiToken[]>('/api/tokens'),

@@ -6,7 +6,16 @@ import { normalizeUrl } from '../utils'
 import { widgetApi, type ContainerInfo } from '../widget-api'
 import Modal from './Modal.vue'
 import NavCard from './NavCard.vue'
-import type { Card, CardIcon, CardIconStyle, CardInput, CardSize, Group } from '../types'
+import type {
+  Card,
+  CardIcon,
+  CardIconStyle,
+  CardInput,
+  CardOpenMode,
+  CardSize,
+  Group,
+  IconifyIcon,
+} from '../types'
 
 const props = defineProps<{
   card: Card | null
@@ -33,6 +42,7 @@ const form = reactive<CardInput>({
   size: '1x2',
   iconStyle: 'online',
   customUrl: '',
+  openMode: '',
 })
 const error = ref('')
 const autoIcon = ref(true)
@@ -60,7 +70,7 @@ function inferIconTab(card: Card | null): IconStyleTab {
   if (card.iconStyle) return card.iconStyle
   const icon = card.icon.trim()
   if (!icon) return 'online'
-  if (icon.startsWith('/api/site-icon')) return 'online'
+  if (icon.startsWith('/api/site-icon') || icon.startsWith('/api/iconify/')) return 'online'
   if (icon.startsWith('/') || /^https?:\/\//i.test(icon)) return 'image'
   return 'text'
 }
@@ -86,6 +96,7 @@ watch(
         size: card.size || '1x2',
         iconStyle: tab,
         customUrl: card.customUrl ?? '',
+        openMode: card.openMode ?? '',
       })
     } else {
       Object.assign(form, {
@@ -99,6 +110,7 @@ watch(
         size: '1x2' as CardSize,
         iconStyle: tab,
         customUrl: '',
+        openMode: '' as CardOpenMode,
       })
     }
     iconStash[tab] = form.icon
@@ -166,6 +178,7 @@ const previewCard = computed<Card>(() => ({
   size: form.size,
   iconStyle: form.iconStyle,
   customUrl: form.customUrl,
+  openMode: form.openMode,
 }))
 
 /* ---------- 图标：在线抓取 / 图库 / 上传 ---------- */
@@ -227,6 +240,37 @@ function pickGalleryIcon(icon: CardIcon) {
   iconStash.image = icon.url
 }
 
+/* ---------- Iconify 在线图标搜索（后端代理 + 缓存） ---------- */
+const iconifyQuery = ref('')
+const iconifyLoading = ref(false)
+const iconifyResults = ref<IconifyIcon[]>([])
+const iconifyError = ref('')
+const iconifySearched = ref(false)
+
+async function searchIconify() {
+  const q = iconifyQuery.value.trim()
+  if (!q || iconifyLoading.value) return
+  iconifyLoading.value = true
+  iconifyError.value = ''
+  try {
+    const res = await api.iconifySearch(q)
+    iconifyResults.value = res.icons ?? []
+    iconifySearched.value = true
+  } catch (e) {
+    iconifyResults.value = []
+    iconifySearched.value = true
+    iconifyError.value = errorText(e)
+  } finally {
+    iconifyLoading.value = false
+  }
+}
+function pickIconifyIcon(icon: IconifyIcon) {
+  // 存后端缓存引用：首次预览已缓存到数据目录，之后局域网离线也能显示
+  form.icon = icon.url
+  iconStash.online = icon.url
+  autoIcon.value = false
+}
+
 const fileInput = ref<HTMLInputElement | null>(null)
 async function onUploadFile(e: Event) {
   const input = e.target as HTMLInputElement
@@ -275,11 +319,18 @@ async function submit() {
       size: form.size,
       iconStyle: form.iconStyle,
       customUrl: form.customUrl.trim(),
+      openMode: form.openMode,
     },
     props.card?.id ?? null,
   )
 }
 
+const openModes: { value: CardOpenMode; label: string }[] = [
+  { value: '', label: '跟随全局' },
+  { value: 'new', label: '新标签页' },
+  { value: 'current', label: '当前页' },
+  { value: 'window', label: '页内小窗口' },
+]
 const sizes: { value: CardSize; label: string }[] = [
   { value: '1x1', label: '1x1' },
   { value: '1x2', label: '1x2' },
@@ -421,6 +472,46 @@ const sizes: { value: CardSize; label: string }[] = [
           <p class="field-hint">
             从下方地址抓取站点 favicon{{ form.icon ? '，当前已获取' : '，留空也会在显示时自动抓取' }}。
           </p>
+          <div class="iconify-search">
+            <input
+              v-model="iconifyQuery"
+              placeholder="或搜 Iconify 在线图标，如 home / server / docker"
+              @keydown.enter.prevent="searchIconify"
+            />
+            <button
+              type="button"
+              class="btn"
+              :disabled="!iconifyQuery.trim() || iconifyLoading"
+              @click="searchIconify"
+            >
+              <span v-if="iconifyLoading" class="spinner" />
+              搜索图标
+            </button>
+          </div>
+          <p v-if="iconifyError" class="field-hint iconify-error">
+            Iconify 搜索失败：{{ iconifyError }}（面板离线时不可用，已选图标不受影响）
+          </p>
+          <p
+            v-else-if="iconifySearched && !iconifyResults.length && !iconifyLoading"
+            class="field-hint"
+          >
+            没搜到匹配图标，换个英文关键词试试。
+          </p>
+          <div v-else-if="iconifyResults.length" class="gallery iconify-gallery">
+            <div class="gallery-grid">
+              <button
+                v-for="icon in iconifyResults"
+                :key="icon.name"
+                type="button"
+                class="gallery-item"
+                :class="{ active: form.icon === icon.url }"
+                :title="icon.name"
+                @click="pickIconifyIcon(icon)"
+              >
+                <img :src="icon.url" :alt="icon.name" loading="lazy" />
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -522,6 +613,24 @@ const sizes: { value: CardSize; label: string }[] = [
           <span>备注</span>
           <input v-model="form.note" placeholder="卡片下方小字，可空" />
         </label>
+      </div>
+
+      <div class="field">
+        <span>打开方式</span>
+        <div class="segmented icon-style-seg" role="group" aria-label="打开方式">
+          <button
+            v-for="m in openModes"
+            :key="m.value"
+            type="button"
+            :class="{ active: form.openMode === m.value }"
+            @click="form.openMode = m.value"
+          >
+            {{ m.label }}
+          </button>
+        </div>
+        <p class="field-hint">
+          跟随全局 = 用「设置 → 首页与搜索」的默认打开方式；页内小窗口在面板内嵌打开，部分站点禁止嵌入时可一键转新标签页。
+        </p>
       </div>
 
       <p v-if="error" class="form-error">{{ error }}</p>
@@ -714,6 +823,22 @@ const sizes: { value: CardSize; label: string }[] = [
   gap: 8px;
   font-size: 13px;
   color: var(--text-2);
+}
+
+.iconify-search {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.iconify-search input {
+  flex: 1;
+  min-width: 0;
+}
+.iconify-error {
+  color: var(--red);
+}
+.iconify-gallery {
+  margin-top: 10px;
 }
 
 .address-row {

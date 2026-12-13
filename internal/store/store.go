@@ -57,7 +57,8 @@ CREATE TABLE IF NOT EXISTS cards (
 	container_name TEXT NOT NULL DEFAULT '',
 	size           TEXT NOT NULL DEFAULT '1x2',
 	icon_style     TEXT NOT NULL DEFAULT '',
-	custom_url     TEXT NOT NULL DEFAULT ''
+	custom_url     TEXT NOT NULL DEFAULT '',
+	open_mode      TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS settings (
 	key   TEXT PRIMARY KEY,
@@ -149,6 +150,7 @@ var additiveColumns = []struct{ table, column, decl string }{
 	{"cards", "size", "TEXT NOT NULL DEFAULT '1x2'"},
 	{"cards", "icon_style", "TEXT NOT NULL DEFAULT ''"},
 	{"cards", "custom_url", "TEXT NOT NULL DEFAULT ''"},
+	{"cards", "open_mode", "TEXT NOT NULL DEFAULT ''"},
 }
 
 func migrate(db *sql.DB) error {

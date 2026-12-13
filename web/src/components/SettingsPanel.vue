@@ -12,11 +12,15 @@ import {
   type ServiceTestResult,
   type ServiceType,
 } from '../service-api'
+import { setPanelSettings, settingsToInput } from '../composables/useSettings'
 import { setTheme } from '../composables/useTheme'
 import { applyWallpaper } from '../composables/useWallpaper'
 import { errorText, toast } from '../composables/useToast'
 import type {
   ApiToken,
+  BackupFile,
+  DefaultOpenMode,
+  SearchEngine,
   Settings,
   ThemeMode,
   TokenScope,
@@ -45,6 +49,10 @@ const form = reactive({
   wallpaperUrl: '',
   wallpaperBlur: 0,
   wallpaperDim: 22,
+  defaultOpenMode: 'new' as DefaultOpenMode,
+  searchEngine: 'site' as SearchEngine,
+  customSearchUrl: '',
+  customCss: '',
 })
 
 const pwd = reactive({ old: '', next: '', confirm: '' })
@@ -68,6 +76,11 @@ async function load() {
     form.wallpaperUrl = s.wallpaperUrl
     form.wallpaperBlur = s.wallpaperBlur
     form.wallpaperDim = s.wallpaperDim
+    form.defaultOpenMode = s.defaultOpenMode ?? 'new'
+    form.searchEngine = s.searchEngine ?? 'site'
+    form.customSearchUrl = s.customSearchUrl ?? ''
+    form.customCss = s.customCss ?? ''
+    setPanelSettings(s)
     setTheme(s.theme)
     applyWallpaper(s)
   } catch (e) {
@@ -89,21 +102,9 @@ async function onThemeChange(theme: ThemeMode) {
   const s = loaded.value
   if (!s) return
   try {
-    const updated = await api.putSettings({
-      weatherCity: s.weatherCity,
-      weatherProvider: s.weatherProvider,
-      gaodeKey: '',
-      qweatherKey: '',
-      qweatherHost: s.qweatherHost,
-      theme,
-      lanCidrs: s.lanCidrs,
-      wallpaperSource: s.wallpaperSource,
-      wallpaperRefresh: s.wallpaperRefresh,
-      wallpaperUrl: s.wallpaperUrl,
-      wallpaperBlur: s.wallpaperBlur,
-      wallpaperDim: s.wallpaperDim,
-    })
+    const updated = await api.putSettings({ ...settingsToInput(s), theme })
     loaded.value = updated
+    setPanelSettings(updated)
   } catch (e) {
     toast.error(`主题保存失败：${errorText(e)}`)
   }
@@ -125,8 +126,14 @@ async function save() {
       wallpaperUrl: form.wallpaperUrl.trim(),
       wallpaperBlur: form.wallpaperBlur,
       wallpaperDim: form.wallpaperDim,
+      defaultOpenMode: form.defaultOpenMode,
+      searchEngine: form.searchEngine,
+      customSearchUrl: form.customSearchUrl.trim(),
+      customCss: form.customCss,
     })
     loaded.value = updated
+    form.customCss = updated.customCss ?? ''
+    setPanelSettings(updated)
     form.gaodeKey = ''
     form.qweatherKey = ''
     setTheme(updated.theme)
@@ -526,6 +533,99 @@ function addEntity() {
 
 const serviceTypes: ServiceType[] = ['ha', 'qb', 'transmission', 'emby']
 
+// --- 数据备份（导出 / 导入）---
+const backupBusy = ref(false)
+const importFile = ref<HTMLInputElement | null>(null)
+const importPreview = ref<{
+  fileName: string
+  data: BackupFile
+  groups: number
+  cards: number
+  widgets: number
+  exportedAt: string
+} | null>(null)
+const importMode = ref<'merge' | 'replace'>('merge')
+const importConfirmReplace = ref(false)
+const importError = ref('')
+
+async function exportBackup() {
+  backupBusy.value = true
+  try {
+    const { blob, filename } = await api.exportBackup()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    a.click()
+    URL.revokeObjectURL(url)
+    toast.success('备份已导出（不含密钥/Token/密码）')
+  } catch (e) {
+    toast.error(`导出失败：${errorText(e)}`)
+  } finally {
+    backupBusy.value = false
+  }
+}
+
+async function onImportFile(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  importError.value = ''
+  importPreview.value = null
+  try {
+    const data = JSON.parse(await file.text()) as BackupFile
+    if (data.app !== 'leopanel' || data.version !== 1 ||
+        !Array.isArray(data.groups) || !Array.isArray(data.cards)) {
+      throw new Error('不是 Leopanel 备份文件（或版本不受支持）')
+    }
+    importPreview.value = {
+      fileName: file.name,
+      data,
+      groups: data.groups.length,
+      cards: data.cards.length,
+      widgets: Array.isArray(data.widgets) ? data.widgets.length : 0,
+      exportedAt: data.exportedAt ?? '',
+    }
+  } catch (err) {
+    importError.value = err instanceof Error ? err.message : '备份文件解析失败'
+  }
+}
+
+async function doImport() {
+  const preview = importPreview.value
+  if (!preview) return
+  backupBusy.value = true
+  try {
+    const result = await api.importBackup(importMode.value, preview.data)
+    importPreview.value = null
+    importConfirmReplace.value = false
+    toast.success(
+      `导入完成：${result.groups} 个分组、${result.cards} 张卡片、${result.widgets} 个小组件` +
+        (result.skippedWidgets ? `（跳过 ${result.skippedWidgets} 个未知小组件）` : ''),
+    )
+    await load()
+  } catch (e) {
+    importError.value = errorText(e)
+  } finally {
+    backupBusy.value = false
+  }
+}
+
+const openModes: { value: DefaultOpenMode; label: string }[] = [
+  { value: 'new', label: '新标签页' },
+  { value: 'current', label: '当前页' },
+  { value: 'window', label: '页内小窗口' },
+]
+const searchEngineOptions: { value: SearchEngine; label: string }[] = [
+  { value: 'site', label: '站内卡片' },
+  { value: 'baidu', label: '百度' },
+  { value: 'bing', label: 'Bing' },
+  { value: 'google', label: 'Google' },
+  { value: 'duckduckgo', label: 'DuckDuckGo' },
+  { value: 'custom', label: '自定义' },
+]
+
 const providers: { value: WeatherProvider; label: string }[] = [
   { value: 'openmeteo', label: 'Open-Meteo' },
   { value: 'gaode', label: '高德' },
@@ -681,6 +781,66 @@ const themes: { value: ThemeMode; label: string }[] = [
         </template>
         <p class="faint small" style="margin: 0">
           Key 加密存库、不回显；未配 Key 或请求失败时自动回落 Open-Meteo。
+        </p>
+      </section>
+
+      <section class="glass panel">
+        <h2>首页与搜索</h2>
+        <div class="row" style="margin-bottom: 14px">
+          <span class="row-label">默认打开方式</span>
+          <div class="segmented">
+            <button
+              v-for="m in openModes"
+              :key="m.value"
+              :class="{ active: form.defaultOpenMode === m.value }"
+              @click="form.defaultOpenMode = m.value"
+            >
+              {{ m.label }}
+            </button>
+          </div>
+        </div>
+        <p class="faint small" style="margin: 0 0 14px">
+          卡片可在编辑器里单独设置打开方式，未设置的跟随这里。页内小窗口在面板内嵌打开，部分站点禁止嵌入时可转新标签页。
+        </p>
+        <div class="row" style="margin-bottom: 14px">
+          <span class="row-label">默认搜索引擎</span>
+          <div class="segmented">
+            <button
+              v-for="e in searchEngineOptions"
+              :key="e.value"
+              :class="{ active: form.searchEngine === e.value }"
+              @click="form.searchEngine = e.value"
+            >
+              {{ e.label }}
+            </button>
+          </div>
+        </div>
+        <label class="field">
+          <span>自定义搜索引擎地址</span>
+          <input
+            v-model="form.customSearchUrl"
+            class="mono"
+            placeholder="如 https://example.com/search?q=%s（%s 为搜索词）"
+            autocomplete="off"
+          />
+          <div class="field-hint">首页搜索框切到「自定义」后，回车用这个模板打开（%s 会替换为搜索词）。</div>
+        </label>
+        <label class="field" style="margin-bottom: 0">
+          <span>自定义 CSS</span>
+          <textarea
+            v-model="form.customCss"
+            class="mono css-input"
+            rows="6"
+            maxlength="20000"
+            placeholder="如 .nav-card { border-radius: 20px; }"
+            spellcheck="false"
+          />
+          <div class="field-hint">
+            保存后立即全站生效（最多 20000 字节）。只支持 CSS，不支持自定义 JS；&lt;/style&gt;、javascript:、expression( 会被自动移除。
+          </div>
+        </label>
+        <p class="faint small" style="margin: 14px 0 0">
+          键盘快捷键：首页按 <kbd>/</kbd> 聚焦搜索，<kbd>Esc</kbd> 清空搜索 / 关闭菜单与弹窗。
         </p>
       </section>
 
@@ -895,6 +1055,74 @@ const themes: { value: ThemeMode; label: string }[] = [
         <pre class="code-block mono">{{ curlExample }}</pre>
         <div class="save-row" style="margin-bottom: 0">
           <button class="btn btn-sm" @click="copyText(curlExample, 'curl 示例')">复制 curl</button>
+        </div>
+      </section>
+
+      <section class="glass panel">
+        <h2>数据备份</h2>
+        <p class="faint small" style="margin: 0 0 14px">
+          导出分组、卡片（含全部字段）、小组件与非敏感设置为 JSON 文件；不含天气/服务密钥、API
+          Token 与密码。导入时可合并追加（新 id，不动现有数据）或覆盖现有分组/卡片/小组件，导入的设置会一并生效。
+        </p>
+        <div class="backup-actions">
+          <button class="btn" :disabled="backupBusy" @click="exportBackup">
+            <span v-if="backupBusy" class="spinner" />
+            导出配置
+          </button>
+          <button class="btn" :disabled="backupBusy" @click="importFile?.click()">
+            导入配置…
+          </button>
+          <input
+            ref="importFile"
+            type="file"
+            accept="application/json,.json"
+            class="hidden-file"
+            @change="onImportFile"
+          />
+        </div>
+        <p v-if="importError" class="form-error" style="margin-top: 12px">{{ importError }}</p>
+        <div v-if="importPreview" class="import-preview">
+          <p style="margin: 0 0 10px">
+            <strong>{{ importPreview.fileName }}</strong>
+            <span v-if="importPreview.exportedAt" class="faint small">
+              （导出于 {{ formatDateTime(importPreview.exportedAt) }}）</span
+            ><br />
+            含 {{ importPreview.groups }} 个分组、{{ importPreview.cards }} 张卡片、{{
+              importPreview.widgets
+            }}
+            个小组件及面板设置。
+          </p>
+          <div class="row" style="margin-bottom: 12px">
+            <span class="row-label">导入方式</span>
+            <div class="segmented">
+              <button
+                :class="{ active: importMode === 'merge' }"
+                @click="importMode = 'merge'"
+              >
+                合并追加
+              </button>
+              <button
+                :class="{ active: importMode === 'replace' }"
+                @click="importMode = 'replace'"
+              >
+                覆盖现有
+              </button>
+            </div>
+          </div>
+          <p v-if="importMode === 'replace'" class="warn-box" style="margin-bottom: 12px">
+            覆盖会删除现有全部分组、卡片与小组件，再写入备份内容。此操作不可撤销，建议先导出一份当前配置。
+          </p>
+          <div class="backup-actions">
+            <button class="btn" :disabled="backupBusy" @click="importPreview = null">取消</button>
+            <button
+              class="btn btn-primary"
+              :disabled="backupBusy"
+              @click="importMode === 'replace' ? (importConfirmReplace = true) : doImport()"
+            >
+              <span v-if="backupBusy" class="spinner" />
+              确认导入
+            </button>
+          </div>
         </div>
       </section>
 
@@ -1209,6 +1437,16 @@ const themes: { value: ThemeMode; label: string }[] = [
     />
 
     <ConfirmDialog
+      v-if="importConfirmReplace"
+      title="覆盖导入"
+      message="确定用备份覆盖现有全部分组、卡片与小组件吗？此操作不可撤销。"
+      confirm-text="覆盖导入"
+      :busy="backupBusy"
+      @confirm="doImport"
+      @cancel="importConfirmReplace = false"
+    />
+
+    <ConfirmDialog
       v-if="revokeTarget"
       title="吊销 Token"
       :message="`确定吊销「${revokeTarget.name}」（${revokeTarget.prefix}…）吗？使用它的智能体/脚本将立即失效。`"
@@ -1306,6 +1544,36 @@ const themes: { value: ThemeMode; label: string }[] = [
   overflow-x: auto;
   margin: 0 0 10px;
   white-space: pre;
+}
+.css-input {
+  width: 100%;
+  resize: vertical;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.backup-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.hidden-file {
+  display: none;
+}
+.import-preview {
+  margin-top: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 14px;
+  background: var(--chip-bg);
+}
+kbd {
+  font-family: inherit;
+  font-size: 11.5px;
+  padding: 1px 6px;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--chip-bg);
 }
 .account-actions {
   display: flex;
@@ -1474,6 +1742,13 @@ const themes: { value: ThemeMode; label: string }[] = [
   }
   .service-foot .btn {
     min-height: 44px;
+  }
+  .backup-actions .btn {
+    flex: 1;
+    min-height: 44px;
+  }
+  .css-input {
+    font-size: 16px;
   }
   input,
   select {

@@ -3,12 +3,14 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api } from '../api'
 import { useClock } from '../composables/useClock'
 import { useNetwork } from '../composables/useNetwork'
+import { panelSettings, setPanelSettings, settingsToInput } from '../composables/useSettings'
 import { errorText, toast } from '../composables/useToast'
-import type { Card, CardInput, Group } from '../types'
+import type { Card, CardInput, DefaultOpenMode, Group, SearchEngine } from '../types'
 import { normalizeUrl } from '../utils'
 import { widgetApi, type ContainerInfo } from '../widget-api'
 import AlertsBar from './AlertsBar.vue'
 import CardEditor from './CardEditor.vue'
+import CardWindowModal from './CardWindowModal.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
 import GroupSection from './GroupSection.vue'
 import Modal from './Modal.vue'
@@ -32,8 +34,57 @@ const loading = ref(true)
 const loadError = ref('')
 const search = ref('')
 const editMode = ref(false)
+const searchInput = ref<HTMLInputElement | null>(null)
 
-const searching = computed(() => search.value.trim().length > 0)
+/* ---------- 搜索引擎（站内过滤为默认；选择持久化到设置 + localStorage） ---------- */
+const SEARCH_ENGINE_KEY = 'leopanel-search-engine'
+const searchEngines: { value: SearchEngine; label: string; template?: string }[] = [
+  { value: 'site', label: '站内卡片' },
+  { value: 'baidu', label: '百度', template: 'https://www.baidu.com/s?wd=%s' },
+  { value: 'bing', label: 'Bing', template: 'https://www.bing.com/search?q=%s' },
+  { value: 'google', label: 'Google', template: 'https://www.google.com/search?q=%s' },
+  { value: 'duckduckgo', label: 'DuckDuckGo', template: 'https://duckduckgo.com/?q=%s' },
+  { value: 'custom', label: '自定义' },
+]
+const searchEngine = ref<SearchEngine>(
+  (localStorage.getItem(SEARCH_ENGINE_KEY) as SearchEngine) || 'site',
+)
+if (!searchEngines.some((e) => e.value === searchEngine.value)) searchEngine.value = 'site'
+// 服务端设置加载后以服务端为准
+watch(
+  () => panelSettings.value?.searchEngine,
+  (engine) => {
+    if (engine && searchEngines.some((e) => e.value === engine)) {
+      searchEngine.value = engine
+      localStorage.setItem(SEARCH_ENGINE_KEY, engine)
+    }
+  },
+  { immediate: true },
+)
+async function onSearchEngineChange(engine: SearchEngine) {
+  searchEngine.value = engine
+  localStorage.setItem(SEARCH_ENGINE_KEY, engine)
+  const settings = panelSettings.value
+  if (!settings || settings.searchEngine === engine) return
+  try {
+    const updated = await api.putSettings({ ...settingsToInput(settings), searchEngine: engine })
+    setPanelSettings(updated)
+  } catch {
+    // 持久化失败不阻塞使用，localStorage 已记住
+  }
+}
+const searchPlaceholder = computed(() => {
+  const engine = searchEngines.find((e) => e.value === searchEngine.value)
+  if (!engine || engine.value === 'site') return '搜索卡片，回车打开第一个匹配'
+  if (engine.value === 'custom' && !panelSettings.value?.customSearchUrl)
+    return '自定义引擎未配置（设置 → 首页与搜索）'
+  return `用${engine.label}搜索，回车打开`
+})
+
+/** 站内模式才过滤卡片；网络引擎模式下卡片照常全部显示 */
+const searching = computed(
+  () => searchEngine.value === 'site' && search.value.trim().length > 0,
+)
 
 async function load() {
   loading.value = true
@@ -51,7 +102,7 @@ async function load() {
 onMounted(load)
 
 function cardsOf(groupId: number): Card[] {
-  const q = search.value.trim().toLowerCase()
+  const q = searchEngine.value === 'site' ? search.value.trim().toLowerCase() : ''
   return cards.value
     .filter((c) => c.groupId === groupId)
     .filter(
@@ -81,6 +132,20 @@ function openCard(card: Card) {
   openCardUrl(card, 'default')
 }
 
+/** 页内小窗口当前打开的卡片 */
+const cardWindow = ref<{ name: string; url: string } | null>(null)
+
+/** 卡片打开方式：卡片自己的设置优先，'' 跟随全局默认（默认新标签页） */
+function resolveOpenMode(card: Card): DefaultOpenMode {
+  return card.openMode || panelSettings.value?.defaultOpenMode || 'new'
+}
+
+function openUrlByMode(name: string, url: string, mode: DefaultOpenMode) {
+  if (mode === 'window') cardWindow.value = { name, url }
+  else if (mode === 'current') window.location.href = url
+  else window.open(url, '_blank', 'noopener')
+}
+
 /** 右键菜单打开（编辑模式下也真打开）；target 指定内/外/自定义地址 */
 function openCardUrl(card: Card, target: 'default' | 'lan' | 'wan' | 'custom') {
   const raw =
@@ -96,7 +161,28 @@ function openCardUrl(card: Card, target: 'default' | 'lan' | 'wan' | 'custom') {
     toast.info(`「${card.name}」还没有填地址，开启编辑模式补一下`)
     return
   }
-  window.open(url, '_blank', 'noopener')
+  openUrlByMode(card.name, url, resolveOpenMode(card))
+}
+
+/** 右键菜单「在小窗口打开」：无视卡片/全局设置，强制页内小窗口 */
+function openCardInWindow(card: Card) {
+  const url = cardUrl(card)
+  if (!url) {
+    toast.info(`「${card.name}」还没有填地址，开启编辑模式补一下`)
+    return
+  }
+  cardWindow.value = { name: card.name, url }
+}
+
+/** 右键菜单「复制卡片」：同组原卡片之后插入副本 */
+async function duplicateCard(card: Card) {
+  try {
+    const created = await api.duplicateCard(card.id)
+    cards.value = await api.listCards()
+    toast.success(`已复制为「${created.name}」`)
+  } catch (e) {
+    toast.error(`复制失败：${errorText(e)}`)
+  }
 }
 
 /* ---------- 绑定容器的指标轮询（有绑定卡片才轮询，10s，页面隐藏暂停） ---------- */
@@ -169,15 +255,64 @@ async function toggleGroupCollapse(group: Group) {
 }
 
 function onSearchEnter() {
+  const q = search.value.trim()
+  if (!q) return
+  if (searchEngine.value !== 'site') {
+    const engine = searchEngines.find((e) => e.value === searchEngine.value)
+    const template =
+      engine?.value === 'custom' ? panelSettings.value?.customSearchUrl : engine?.template
+    if (!template || !template.includes('%s')) {
+      toast.info('自定义搜索引擎未配置，请到「设置 → 首页与搜索」填写带 %s 的地址模板')
+      return
+    }
+    const url = template.replaceAll('%s', encodeURIComponent(q))
+    // 网络搜索按全局打开方式：当前页则本页跳转，新标签/小窗口都开新标签
+    if (panelSettings.value?.defaultOpenMode === 'current') window.location.href = url
+    else window.open(url, '_blank', 'noopener')
+    return
+  }
   for (const g of groups.value) {
     const first = cardsOf(g.id)[0]
     if (first) {
-      const url = cardUrl(first)
-      if (url) window.open(url, '_blank', 'noopener')
+      openCardUrl(first, 'default')
       return
     }
   }
 }
+
+/* ---------- 键盘快捷键：/ 聚焦搜索，Esc 清空搜索（菜单/弹窗的 Esc 各自处理） ---------- */
+function isTypingTarget(e: KeyboardEvent): boolean {
+  const el = e.target as HTMLElement | null
+  if (!el) return false
+  return (
+    el.tagName === 'INPUT' ||
+    el.tagName === 'TEXTAREA' ||
+    el.tagName === 'SELECT' ||
+    el.isContentEditable
+  )
+}
+function modalOpen(): boolean {
+  // 弹窗/小窗口/右键菜单打开时，快捷键让位给它们自己的 Esc 处理
+  return !!document.querySelector(
+    '.modal-backdrop, .card-window-backdrop, .card-context-menu',
+  )
+}
+function onGlobalKeydown(e: KeyboardEvent) {
+  if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    if (isTypingTarget(e) || modalOpen()) return
+    e.preventDefault()
+    searchInput.value?.focus()
+    searchInput.value?.select()
+  } else if (e.key === 'Escape') {
+    if (modalOpen()) return // 弹窗/小窗口自己关
+    if (search.value) {
+      search.value = ''
+      searchInput.value?.blur()
+    }
+  }
+}
+onMounted(() => window.addEventListener('keydown', onGlobalKeydown))
+onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
 
 /* ---------- 卡片 / 分组 CRUD ---------- */
 const cardEditor = ref<{ card: Card | null; groupId: number | null } | null>(null)
@@ -420,10 +555,21 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
 
     <div class="toolbar">
       <div class="search-box">
-        <span class="search-icon" aria-hidden="true">⌕</span>
+        <select
+          class="search-engine"
+          aria-label="搜索引擎"
+          :value="searchEngine"
+          @change="onSearchEngineChange(($event.target as HTMLSelectElement).value as SearchEngine)"
+        >
+          <option v-for="e in searchEngines" :key="e.value" :value="e.value">
+            {{ e.label }}
+          </option>
+        </select>
         <input
+          ref="searchInput"
           v-model="search"
-          placeholder="搜索卡片，回车打开第一个匹配"
+          :placeholder="searchPlaceholder"
+          title="快捷键：/ 聚焦搜索，Esc 清空"
           @keydown.enter="onSearchEnter"
         />
         <button v-if="search" class="icon-btn" aria-label="清空搜索" @click="search = ''">
@@ -507,6 +653,8 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
             :container-missing="containerMissingFor(card)"
             @click="openCard"
             @open-url="openCardUrl"
+            @open-window="openCardInWindow"
+            @duplicate="duplicateCard"
             @move="moveCardBy"
             @edit="openCardEditor($event)"
             @remove="pendingDelete = { type: 'card', card: $event }"
@@ -587,6 +735,17 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
       @confirm="confirmDelete"
       @cancel="pendingDelete = null"
     />
+
+    <CardWindowModal
+      v-if="cardWindow"
+      :name="cardWindow.name"
+      :url="cardWindow.url"
+      @close="cardWindow = null"
+    />
+
+    <p class="shortcut-hint faint small" title="键盘快捷键">
+      快捷键：<kbd>/</kbd> 聚焦搜索 · <kbd>Esc</kbd> 清空搜索 / 关闭菜单与弹窗
+    </p>
   </div>
 </template>
 
@@ -626,20 +785,41 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
   display: flex;
   align-items: center;
 }
+.search-engine {
+  flex: none;
+  height: 40px;
+  max-width: 118px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  backdrop-filter: blur(12px);
+  color: var(--text-2);
+  font-size: 13px;
+  padding: 0 8px;
+  margin-right: 8px;
+}
 .search-box input {
-  padding-left: 36px;
+  flex: 1;
+  min-width: 0;
+  padding-left: 16px;
   padding-right: 34px;
   border-radius: 999px;
   background: var(--surface);
   backdrop-filter: blur(12px);
   height: 40px;
 }
-.search-icon {
-  position: absolute;
-  left: 14px;
-  color: var(--text-3);
-  font-size: 17px;
-  pointer-events: none;
+.shortcut-hint {
+  margin: 36px 2px 0;
+  text-align: center;
+}
+.shortcut-hint kbd {
+  font-family: inherit;
+  font-size: 11.5px;
+  padding: 1px 6px;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--chip-bg);
 }
 .search-box .icon-btn {
   position: absolute;
@@ -699,6 +879,11 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
   .search-box input {
     height: 46px;
     font-size: 16px; /* 防 iOS 聚焦自动缩放 */
+  }
+  .search-engine {
+    height: 46px;
+    max-width: 104px;
+    font-size: 13px;
   }
   .search-box .icon-btn {
     width: 40px;

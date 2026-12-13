@@ -9,6 +9,7 @@ import SettingsPanel from './components/SettingsPanel.vue'
 import TodoView from './components/TodoView.vue'
 import { initNetwork } from './composables/useNetwork'
 import { setTheme } from './composables/useTheme'
+import { setPanelSettings } from './composables/useSettings'
 import { applyWallpaper } from './composables/useWallpaper'
 import { errorText, toast, toasts } from './composables/useToast'
 
@@ -25,6 +26,7 @@ async function enterApp() {
   initNetwork()
   try {
     const settings = await api.getSettings()
+    setPanelSettings(settings)
     setTheme(settings.theme)
     applyWallpaper(settings)
   } catch {

@@ -4,6 +4,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -26,7 +27,73 @@ const (
 	setWallpaperURL     = "wallpaperUrl"
 	setWallpaperBlur    = "wallpaperBlur"
 	setWallpaperDim     = "wallpaperDim"
+	setDefaultOpenMode  = "defaultOpenMode" // new | current | window
+	setSearchEngine     = "searchEngine"    // site | baidu | bing | google | duckduckgo | custom
+	setCustomSearchURL  = "customSearchUrl" // URL template with %s placeholder
+	setCustomCSS        = "customCss"
 )
+
+// maxCustomCSSBytes caps the user stylesheet (plenty for panel tweaks,
+// small enough to keep settings payloads and the injected <style> sane).
+const maxCustomCSSBytes = 20000
+
+// validCardOpenMode checks a per-card open mode (” = follow global).
+func validCardOpenMode(v string) bool {
+	return v == "" || v == "new" || v == "current" || v == "window"
+}
+
+// validDefaultOpenMode checks the global default (no ” allowed).
+func validDefaultOpenMode(v string) bool {
+	return v == "new" || v == "current" || v == "window"
+}
+
+func validSearchEngine(v string) bool {
+	switch v {
+	case "site", "baidu", "bing", "google", "duckduckgo", "custom":
+		return true
+	}
+	return false
+}
+
+// validateCustomSearchURL checks a search-engine URL template: empty is
+// allowed (custom engine just stays unusable), otherwise it must carry
+// a %s placeholder and parse as an http(s) URL once substituted.
+func validateCustomSearchURL(v string) error {
+	if v == "" {
+		return nil
+	}
+	if len(v) > 2048 {
+		return errString("customSearchUrl 过长")
+	}
+	if !strings.Contains(v, "%s") {
+		return errString("自定义搜索引擎地址需包含 %s 占位符（搜索词位置）")
+	}
+	u, err := url.Parse(strings.ReplaceAll(v, "%s", "test"))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+		return errString("customSearchUrl 不是有效的 http(s) 地址模板")
+	}
+	return nil
+}
+
+type errString string
+
+func (e errString) Error() string { return string(e) }
+
+var (
+	cssStyleTagRe   = regexp.MustCompile(`(?is)</?\s*style\b[^>]*>`)
+	cssJavaScriptRe = regexp.MustCompile(`(?i)javascript\s*:`)
+	cssExpressionRe = regexp.MustCompile(`(?i)expression\s*\(`)
+)
+
+// sanitizeCustomCSS strips the constructs that could break out of the
+// injected <style> element or smuggle script into CSS. Custom JS is
+// deliberately not supported; this is CSS only.
+func sanitizeCustomCSS(css string) string {
+	css = cssStyleTagRe.ReplaceAllString(css, "")
+	css = cssJavaScriptRe.ReplaceAllString(css, "")
+	css = cssExpressionRe.ReplaceAllString(css, "")
+	return css
+}
 
 type settingsView struct {
 	WeatherCity      string `json:"weatherCity"`
@@ -39,8 +106,12 @@ type settingsView struct {
 	WallpaperSource  string `json:"wallpaperSource"`  // off | bing | random | custom
 	WallpaperRefresh string `json:"wallpaperRefresh"` // open | hourly | daily
 	WallpaperURL     string `json:"wallpaperUrl"`
-	WallpaperBlur    int    `json:"wallpaperBlur"` // px, 0..30
-	WallpaperDim     int    `json:"wallpaperDim"`  // overlay percent, 0..80
+	WallpaperBlur    int    `json:"wallpaperBlur"`   // px, 0..30
+	WallpaperDim     int    `json:"wallpaperDim"`    // overlay percent, 0..80
+	DefaultOpenMode  string `json:"defaultOpenMode"` // new | current | window
+	SearchEngine     string `json:"searchEngine"`
+	CustomSearchURL  string `json:"customSearchUrl"`
+	CustomCSS        string `json:"customCss"`
 	MasterKeySet     bool   `json:"masterKeySet"`
 }
 
@@ -110,8 +181,30 @@ func (s *Server) settingsViewOf() settingsView {
 		WallpaperURL:     wp.URL,
 		WallpaperBlur:    wp.Blur,
 		WallpaperDim:     wp.Dim,
+		DefaultOpenMode:  s.defaultOpenMode(),
+		SearchEngine:     s.searchEngine(),
+		CustomSearchURL:  strings.TrimSpace(s.settingOr(setCustomSearchURL, "")),
+		CustomCSS:        sanitizeCustomCSS(s.settingOr(setCustomCSS, "")),
 		MasterKeySet:     s.box != nil,
 	}
+}
+
+// defaultOpenMode is the global card open mode ('new' preserves the
+// historical always-new-tab behavior for existing installs).
+func (s *Server) defaultOpenMode() string {
+	v := strings.TrimSpace(s.settingOr(setDefaultOpenMode, "new"))
+	if !validDefaultOpenMode(v) {
+		return "new"
+	}
+	return v
+}
+
+func (s *Server) searchEngine() string {
+	v := strings.TrimSpace(s.settingOr(setSearchEngine, "site"))
+	if !validSearchEngine(v) {
+		return "site"
+	}
+	return v
 }
 
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
@@ -133,6 +226,11 @@ type settingsRequest struct {
 	WallpaperURL     *string `json:"wallpaperUrl"`
 	WallpaperBlur    *int    `json:"wallpaperBlur"`
 	WallpaperDim     *int    `json:"wallpaperDim"`
+	// Pointers for the same partial-update reason as wallpaper fields.
+	DefaultOpenMode *string `json:"defaultOpenMode"`
+	SearchEngine    *string `json:"searchEngine"`
+	CustomSearchURL *string `json:"customSearchUrl"`
+	CustomCSS       *string `json:"customCss"`
 }
 
 func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
@@ -221,6 +319,39 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	defaultOpenMode := s.defaultOpenMode()
+	if req.DefaultOpenMode != nil {
+		defaultOpenMode = strings.TrimSpace(*req.DefaultOpenMode)
+	}
+	if !validDefaultOpenMode(defaultOpenMode) {
+		writeError(w, http.StatusBadRequest, "defaultOpenMode 必须是 new / current / window")
+		return
+	}
+	searchEngine := s.searchEngine()
+	if req.SearchEngine != nil {
+		searchEngine = strings.TrimSpace(*req.SearchEngine)
+	}
+	if !validSearchEngine(searchEngine) {
+		writeError(w, http.StatusBadRequest, "searchEngine 无效")
+		return
+	}
+	customSearchURL := strings.TrimSpace(s.settingOr(setCustomSearchURL, ""))
+	if req.CustomSearchURL != nil {
+		customSearchURL = strings.TrimSpace(*req.CustomSearchURL)
+	}
+	if err := validateCustomSearchURL(customSearchURL); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	customCSS := sanitizeCustomCSS(s.settingOr(setCustomCSS, ""))
+	if req.CustomCSS != nil {
+		customCSS = sanitizeCustomCSS(*req.CustomCSS)
+	}
+	if len(customCSS) > maxCustomCSSBytes {
+		writeError(w, http.StatusBadRequest, "customCss 过长（最多 20000 字节）")
+		return
+	}
+
 	updates := map[string]string{
 		setWeatherCity:      city,
 		setWeatherProvider:  provider,
@@ -232,6 +363,10 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		setWallpaperURL:     wp.URL,
 		setWallpaperBlur:    strconv.Itoa(wp.Blur),
 		setWallpaperDim:     strconv.Itoa(wp.Dim),
+		setDefaultOpenMode:  defaultOpenMode,
+		setSearchEngine:     searchEngine,
+		setCustomSearchURL:  customSearchURL,
+		setCustomCSS:        customCSS,
 	}
 	for key, plain := range map[string]string{
 		setGaodeKeyEnc:    strings.TrimSpace(req.GaodeKey),

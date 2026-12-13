@@ -229,6 +229,7 @@ func (s *Server) mcpTools() []mcpTool {
 		"size":          strProp("卡片尺寸：1x1 / 1x2 / 2x2，默认 1x2"),
 		"iconStyle":     strProp("图标样式：text（文字）/ image（图片）/ online（在线抓取）/ 空（自动）"),
 		"customUrl":     strProp("自定义图标图片 URL（iconStyle=image 时），可空"),
+		"openMode":      strProp("打开方式：new（新标签页）/ current（当前页）/ window（页内小窗口）/ 空（跟随全局默认）"),
 	}
 	tools := []mcpTool{
 		{
@@ -239,7 +240,7 @@ func (s *Server) mcpTools() []mcpTool {
 			},
 		},
 		{
-			Name: "list_cards", Description: "列出全部导航卡片（含所属分组、内/外网地址、排序、containerName、size、iconStyle、customUrl）",
+			Name: "list_cards", Description: "列出全部导航卡片（含所属分组、内/外网地址、排序、containerName、size、iconStyle、customUrl、openMode）",
 			Schema: objSchema(map[string]any{}),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
 				return s.st.ListCards()
@@ -276,6 +277,7 @@ func (s *Server) mcpTools() []mcpTool {
 					Size          *string `json:"size"`
 					IconStyle     *string `json:"iconStyle"`
 					CustomURL     *string `json:"customUrl"`
+					OpenMode      *string `json:"openMode"`
 				}
 				if err := json.Unmarshal(args, &a); err != nil {
 					return nil, errors.New("参数无效: " + err.Error())
@@ -316,6 +318,9 @@ func (s *Server) mcpTools() []mcpTool {
 				}
 				if a.CustomURL != nil {
 					card.CustomURL = strings.TrimSpace(*a.CustomURL)
+				}
+				if a.OpenMode != nil {
+					card.OpenMode = strings.TrimSpace(*a.OpenMode)
 				}
 				if card.Name == "" {
 					return nil, errors.New("卡片名不能为空")

@@ -4,6 +4,10 @@ export type ThemeMode = 'light' | 'dark' | 'system'
 export type WeatherProvider = 'openmeteo' | 'gaode' | 'qweather'
 export type WallpaperSource = 'off' | 'bing' | 'random' | 'custom'
 export type WallpaperRefresh = 'open' | 'hourly' | 'daily'
+/** 卡片打开方式：'' = 跟随全局默认 */
+export type CardOpenMode = '' | 'new' | 'current' | 'window'
+export type DefaultOpenMode = Exclude<CardOpenMode, ''>
+export type SearchEngine = 'site' | 'baidu' | 'bing' | 'google' | 'duckduckgo' | 'custom'
 
 export interface AuthStatus {
   initialized: boolean
@@ -40,6 +44,7 @@ export interface Card {
   size: CardSize
   iconStyle: CardIconStyle
   customUrl: string
+  openMode: CardOpenMode
 }
 
 export interface CardInput {
@@ -53,6 +58,7 @@ export interface CardInput {
   size: CardSize
   iconStyle: CardIconStyle
   customUrl: string
+  openMode: CardOpenMode
 }
 
 /** 图库中的一张卡片图标（GET /api/card-icons） */
@@ -74,6 +80,10 @@ export interface Settings {
   wallpaperUrl: string
   wallpaperBlur: number
   wallpaperDim: number
+  defaultOpenMode: DefaultOpenMode
+  searchEngine: SearchEngine
+  customSearchUrl: string
+  customCss: string
   masterKeySet: boolean
 }
 
@@ -90,6 +100,26 @@ export interface SettingsInput {
   wallpaperUrl: string
   wallpaperBlur: number
   wallpaperDim: number
+  defaultOpenMode: DefaultOpenMode
+  searchEngine: SearchEngine
+  customSearchUrl: string
+  customCss: string
+}
+
+/** 配置备份文件（GET /api/backup/export），不含任何密钥/Token/密码 */
+export interface BackupFile {
+  app: string
+  version: number
+  exportedAt: string
+  groups: Group[]
+  cards: Card[]
+  widgets: unknown[]
+  settings: Record<string, unknown>
+}
+
+export interface IconifyIcon {
+  name: string
+  url: string
 }
 
 export interface WeatherDaily {
