@@ -461,14 +461,14 @@ function widgetName(inst: WidgetInstance): string {
         />
 
         <div v-if="editMode" class="edit-bar">
-          <button class="icon-btn" title="上移" aria-label="上移" @click="moveBy(inst, -1)">
-            ↑
+          <button class="icon-btn dyn-btn" style="--dyn-w: 2.2em" aria-label="上移" @click="moveBy(inst, -1)">
+            <span aria-hidden="true">↑</span><span class="dyn-label" aria-hidden="true">上移</span>
           </button>
-          <button class="icon-btn" title="下移" aria-label="下移" @click="moveBy(inst, 1)">
-            ↓
+          <button class="icon-btn dyn-btn" style="--dyn-w: 2.2em" aria-label="下移" @click="moveBy(inst, 1)">
+            <span aria-hidden="true">↓</span><span class="dyn-label" aria-hidden="true">下移</span>
           </button>
-          <button class="btn btn-ghost btn-sm size-btn" title="切换尺寸" @click="cycleSize(inst)">
-            {{ inst.size }}
+          <button class="btn btn-ghost btn-sm size-btn dyn-btn" style="--dyn-w: 2.2em" aria-label="切换尺寸" @click="cycleSize(inst)">
+            <span class="dyn-label dyn-label-lead" aria-hidden="true">尺寸</span><span aria-hidden="true">{{ inst.size }}</span>
           </button>
           <button
             class="switch"
@@ -479,16 +479,16 @@ function widgetName(inst: WidgetInstance): string {
             :title="inst.enabled ? '停用' : '启用'"
             @click="toggleEnabled(inst)"
           />
-          <button class="icon-btn" title="编辑参数" aria-label="编辑参数" @click="openEditor(inst)">
-            ✎
+          <button class="icon-btn dyn-btn" style="--dyn-w: 4.2em" aria-label="编辑参数" @click="openEditor(inst)">
+            <span aria-hidden="true">✎</span><span class="dyn-label" aria-hidden="true">编辑参数</span>
           </button>
           <button
-            class="icon-btn danger"
-            title="删除"
+            class="icon-btn danger dyn-btn"
+            style="--dyn-w: 2.2em"
             aria-label="删除"
             @click="pendingDelete = inst"
           >
-            🗑
+            <span aria-hidden="true">🗑</span><span class="dyn-label" aria-hidden="true">删除</span>
           </button>
         </div>
       </div>
@@ -685,6 +685,23 @@ function widgetName(inst: WidgetInstance): string {
 .size-btn {
   font-variant-numeric: tabular-nums;
   padding: 2px 7px;
+  /* .btn 的 gap 会在标签折叠（宽 0）时仍占 6px，间距改由标签展开边距提供 */
+  gap: 0;
+}
+/* 编辑条是卡内底部覆盖层、按钮右对齐：标签展开借条内左侧空白，不推挤网格。
+   尺寸钮标签在数值前展开，间距方向与通用 .dyn-label 相反，单独修正 */
+.edit-bar .dyn-btn {
+  width: auto;
+  min-width: 28px;
+  padding-left: 6px;
+  padding-right: 6px;
+}
+@media (hover: hover) and (min-width: 721px) {
+  .edit-bar .dyn-btn:hover .dyn-label-lead,
+  .edit-bar .dyn-btn:focus-visible .dyn-label-lead {
+    margin-left: 0;
+    margin-right: 4px;
+  }
 }
 .widget-empty {
   border: 1px dashed var(--border-strong);

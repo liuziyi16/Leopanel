@@ -82,7 +82,7 @@ function onKeydown(e: KeyboardEvent) {
       </div>
 
       <!-- 1x1：突出最近一个 -->
-      <div v-else-if="size === '1x1' && nearest" class="mini">
+      <div v-else-if="size === '1x1' && nearest" class="mini dyn-host">
         <div class="mini-title">
           <span aria-hidden="true">{{ importantDateTypeIcon(nearest.type) }}</span>
           <span class="mini-name">{{ importantDateDisplayTitle(nearest) }}</span>
@@ -94,13 +94,13 @@ function onKeydown(e: KeyboardEvent) {
             <span class="mini-unit">{{ nearest.daysRemaining > 0 ? '天后' : '天前' }}</span>
           </template>
         </div>
-        <div class="faint small mini-sub">
+        <div class="faint small mini-sub dyn-wrap">
           {{ fmtImportantDate(nearest.nextDate) }}
           <template v-if="ruleSummary(nearest)"> · {{ ruleSummary(nearest) }}</template>
         </div>
         <div
           v-if="nearest.tip && isWithinRemindWindow(nearest)"
-          class="small mini-tip"
+          class="small mini-tip dyn-wrap"
         >
           💡 {{ nearest.tip }}
         </div>
@@ -112,7 +112,7 @@ function onKeydown(e: KeyboardEvent) {
         <div
           v-for="item in visible"
           :key="item.id"
-          class="row"
+          class="row dyn-host"
           :class="{ today: item.isToday, past: item.daysRemaining < 0 }"
         >
           <span class="row-icon" aria-hidden="true">
@@ -128,11 +128,11 @@ function onKeydown(e: KeyboardEvent) {
                 {{ importantDateTypeLabel(item.type) }}
               </span>
             </div>
-            <div class="faint small row-sub">
+            <div class="faint small row-sub dyn-wrap">
               {{ fmtImportantDate(item.nextDate) }}
               <template v-if="ruleSummary(item)"> · {{ ruleSummary(item) }}</template>
             </div>
-            <div v-if="item.tip && isWithinRemindWindow(item)" class="small row-tip">
+            <div v-if="item.tip && isWithinRemindWindow(item)" class="small row-tip dyn-wrap">
               💡 {{ item.tip }}
             </div>
           </div>

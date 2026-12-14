@@ -199,17 +199,20 @@ function barClass(percent: number | null): string {
           <article
             v-for="c in data.containers"
             :key="c.id"
-            class="container-card"
+            class="container-card dyn-status-host"
             :class="{ stopped: !isRunning(c) }"
-            :title="`${c.name} · ${c.image} · ${c.status}`"
+            :title="`${c.name} · ${c.image}`"
           >
+            <!-- 状态点：桌面悬停容器卡时展开为状态文字 pill；状态不再进 title 防重复
+                 （已停止在用量行有文字，运行中可由 CPU/RAM 读出，触屏不丢关键信息） -->
             <span
-              class="state-dot"
+              class="state-dot dyn-status"
               :class="{
                 running: c.state === 'running',
                 warn: c.state === 'restarting' || c.state === 'paused',
               }"
-              :title="stateLabel(c)"
+              :data-status="stateLabel(c)"
+              aria-hidden="true"
             />
             <div class="container-main">
               <div v-if="iconUrlOf(c)" class="container-icon image">

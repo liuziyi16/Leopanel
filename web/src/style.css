@@ -689,3 +689,81 @@ input[type='range']:focus {
     padding-right: 12px;
   }
 }
+
+/* ---------- 动态展开（桌面 hover/focus，顶栏单字→全称的同族模式） ----------
+   三种形态，全部仅在 hover 设备且 >720px 时生效；触屏/手机完全保持原样
+   （按钮仍是纯图标、触控目标尺寸由各组件原有移动端规则保证 >=40px）：
+   1) .dyn-btn + .dyn-label：图标按钮悬停/聚焦时展开文字标签，
+      宽度从相邻弹性区借（标题省略号收缩 / 编辑条空白区），不推挤页面布局。
+      标签宽度上限用 --dyn-w 按字数给（em 相对标签字号），aria-hidden，
+      按钮本身保留 aria-label，且不再挂原生 title 防重复提示。
+   2) .dyn-status-host:hover 内的 .dyn-status[data-status]：状态点展开为
+      状态文字 pill（绝对定位覆盖层，向左展开，不占布局）。
+   3) .dyn-host:hover 内的 .dyn-wrap：被省略号截断的行内文字展开换行全文。
+   prefers-reduced-motion 时取消过渡（展开本身保留，无动画）。 */
+.dyn-label {
+  display: inline-block;
+  max-width: 0;
+  margin-left: 0;
+  opacity: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  vertical-align: middle;
+  font-size: 12.5px;
+  font-weight: 550;
+  line-height: 1.2;
+  transition: max-width 0.24s ease, margin-left 0.24s ease, opacity 0.18s ease;
+}
+@media (hover: hover) and (min-width: 721px) {
+  .dyn-btn:hover:not(:disabled) .dyn-label,
+  .dyn-btn:focus-visible .dyn-label {
+    max-width: var(--dyn-w, 4.2em);
+    margin-left: 4px;
+    opacity: 1;
+  }
+  .dyn-status::after {
+    content: attr(data-status);
+    position: absolute;
+    right: -5px;
+    top: 50%;
+    transform: translateY(-50%) translateX(4px);
+    z-index: 4;
+    max-width: 0;
+    padding: 3px 0;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    background: var(--surface-solid);
+    box-shadow: var(--shadow);
+    color: var(--text);
+    font-size: 11.5px;
+    font-weight: 550;
+    line-height: 1.35;
+    white-space: normal;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    opacity: 0;
+    pointer-events: none;
+    transition: max-width 0.24s ease, padding 0.24s ease, opacity 0.18s ease,
+      transform 0.24s ease;
+  }
+  .dyn-status-host:hover .dyn-status::after,
+  .dyn-status-host:focus-within .dyn-status::after {
+    max-width: min(220px, 60vw);
+    padding: 3px 9px;
+    opacity: 1;
+    transform: translateY(-50%);
+  }
+  .dyn-host:hover .dyn-wrap,
+  .dyn-host:focus-within .dyn-wrap {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dyn-label,
+  .dyn-status::after {
+    transition: none;
+  }
+}

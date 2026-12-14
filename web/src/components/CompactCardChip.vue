@@ -55,6 +55,12 @@ const healthDotClass = computed(() => {
   if (props.health.status === 'down') return 'health-down'
   return 'health-unknown'
 })
+const healthText = computed(() => {
+  if (!props.health) return ''
+  if (props.health.status === 'ok') return '在线'
+  if (props.health.status === 'down') return '无法访问'
+  return '健康状态检测中…'
+})
 
 const {
   menu,
@@ -82,7 +88,7 @@ function onClick() {
 
 <template>
   <div
-    class="compact-chip glass"
+    class="compact-chip glass dyn-status-host"
     :class="{ editing: editMode, dragging, 'drop-before': dropBefore, 'drop-after': dropAfter }"
     :draggable="draggable"
     :title="editMode ? '拖拽排序，点击编辑' : card.note || card.name"
@@ -103,7 +109,7 @@ function onClick() {
     <span v-else-if="resolved.text" class="chip-icon text">{{ resolved.text }}</span>
     <span v-else class="chip-icon letter" :style="tileStyle">{{ initial }}</span>
     <span class="chip-name">{{ card.name }}</span>
-    <span v-if="healthDotClass" class="chip-health" :class="healthDotClass" aria-hidden="true" />
+    <span v-if="healthDotClass" class="chip-health dyn-status" :class="healthDotClass" :data-status="healthText" aria-hidden="true" />
 
     <span v-if="editMode" class="chip-actions" @click.stop>
       <button class="icon-btn" title="前移" aria-label="前移" @click="emit('move', card, -1)">←</button>
@@ -193,11 +199,16 @@ function onClick() {
   text-overflow: ellipsis;
 }
 .chip-health {
+  position: relative;
   flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: var(--text-3);
+}
+/* 编辑模式操作钮在右侧，健康 pill 抑制（与 NavCard 一致） */
+.compact-chip.editing .dyn-status::after {
+  display: none;
 }
 .chip-health.health-ok {
   background: var(--green);

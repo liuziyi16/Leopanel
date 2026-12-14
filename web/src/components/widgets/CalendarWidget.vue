@@ -232,6 +232,14 @@ const cells = computed<Cell[]>(() => {
   return out
 })
 
+/** 日期格悬停详情 pill 文案：重要日期标题 + 待办数（原仅重要标题挂 title） */
+function cellDetail(cell: Cell): string {
+  const parts: string[] = []
+  if (cell.importantTitles) parts.push(cell.importantTitles)
+  if (cell.todoCount) parts.push(`${cell.todoCount} 项待办${cell.hasOverdue ? '（含逾期）' : ''}`)
+  return parts.join(' · ')
+}
+
 const monthTodoCount = computed(() => {
   const prefix = `${viewYear.value}-${String(viewMonth.value + 1).padStart(2, '0')}-`
   const ids = new Set<number>() // 同一待办 due+myDay 同月只计一次
@@ -316,7 +324,7 @@ function onRefresh() {
 
     <template v-else>
       <div class="cal-nav">
-        <button class="icon-btn nav-btn" aria-label="上个月" @click="shiftMonth(-1)">‹</button>
+        <button class="icon-btn nav-btn dyn-btn" style="--dyn-w: 2.2em" aria-label="上个月" @click="shiftMonth(-1)"><span aria-hidden="true">‹</span><span class="dyn-label" aria-hidden="true">上月</span></button>
         <span class="cal-lunar muted small" :title="todayLunar?.full">
           {{ todayLunar ? todayLunar.full : '' }}
         </span>
@@ -327,7 +335,7 @@ function onRefresh() {
         >
           回到今天
         </button>
-        <button class="icon-btn nav-btn" aria-label="下个月" @click="shiftMonth(1)">›</button>
+        <button class="icon-btn nav-btn dyn-btn" style="--dyn-w: 2.2em" aria-label="下个月" @click="shiftMonth(1)"><span aria-hidden="true">›</span><span class="dyn-label" aria-hidden="true">下月</span></button>
       </div>
 
       <div class="cal-grid" :class="{ compact: size === '2x1' }">
@@ -343,10 +351,10 @@ function onRefresh() {
             important: cell.importantCount > 0,
             selected: selected === cell.key,
           }"
-          :title="cell.importantTitles || undefined"
           :aria-label="`${cell.key}${cell.todoCount ? `，${cell.todoCount} 项待办` : ''}${cell.importantTitles ? `，重要日期：${cell.importantTitles}` : ''}`"
           @click="onCellClick(cell)"
         >
+          <span v-if="cellDetail(cell)" class="cell-detail" aria-hidden="true">{{ cellDetail(cell) }}</span>
           <span class="cell-day">{{ cell.date.getDate() }}</span>
           <span v-if="cell.lunarLabel" class="cell-lunar">{{ cell.lunarLabel }}</span>
           <span v-if="cell.todoCount" class="cell-dots" aria-hidden="true">
@@ -437,10 +445,82 @@ function onRefresh() {
   margin-bottom: 4px;
 }
 .nav-btn {
-  width: 26px;
+  /* 宽度随「上月/下月」标签展开生长，借农历弹性空间；移动端下方定回 40px */
+  width: auto;
+  min-width: 26px;
+  padding: 0 5px;
   height: 26px;
   font-size: 17px;
   line-height: 1;
+}
+/* 日期格详情：桌面悬停/聚焦时在格上方展开覆盖 pill（重要日期+待办数），
+   不占网格布局；边缘两列向内对齐防被小组件外壳裁切。
+   网格子元素 = 7 个星期标题 + 42 个日期格，故列位置用 nth-child 推算 */
+.cell-detail {
+  display: none;
+}
+@media (hover: hover) and (min-width: 721px) {
+  .cell-detail {
+    display: block;
+    position: absolute;
+    bottom: calc(100% + 3px);
+    left: 50%;
+    transform: translate(-50%, 3px);
+    z-index: 5;
+    width: max-content;
+    max-width: 176px;
+    padding: 4px 9px;
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    background: var(--surface-solid);
+    box-shadow: var(--shadow);
+    color: var(--text);
+    font-size: 11.5px;
+    font-weight: 550;
+    line-height: 1.4;
+    text-align: left;
+    overflow-wrap: anywhere;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 0.16s ease, transform 0.16s ease, visibility 0s linear 0.16s;
+  }
+  .cell:hover .cell-detail,
+  .cell:focus-visible .cell-detail {
+    opacity: 1;
+    visibility: visible;
+    transform: translate(-50%, 0);
+    transition: opacity 0.16s ease, transform 0.16s ease, visibility 0s;
+  }
+  /* 左两列（子元素 8/15… 与 9/16…）左对齐，右两列（13/20… 与 14/21…）右对齐 */
+  .cell:nth-child(7n + 8) .cell-detail,
+  .cell:nth-child(7n + 9) .cell-detail {
+    left: 0;
+    transform: translate(0, 3px);
+  }
+  .cell:nth-child(7n + 8):hover .cell-detail,
+  .cell:nth-child(7n + 8):focus-visible .cell-detail,
+  .cell:nth-child(7n + 9):hover .cell-detail,
+  .cell:nth-child(7n + 9):focus-visible .cell-detail {
+    transform: translate(0, 0);
+  }
+  .cell:nth-child(7n + 13) .cell-detail,
+  .cell:nth-child(7n) .cell-detail {
+    left: auto;
+    right: 0;
+    transform: translate(0, 3px);
+  }
+  .cell:nth-child(7n + 13):hover .cell-detail,
+  .cell:nth-child(7n + 13):focus-visible .cell-detail,
+  .cell:nth-child(7n):hover .cell-detail,
+  .cell:nth-child(7n):focus-visible .cell-detail {
+    transform: translate(0, 0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cell-detail {
+    transition: none;
+  }
 }
 .cal-lunar {
   flex: 1;

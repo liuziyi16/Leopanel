@@ -337,7 +337,7 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
       <article
         v-for="card in cards"
         :key="`${card.id}-${card.extra?.chunk ?? 0}`"
-        class="service-card glass"
+        class="service-card glass dyn-status-host"
         :class="[{ offline: !card.online, clickable: isClickable(card) }, `type-${card.type}`]"
         :tabindex="isClickable(card) ? 0 : undefined"
         :title="
@@ -393,17 +393,17 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
             </span>
             <button
               v-if="card.openUrl"
-              class="icon-btn open-btn"
-              title="打开 WebUI"
+              class="icon-btn open-btn dyn-btn"
+              style="--dyn-w: 5.6em"
               aria-label="打开 WebUI"
               @click.stop="openWebUi(card)"
               @keydown.enter.stop="openWebUi(card)"
             >
-              ↗
+              <span aria-hidden="true">↗</span><span class="dyn-label" aria-hidden="true">打开 WebUI</span>
             </button>
           </template>
           <span v-else-if="!card.online" class="chip red">离线</span>
-          <span v-else class="online-dot" title="在线" aria-label="在线" />
+          <span v-else class="online-dot dyn-status" data-status="在线" role="img" aria-label="在线" />
         </header>
 
         <!-- 下载器卡：2×2 指标格 + 速度 sparkline -->
@@ -736,6 +736,7 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
   font-size: 12px;
 }
 .online-dot {
+  position: relative;
   flex: none;
   width: 8px;
   height: 8px;
@@ -766,6 +767,10 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
 .open-btn {
   flex: none;
   font-size: 15px;
+  /* 宽度随「打开 WebUI」标签展开生长，借卡片标题弹性空间；移动端下方定回 44px */
+  width: auto;
+  min-width: 28px;
+  padding: 0 6px;
 }
 .stats {
   display: grid;

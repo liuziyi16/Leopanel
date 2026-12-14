@@ -40,9 +40,9 @@ const status = computed<'ok' | 'bad' | 'none'>(() => {
           <span v-else class="chip green">无逾期</span>
         </div>
         <div class="list">
-          <div v-for="(item, i) in data.items" :key="i" class="row">
+          <div v-for="(item, i) in data.items" :key="i" class="row dyn-host">
             <span v-if="item.important" class="star" aria-label="重要">★</span>
-            <span class="title" :class="{ overdue: item.overdue }">{{ item.title }}</span>
+            <span class="title dyn-wrap" :class="{ overdue: item.overdue }">{{ item.title }}</span>
             <span v-if="item.overdue" class="chip red">逾期</span>
           </div>
           <div v-if="!data.items.length" class="faint small">今日没有待办 🎉</div>

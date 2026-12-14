@@ -70,28 +70,28 @@ const emit = defineEmits<{
       </button>
       <div class="group-actions">
         <template v-if="editMode">
-          <button class="icon-btn" title="分组上移" aria-label="分组上移" @click="emit('move-group', group, -1)">↑</button>
-          <button class="icon-btn" title="分组下移" aria-label="分组下移" @click="emit('move-group', group, 1)">↓</button>
+          <button class="icon-btn dyn-btn" style="--dyn-w: 2.2em" aria-label="分组上移" @click="emit('move-group', group, -1)"><span aria-hidden="true">↑</span><span class="dyn-label" aria-hidden="true">上移</span></button>
+          <button class="icon-btn dyn-btn" style="--dyn-w: 2.2em" aria-label="分组下移" @click="emit('move-group', group, 1)"><span aria-hidden="true">↓</span><span class="dyn-label" aria-hidden="true">下移</span></button>
         </template>
         <button
-          class="icon-btn add-btn"
-          title="添加卡片"
+          class="icon-btn add-btn dyn-btn"
+          style="--dyn-w: 4.2em"
           aria-label="添加卡片"
           @click="emit('add-card', group)"
         >
-          ＋
+          <span aria-hidden="true">＋</span><span class="dyn-label" aria-hidden="true">添加卡片</span>
         </button>
         <template v-if="editMode">
           <button
-            class="icon-btn display-mode-btn"
-            :title="group.displayMode === 'compact' ? '当前紧凑书签，切换为普通卡片' : '当前普通卡片，切换为紧凑书签'"
-            :aria-label="group.displayMode === 'compact' ? '切换为普通卡片' : '切换为紧凑书签'"
+            class="icon-btn display-mode-btn dyn-btn"
+            style="--dyn-w: 4.2em"
+            :aria-label="group.displayMode === 'compact' ? '当前紧凑书签，切换为普通卡片' : '当前普通卡片，切换为紧凑书签'"
             @click="emit('toggle-display-mode', group)"
           >
-            {{ group.displayMode === 'compact' ? '▦' : '☰' }}
+            <span aria-hidden="true">{{ group.displayMode === 'compact' ? '▦' : '☰' }}</span><span class="dyn-label" aria-hidden="true">{{ group.displayMode === 'compact' ? '普通卡片' : '紧凑书签' }}</span>
           </button>
-          <button class="icon-btn" title="编辑分组" aria-label="编辑分组" @click="emit('rename', group)">✎</button>
-          <button class="icon-btn danger" title="删除分组" aria-label="删除分组" @click="emit('remove', group)">✕</button>
+          <button class="icon-btn dyn-btn" style="--dyn-w: 4.2em" aria-label="编辑分组" @click="emit('rename', group)"><span aria-hidden="true">✎</span><span class="dyn-label" aria-hidden="true">编辑分组</span></button>
+          <button class="icon-btn danger dyn-btn" style="--dyn-w: 4.2em" aria-label="删除分组" @click="emit('remove', group)"><span aria-hidden="true">✕</span><span class="dyn-label" aria-hidden="true">删除分组</span></button>
         </template>
       </div>
     </header>
@@ -185,6 +185,23 @@ const emit = defineEmits<{
   align-items: center;
   gap: 2px;
   margin-left: auto;
+}
+/* 动态展开：按钮宽度随标签生长，借分组标题的弹性空间（标题省略号收缩）；
+   移动端规则在下方把宽高定回 40px，标签在触屏不展开 */
+.group-actions .dyn-btn {
+  width: auto;
+  min-width: 28px;
+  padding: 0 6px;
+}
+@media (hover: hover) and (min-width: 721px) {
+  /* 长分组名悬停展开换行全文（原省略号截断） */
+  .group-title:hover h2,
+  .group-title:focus-visible h2 {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+  }
 }
 .add-btn {
   font-size: 16px;

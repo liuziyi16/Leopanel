@@ -212,7 +212,7 @@ function onClick() {
 
 <template>
   <div
-    class="nav-card glass"
+    class="nav-card glass dyn-status-host"
     :class="[
       `size-${size.replace('x', '-')}`,
       {
@@ -236,18 +236,19 @@ function onClick() {
     @drop="emit('drop', card, $event)"
     @dragend="emit('dragend')"
   >
+    <!-- 状态点：桌面悬停卡片时展开为状态文字 pill（.dyn-status），不再挂 title 防重复 -->
     <span
       v-if="bound"
-      class="status-dot"
+      class="status-dot dyn-status"
       :class="dotClass"
-      :title="statusText"
+      :data-status="statusText"
       aria-hidden="true"
     />
     <span
       v-else-if="showHealthDot"
-      class="status-dot"
+      class="status-dot dyn-status"
       :class="healthDotClass"
-      :title="healthTitle"
+      :data-status="healthTitle"
       role="img"
       :aria-label="healthTitle"
     />
@@ -317,10 +318,10 @@ function onClick() {
     </template>
 
     <div v-if="editMode" class="card-actions" @click.stop>
-      <button class="icon-btn" title="上移" aria-label="上移" @click="emit('move', card, -1)">↑</button>
-      <button class="icon-btn" title="下移" aria-label="下移" @click="emit('move', card, 1)">↓</button>
-      <button class="icon-btn" title="编辑" @click="emit('edit', card)">✎</button>
-      <button class="icon-btn danger" title="删除" @click="emit('remove', card)">✕</button>
+      <button class="icon-btn dyn-btn" style="--dyn-w: 2.2em" aria-label="上移" @click="emit('move', card, -1)"><span aria-hidden="true">↑</span><span class="dyn-label" aria-hidden="true">上移</span></button>
+      <button class="icon-btn dyn-btn" style="--dyn-w: 2.2em" aria-label="下移" @click="emit('move', card, 1)"><span aria-hidden="true">↓</span><span class="dyn-label" aria-hidden="true">下移</span></button>
+      <button class="icon-btn dyn-btn" style="--dyn-w: 2.2em" aria-label="编辑" @click="emit('edit', card)"><span aria-hidden="true">✎</span><span class="dyn-label" aria-hidden="true">编辑</span></button>
+      <button class="icon-btn danger dyn-btn" style="--dyn-w: 2.2em" aria-label="删除" @click="emit('remove', card)"><span aria-hidden="true">✕</span><span class="dyn-label" aria-hidden="true">删除</span></button>
     </div>
 
     <CardContextMenu :menu="menu" :items="menuItems" @select="onMenuItem" />
@@ -646,11 +647,28 @@ function onClick() {
   width: 54px;
 }
 .card-actions .icon-btn {
-  width: 24px;
+  width: auto;
+  min-width: 24px;
   height: 24px;
+  padding: 0 5px;
   font-size: 12.5px;
   background: var(--surface-solid);
   border: 1px solid var(--border);
+}
+/* 编辑条是右上角覆盖层，标签展开向左生长覆盖卡面，不推挤网格；
+   1x1 卡太窄（操作区 2x2 排布），标签不展开、只保留图标；
+   编辑模式下操作条盖住状态点，状态 pill 同步抑制 */
+.size-1-1 .card-actions .dyn-label {
+  display: none;
+}
+.nav-card.editing .dyn-status::after {
+  display: none;
+}
+@media (hover: hover) and (min-width: 721px) {
+  .size-1-1 .dyn-status-host:hover .dyn-status::after,
+  .nav-card.size-1-1:hover .dyn-status::after {
+    max-width: 104px;
+  }
 }
 
 :root[data-density='loose'] .card-name {

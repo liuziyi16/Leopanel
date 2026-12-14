@@ -2,7 +2,23 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, ApiError, peekSnapshot } from '../api'
 import { useNetwork } from '../composables/useNetwork'
-import { panelSettings, setPanelSettings, settingsToInput } from '../composables/useSettings'
+import {
+  SEARCH_ENGINES,
+  blurSearchInput,
+  editMode,
+  focusSearchInput,
+  launcherOpen,
+  publishSearchResults,
+  registerSearchHandlers,
+  resetHomeControls,
+  search,
+  searchActiveIndex,
+  searchDropdownDismissed,
+  searchEngine,
+  searching,
+  type HomeSearchResult,
+} from '../composables/useHomeControls'
+import { panelSettings } from '../composables/useSettings'
 import { errorText, toast } from '../composables/useToast'
 import type {
   Card,
@@ -13,9 +29,8 @@ import type {
   DefaultOpenMode,
   Group,
   GroupDisplayMode,
-  SearchEngine,
 } from '../types'
-import { copyText, isImeComposing, normalizeUrl, sessionGet, sessionSet, storageGet, storageSet } from '../utils'
+import { copyText, isImeComposing, normalizeUrl, sessionGet, sessionSet } from '../utils'
 import { widgetApi, type ContainerInfo } from '../widget-api'
 import AlertsBar from './AlertsBar.vue'
 import BookmarkImportModal from './BookmarkImportModal.vue'
@@ -42,7 +57,7 @@ const emit = defineEmits<{
   navigateSettings: []
 }>()
 
-const { effective: networkMode, detected, isManual, setNetworkMode } = useNetwork()
+const { effective: networkMode, setNetworkMode } = useNetwork()
 
 const groups = ref<Group[]>([])
 const cards = ref<Card[]>([])
@@ -58,92 +73,8 @@ const loading = ref(true)
   }
 }
 const loadError = ref('')
-const search = ref('')
-/* Teleport 兜底：顶栏槽位确认存在前先在首页内渲染，搜索栏永不消失；
-   挂载后切到顶栏（槽位在 App 里先于 HomeView 渲染，正常一帧内完成） */
-const topbarReady = ref(false)
-onMounted(() => {
-  topbarReady.value = !!document.getElementById('topbar-search')
-})
-const editMode = ref(false)
-const searchInput = ref<HTMLInputElement | null>(null)
-
-/* ---------- 搜索引擎（站内过滤为默认；选择持久化到设置 + localStorage） ---------- */
-const SEARCH_ENGINE_KEY = 'leopanel-search-engine'
-const searchEngines: { value: SearchEngine; label: string; template?: string }[] = [
-  { value: 'site', label: '站内卡片' },
-  { value: 'baidu', label: '百度', template: 'https://www.baidu.com/s?wd=%s' },
-  { value: 'bing', label: 'Bing', template: 'https://www.bing.com/search?q=%s' },
-  { value: 'google', label: 'Google', template: 'https://www.google.com/search?q=%s' },
-  { value: 'duckduckgo', label: 'DuckDuckGo', template: 'https://duckduckgo.com/?q=%s' },
-  { value: 'custom', label: '自定义' },
-]
-const searchEngine = ref<SearchEngine>(
-  (storageGet(SEARCH_ENGINE_KEY) as SearchEngine) || 'site',
-)
-if (!searchEngines.some((e) => e.value === searchEngine.value)) searchEngine.value = 'site'
-// 服务端设置加载后以服务端为准
-let searchEngineSeq = 0
-let searchEngineQueue: Promise<void> = Promise.resolve()
-let searchEnginePending = 0
-watch(
-  () => panelSettings.value?.searchEngine,
-  (engine) => {
-    // 有即时保存排队/在途时以乐观值为准，旧响应不回写
-    if (searchEnginePending > 0) return
-    if (engine && searchEngines.some((e) => e.value === engine)) {
-      searchEngine.value = engine
-      storageSet(SEARCH_ENGINE_KEY, engine)
-    }
-  },
-  { immediate: true },
-)
-function onSearchEngineChange(engine: SearchEngine) {
-  searchEngine.value = engine
-  storageSet(SEARCH_ENGINE_KEY, engine)
-  if (!panelSettings.value) return
-  if (panelSettings.value.searchEngine === engine && searchEnginePending === 0) return
-  const seq = ++searchEngineSeq
-  searchEnginePending++
-  const run = async () => {
-    try {
-      const settings = panelSettings.value
-      if (!settings) return
-      const updated = await api.putSettings({
-        ...settingsToInput(settings),
-        searchEngine: engine,
-      })
-      if (seq === searchEngineSeq) setPanelSettings(updated)
-      else {
-        // 非最新：只更新 confirmed 基线里的搜索引擎，不触发 watch 回写乐观值
-        panelSettings.value = { ...settings, searchEngine: updated.searchEngine }
-      }
-    } catch {
-      if (seq === searchEngineSeq) {
-        // 回滚到服务端 confirmed 值（form + localStorage）
-        const confirmed = panelSettings.value?.searchEngine ?? 'site'
-        searchEngine.value = confirmed
-        storageSet(SEARCH_ENGINE_KEY, confirmed)
-        toast.error('搜索引擎保存失败，已恢复')
-      }
-    } finally {
-      searchEnginePending--
-    }
-  }
-  searchEngineQueue = searchEngineQueue.then(run, run)
-}
-const searchPlaceholder = computed(() => {
-  const engine = searchEngines.find((e) => e.value === searchEngine.value)
-  if (!engine || engine.value === 'site') return '搜索卡片'
-  if (engine.value === 'custom' && !panelSettings.value?.customSearchUrl)
-    return '自定义引擎未配置'
-  return `用${engine.label}搜索`
-})
-
-/** 站内模式才过滤卡片；网络引擎模式下卡片照常全部显示 */
-const searching = computed(
-  () => searchEngine.value === 'site' && search.value.trim().length > 0,
-)
+/* 搜索词/搜索引擎/编辑模式/启动器开关是 useHomeControls 单例，
+   顶栏（TopBar）与本页共用；本页只管卡片过滤与打开行为。 */
 
 async function load(silent = false) {
   if (!silent) loading.value = true
@@ -235,66 +166,40 @@ const searchResultTotal = computed(() => {
   const q = search.value.trim().toLowerCase()
   return cards.value.filter((c) => cardMatchScore(c, q) > 0).length
 })
-const searchFocused = ref(false)
-const searchDropdownDismissed = ref(false)
-const searchActiveIndex = ref(0)
-const searchDropdownOpen = computed(
-  () => searching.value && searchFocused.value && !searchDropdownDismissed.value,
+/* 下拉 UI 在 TopBar：本页把匹配结果发布到共享状态，
+   点选/回车经注册回调回本页（打开卡片/引擎跳转逻辑不变）。
+   卸载时注销并复位共享状态，切走再回来不残留搜索/编辑模式。 */
+watch(
+  [searchResults, searchResultTotal, networkMode],
+  ([items, total]) => {
+    publishSearchResults(
+      items.map((r) => ({
+        cardId: r.card.id,
+        name: r.card.name,
+        groupName: r.groupName,
+        sub: r.card.note || cardUrl(r.card),
+      })),
+      total,
+    )
+  },
+  { immediate: true },
 )
-watch(search, () => {
-  searchActiveIndex.value = 0
-  searchDropdownDismissed.value = false
-})
-watch(searchEngine, () => {
-  searchDropdownDismissed.value = false
-  searchActiveIndex.value = 0
-})
-/** 高亮片段：按查询词切分，模板里 <mark> 渲染（不用 v-html） */
-function highlightParts(text: string): { text: string; hit: boolean }[] {
-  const q = search.value.trim()
-  if (!q || !text) return [{ text, hit: false }]
-  const lower = text.toLowerCase()
-  const needle = q.toLowerCase()
-  const parts: { text: string; hit: boolean }[] = []
-  let i = 0
-  for (;;) {
-    const idx = lower.indexOf(needle, i)
-    if (idx < 0) break
-    if (idx > i) parts.push({ text: text.slice(i, idx), hit: false })
-    parts.push({ text: text.slice(idx, idx + needle.length), hit: true })
-    i = idx + needle.length
-  }
-  if (i < text.length) parts.push({ text: text.slice(i), hit: false })
-  return parts.length ? parts : [{ text, hit: false }]
+function pickPublishedResult(item: HomeSearchResult) {
+  const card = cards.value.find((c) => c.id === item.cardId)
+  if (card) openCard(card)
 }
+const unregisterSearchHandlers = registerSearchHandlers({
+  pick: pickPublishedResult,
+  enter: onSearchEnter,
+})
+onUnmounted(() => {
+  unregisterSearchHandlers()
+  resetHomeControls()
+})
 function pickSearchResult(result: SearchResult) {
   searchDropdownDismissed.value = true
-  searchInput.value?.blur()
+  blurSearchInput()
   openCard(result.card)
-}
-function onSearchKeydown(e: KeyboardEvent) {
-  if (isImeComposing(e)) return
-  if (e.key === 'Enter') {
-    e.preventDefault()
-    onSearchEnter(e)
-    return
-  }
-  if (!searchDropdownOpen.value) return
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-    e.preventDefault()
-    const n = searchResults.value.length
-    if (!n) return
-    const delta = e.key === 'ArrowDown' ? 1 : -1
-    searchActiveIndex.value = (searchActiveIndex.value + delta + n) % n
-    document
-      .getElementById(`leo-search-opt-${searchActiveIndex.value}`)
-      ?.scrollIntoView({ block: 'nearest' })
-  } else if (e.key === 'Escape') {
-    // 先只关下拉（保留查询与页面过滤），再按 Esc 走全局清空
-    e.preventDefault()
-    e.stopPropagation()
-    searchDropdownDismissed.value = true
-  }
 }
 
 function cardUrl(card: Card): string {
@@ -510,7 +415,7 @@ function onSearchEnter(e?: KeyboardEvent) {
   const q = search.value.trim()
   if (!q) return
   if (searchEngine.value !== 'site') {
-    const engine = searchEngines.find((e) => e.value === searchEngine.value)
+    const engine = SEARCH_ENGINES.find((e) => e.value === searchEngine.value)
     const template =
       engine?.value === 'custom' ? panelSettings.value?.customSearchUrl : engine?.template
     if (!template || !template.includes('%s')) {
@@ -533,7 +438,6 @@ function onSearchEnter(e?: KeyboardEvent) {
 }
 
 /* ---------- Ctrl/Cmd+K 快速启动器 ---------- */
-const launcherOpen = ref(false)
 const importantDatesOpen = ref(false)
 const launcherActions = computed<LauncherAction[]>(() => [
   { key: 'new-card', label: '新建卡片', keywords: 'add card 添加' },
@@ -639,13 +543,12 @@ function onGlobalKeydown(e: KeyboardEvent) {
   } else if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
     if (isTypingTarget(e) || modalOpen()) return
     e.preventDefault()
-    searchInput.value?.focus()
-    searchInput.value?.select()
+    focusSearchInput()
   } else if (e.key === 'Escape') {
     if (modalOpen()) return // 弹窗/小窗口自己关
     if (search.value) {
       search.value = ''
-      searchInput.value?.blur()
+      blurSearchInput()
     }
   }
 }
@@ -1004,155 +907,6 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
 
     <AlertsBar @navigate="emit('navigateConsole', $event)" />
 
-    <!-- 搜索/内外网/编辑 Teleport 到 App 顶栏（页签在顶栏右侧）；槽位未就绪时内联兜底 -->
-    <Teleport to="#topbar-search" :disabled="!topbarReady">
-      <div class="search-box">
-        <select
-          class="search-engine"
-          aria-label="搜索引擎"
-          title="搜索引擎（站内卡片为默认）"
-          :value="searchEngine"
-          @change="onSearchEngineChange(($event.target as HTMLSelectElement).value as SearchEngine)"
-        >
-          <option v-for="e in searchEngines" :key="e.value" :value="e.value">
-            {{ e.label }}
-          </option>
-        </select>
-        <div class="search-input-wrap">
-          <input
-            ref="searchInput"
-            v-model="search"
-            role="combobox"
-            aria-autocomplete="list"
-            :aria-expanded="searchDropdownOpen"
-            aria-controls="leo-search-results"
-            :aria-activedescendant="
-              searchDropdownOpen && searchResults.length
-                ? `leo-search-opt-${searchActiveIndex}`
-                : undefined
-            "
-            :placeholder="searchPlaceholder"
-            title="快捷键：/ 聚焦搜索，Ctrl/⌘+K 快速打开，Esc 关闭下拉/清空"
-            @keydown="onSearchKeydown"
-            @focus="searchFocused = true"
-            @blur="searchFocused = false"
-          />
-          <button
-            v-if="search"
-            class="icon-btn search-clear"
-            aria-label="清空搜索"
-            title="清空搜索"
-            @mousedown.prevent
-            @click="search = ''"
-          >
-            ✕
-          </button>
-          <div
-            v-if="searchDropdownOpen"
-            id="leo-search-results"
-            class="search-dropdown glass"
-            role="listbox"
-            aria-label="卡片搜索结果"
-          >
-            <p v-if="!searchResults.length" class="search-empty faint">
-              没有匹配「{{ search.trim() }}」的卡片
-            </p>
-            <template v-else>
-              <button
-                v-for="(r, i) in searchResults"
-                :id="`leo-search-opt-${i}`"
-                :key="r.card.id"
-                class="search-result"
-                :class="{ active: i === searchActiveIndex }"
-                role="option"
-                :aria-selected="i === searchActiveIndex"
-                @mousedown.prevent
-                @mouseenter="searchActiveIndex = i"
-                @click="pickSearchResult(r)"
-              >
-                <span class="search-result-main">
-                  <span class="search-result-name">
-                    <template v-for="(part, pi) in highlightParts(r.card.name)" :key="pi">
-                      <mark v-if="part.hit">{{ part.text }}</mark>
-                      <template v-else>{{ part.text }}</template>
-                    </template>
-                  </span>
-                  <span v-if="r.groupName" class="chip search-result-group">
-                    <template v-for="(part, pi) in highlightParts(r.groupName)" :key="pi">
-                      <mark v-if="part.hit">{{ part.text }}</mark>
-                      <template v-else>{{ part.text }}</template>
-                    </template>
-                  </span>
-                </span>
-                <span
-                  v-if="r.card.note || cardUrl(r.card)"
-                  class="search-result-sub faint small"
-                >
-                  <template
-                    v-for="(part, pi) in highlightParts(r.card.note || cardUrl(r.card))"
-                    :key="pi"
-                  >
-                    <mark v-if="part.hit">{{ part.text }}</mark>
-                    <template v-else>{{ part.text }}</template>
-                  </template>
-                </span>
-              </button>
-              <p v-if="searchResultTotal > searchResults.length" class="search-more faint small">
-                共 {{ searchResultTotal }} 张匹配，下方卡片已过滤显示全部
-              </p>
-            </template>
-          </div>
-        </div>
-      </div>
-        <div class="segmented network-segmented" role="group" aria-label="网络模式">
-          <button
-            :class="{ active: networkMode === 'lan' }"
-            title="内网地址"
-            aria-label="内网地址"
-            @click="setNetworkMode('lan')"
-          >
-            内
-          </button>
-          <button
-            :class="{ active: networkMode === 'wan' }"
-            title="外网地址"
-            aria-label="外网地址"
-            @click="setNetworkMode('wan')"
-          >
-            外
-          </button>
-        </div>
-        <button
-          v-if="isManual"
-          class="btn btn-ghost btn-sm topbar-single-btn"
-          :title="`跟随自动（当前手动选择，自动检测为${detected === 'wan' ? '外网' : '内网'}）`"
-          aria-label="跟随自动检测网络"
-          @click="setNetworkMode(null)"
-        >
-          自
-        </button>
-    </Teleport>
-    <Teleport to="#topbar-actions" :disabled="!topbarReady">
-      <div class="toolbar-right">
-        <button
-          class="btn topbar-single-btn"
-          title="快速打开（Ctrl/⌘+K）"
-          aria-label="快速打开"
-          @click="launcherOpen = true"
-        >
-          快
-        </button>
-        <button
-          class="btn topbar-single-btn"
-          :class="{ 'btn-primary': editMode }"
-          :title="editMode ? '完成编辑' : '编辑模式'"
-          :aria-label="editMode ? '完成编辑' : '编辑模式'"
-          @click="editMode = !editMode"
-        >
-          {{ editMode ? '完' : '编' }}
-        </button>
-      </div>
-    </Teleport>
     <p v-if="editMode" class="edit-hint faint small">
       编辑模式：拖拽卡片排序（可跨组），拖分组标题旁的 ⠿ 排分组；触屏可用卡片/分组上的 ↑↓ 按钮排序；点击卡片编辑；分组标题旁 ☰/▦ 切换紧凑书签/普通卡片，页面底部可 Docker 一键建卡 / 导入浏览器书签。
     </p>
@@ -1463,140 +1217,6 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
   gap: var(--density-widget-gap);
   margin-top: 6px;
 }
-/* 顶栏控件（Teleport 到 App 顶栏）：搜索缩短，内外网/快速打开/编辑单字按钮 */
-.search-box {
-  flex: 0 1 340px;
-  min-width: 0;
-  width: 100%;
-  max-width: 340px; margin-right: 8px;
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-.search-engine {
-  flex: none;
-  height: 36px;
-  width: 92px;
-  max-width: 92px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  backdrop-filter: blur(12px);
-  color: var(--text-2);
-  font-size: 12.5px;
-  padding: 0 6px;
-  margin-right: 6px;
-}
-.search-input-wrap {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-}
-.search-box input {
-  width: 100%;
-  min-width: 0;
-  padding-left: 14px;
-  padding-right: 30px;
-  border-radius: 999px;
-  background: var(--surface);
-  backdrop-filter: blur(12px);
-  height: 36px;
-}
-.search-clear {
-  position: absolute;
-  right: 4px;
-  top: 50%;
-  transform: translateY(-50%);
-}
-.search-dropdown {
-  position: absolute;
-  top: calc(100% + 8px);
-  left: 0;
-  right: 0;
-  min-width: min(320px, 86vw);
-  max-height: min(420px, 62vh);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  z-index: 80;
-  padding: 6px;
-  border-radius: 16px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  backdrop-filter: blur(18px) saturate(1.4);
-  -webkit-backdrop-filter: blur(18px) saturate(1.4);
-  box-shadow: var(--shadow);
-}
-.search-result {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 1px;
-  width: 100%;
-  min-height: 44px;
-  padding: 7px 10px;
-  border: none;
-  border-radius: 11px;
-  background: transparent;
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-}
-.search-result.active {
-  background: var(--chip-bg);
-}
-.search-result-main {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.search-result-name {
-  font-size: 14px;
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.search-result-group {
-  flex: none;
-  max-width: 45%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.search-result-sub {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.search-dropdown mark {
-  background: rgba(245, 158, 11, 0.38);
-  color: inherit;
-  border-radius: 3px;
-  padding: 0 1px;
-}
-.search-empty,
-.search-more {
-  margin: 0;
-  padding: 10px;
-}
-.toolbar-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.network-segmented button {
-  width: 36px;
-  height: 32px;
-  padding: 0;
-  font-size: 13.5px;
-}
-.topbar-single-btn {
-  width: 38px;
-  height: 36px;
-  padding: 0;
-  font-size: 14px;
-  flex: none;
-}
 .hide-title-toggle {
   display: inline-flex;
   align-items: center;
@@ -1685,48 +1305,6 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
   /* 天气逐小时横滚条：横滑不带动整页（组件本体不在本次范围，用 :deep 约束） */
   .hero :deep(.hour-strip) {
     overscroll-behavior-x: contain;
-  }
-  /* 顶栏次行整行搜索；首行单字按钮触控 ≥40px */
-  .search-box {
-    flex: 1 1 auto;
-    max-width: none;
-  }
-  .search-box input {
-    height: 44px;
-    font-size: 16px; /* 防 iOS 聚焦自动缩放 */
-    padding-right: 50px;
-  }
-  .search-engine {
-    height: 44px;
-    width: 92px;
-    max-width: 92px;
-    padding: 0 4px;
-    margin-right: 6px;
-    font-size: 16px;
-  }
-  .search-clear {
-    width: 40px;
-    height: 40px;
-  }
-  .search-dropdown {
-    min-width: 0;
-    max-height: 56vh;
-  }
-  .search-result {
-    min-height: 48px;
-  }
-  .toolbar-right {
-    gap: 6px;
-  }
-  .network-segmented button {
-    width: 40px;
-    height: 40px;
-    font-size: 14.5px;
-  }
-  .topbar-single-btn {
-    width: 40px;
-    height: 44px;
-    font-size: 14.5px;
   }
   .autobind-banner span {
     flex-basis: 100%;

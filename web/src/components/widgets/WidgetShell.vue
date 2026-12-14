@@ -22,12 +22,12 @@ const emit = defineEmits<{ refresh: [] }>()
       <span class="widget-title">{{ title }}</span>
       <span v-if="loading" class="spinner" aria-label="加载中" />
       <button
-        class="icon-btn refresh-btn"
+        class="icon-btn refresh-btn dyn-btn"
+        style="--dyn-w: 2.2em"
         aria-label="刷新"
-        title="刷新"
         @click.stop="emit('refresh')"
       >
-        ↻
+        <span aria-hidden="true">↻</span><span class="dyn-label" aria-hidden="true">刷新</span>
       </button>
     </div>
     <div class="widget-body">
@@ -80,7 +80,10 @@ const emit = defineEmits<{ refresh: [] }>()
   background: var(--red);
 }
 .refresh-btn {
-  width: 24px;
+  /* 宽度随「刷新」标签展开生长，借标题弹性空间；移动端下方定回 40px */
+  width: auto;
+  min-width: 24px;
+  padding: 0 5px;
   height: 24px;
   font-size: 13px;
   color: var(--text-3);

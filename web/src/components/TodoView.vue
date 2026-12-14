@@ -586,14 +586,15 @@ const smartItems = computed(() => [
           </button>
           <span class="nav-actions">
             <button
-              class="icon-btn"
-              title="重命名 / 改颜色"
+              class="icon-btn dyn-btn"
+              style="--dyn-w: 3.2em"
+              aria-label="重命名 / 改颜色"
               @click="listEditor = { id: list.id, name: list.name, color: list.color }"
             >
-              ✎
+              <span aria-hidden="true">✎</span><span class="dyn-label" aria-hidden="true">重命名</span>
             </button>
-            <button class="icon-btn danger" title="删除清单" @click="pendingDeleteList = list">
-              ✕
+            <button class="icon-btn danger dyn-btn" style="--dyn-w: 2.2em" aria-label="删除清单" @click="pendingDeleteList = list">
+              <span aria-hidden="true">✕</span><span class="dyn-label" aria-hidden="true">删除</span>
             </button>
           </span>
         </div>
@@ -695,7 +696,7 @@ const smartItems = computed(() => [
             <li
               v-for="row in section.rows"
               :key="row.todo.id"
-              class="todo-row glass"
+              class="todo-row glass dyn-host"
               :class="{
                 done: !!row.todo.doneAt,
                 selected: selectedId === row.todo.id,
@@ -730,7 +731,7 @@ const smartItems = computed(() => [
                 <span v-if="row.todo.doneAt" aria-hidden="true">✓</span>
               </button>
               <div class="row-body">
-                <span class="row-title">{{ row.todo.title }}</span>
+                <span class="row-title dyn-wrap">{{ row.todo.title }}</span>
                 <span class="row-meta">
                   <span
                     v-if="row.todo.dueAt"
@@ -806,8 +807,8 @@ const smartItems = computed(() => [
         >
           {{ detail.important ? '★' : '☆' }}
         </button>
-        <button class="icon-btn" aria-label="关闭详情" @click="detail = null; selectedId = null">
-          ✕
+        <button class="icon-btn dyn-btn detail-close" style="--dyn-w: 2.2em" aria-label="关闭详情" @click="detail = null; selectedId = null">
+          <span aria-hidden="true">✕</span><span class="dyn-label" aria-hidden="true">关闭</span>
         </button>
       </div>
 
@@ -888,7 +889,7 @@ const smartItems = computed(() => [
         <ul class="todo-rows compact">
           <template v-for="row in detailRows" :key="row.todo.id">
             <li
-              class="todo-row"
+              class="todo-row dyn-host"
               :class="{
                 done: !!row.todo.doneAt,
                 dragging: dragId === row.todo.id,
@@ -912,7 +913,7 @@ const smartItems = computed(() => [
                 <span v-if="row.todo.doneAt" aria-hidden="true">✓</span>
               </button>
               <div class="row-body">
-                <span class="row-title">{{ row.todo.title }}</span>
+                <span class="row-title dyn-wrap">{{ row.todo.title }}</span>
                 <span v-if="row.todo.dueAt" class="row-meta">
                   <span class="meta" :class="{ overdue: isOverdue(row.todo) }">
                     ◷ {{ fmtDue(row.todo.dueAt) }}
@@ -1064,11 +1065,35 @@ const smartItems = computed(() => [
   display: none;
   flex: none;
 }
-.nav-item-wrap:hover .nav-actions {
+/* 键盘聚焦时同样露出操作钮（原仅 hover，display:none 的按钮键盘够不着） */
+.nav-item-wrap:hover .nav-actions,
+.nav-item-wrap:focus-within .nav-actions {
   display: inline-flex;
 }
-.nav-item-wrap:hover .nav-count {
+.nav-item-wrap:hover .nav-count,
+.nav-item-wrap:focus-within .nav-count {
   display: none;
+}
+/* 动态展开：左导航定宽 216px，标签展开借清单名弹性空间；
+   <=980px 导航改横向换行排布，展开会推挤相邻项，该宽度下抑制标签 */
+.nav-actions .dyn-btn,
+.detail-close {
+  width: auto;
+  min-width: 28px;
+  padding: 0 6px;
+}
+@media (max-width: 980px) {
+  .nav-actions .dyn-label,
+  .detail-close .dyn-label {
+    display: none;
+  }
+}
+@media (max-width: 720px) {
+  .nav-actions .dyn-btn,
+  .detail-close {
+    min-width: 40px;
+    height: 40px;
+  }
 }
 .list-dot {
   display: inline-block;

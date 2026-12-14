@@ -1202,7 +1202,7 @@ const themes: { value: ThemeMode; label: string }[] = [
 
         <div v-if="servicesLoading" class="empty-state"><span class="spinner" /> 加载中…</div>
         <div v-else-if="integrations.length" class="service-list">
-          <div v-for="(item, idx) in integrations" :key="item.id" class="service-row">
+          <div v-for="(item, idx) in integrations" :key="item.id" class="service-row dyn-host">
             <div class="service-main">
               <div class="service-name-line">
                 <span class="service-name">{{ item.name }}</span>
@@ -1212,8 +1212,8 @@ const themes: { value: ThemeMode; label: string }[] = [
                 </span>
                 <span class="faint small">{{ item.hasAuth ? '凭据已设置' : '未设置凭据' }}</span>
               </div>
-              <div class="service-url mono faint small" :title="item.url">{{ item.url }}</div>
-              <div v-if="item.lastError" class="service-error" :title="item.lastError">
+              <div class="service-url mono faint small dyn-wrap">{{ item.url }}</div>
+              <div v-if="item.lastError" class="service-error dyn-wrap">
                 {{ item.lastError }}
               </div>
               <div v-else-if="item.lastOkAt" class="faint small">
@@ -1222,20 +1222,22 @@ const themes: { value: ThemeMode; label: string }[] = [
             </div>
             <div class="service-actions">
               <button
-                class="icon-btn"
-                title="上移"
+                class="icon-btn dyn-btn"
+                style="--dyn-w: 2.2em"
+                aria-label="上移"
                 :disabled="idx === 0"
                 @click="moveService(item, -1)"
               >
-                ↑
+                <span aria-hidden="true">↑</span><span class="dyn-label" aria-hidden="true">上移</span>
               </button>
               <button
-                class="icon-btn"
-                title="下移"
+                class="icon-btn dyn-btn"
+                style="--dyn-w: 2.2em"
+                aria-label="下移"
                 :disabled="idx === integrations.length - 1"
                 @click="moveService(item, 1)"
               >
-                ↓
+                <span aria-hidden="true">↓</span><span class="dyn-label" aria-hidden="true">下移</span>
               </button>
               <button
                 class="switch"
@@ -2115,6 +2117,12 @@ kbd {
 .service-actions .icon-btn:disabled {
   opacity: 0.3;
   cursor: not-allowed;
+}
+/* 动态展开：标签借服务信息弹性空间；移动端下方规则定回 40px */
+.service-actions .dyn-btn {
+  width: auto;
+  min-width: 28px;
+  padding: 0 6px;
 }
 .entities-label {
   display: block;
