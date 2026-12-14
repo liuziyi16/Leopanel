@@ -79,7 +79,7 @@ onMounted(() => {
   load()
   timer = window.setInterval(() => {
     if (!document.hidden) load()
-  }, 5 * 1000)
+  }, 3 * 1000)
 })
 onUnmounted(stopPolling)
 

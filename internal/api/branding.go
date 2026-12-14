@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"html"
 	"net/http"
 	"net/url"
 	"os"
@@ -123,6 +124,11 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		{"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
 		{"src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
 		{"src": "/icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"},
+	}
+	if icon != "" && !logoIsImage(icon, style) {
+		icons = append([]map[string]any{
+			{"src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"},
+		}, icons...)
 	}
 	if logoIsImage(icon, style) {
 		src := icon
@@ -249,4 +255,44 @@ func (s *Server) handleBrandingLogo(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
+}
+
+// defaultFaviconSVG is the built-in paw, same geometry as
+// web/public/favicon.svg (kept in sync manually).
+const defaultFaviconSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f59e0b"/><stop offset="1" stop-color="#ea580c"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="url(#g)"/><ellipse cx="32" cy="40" rx="11" ry="9" fill="#fff"/><circle cx="16" cy="28" r="5.5" fill="#fff"/><circle cx="27" cy="21" r="5.5" fill="#fff"/><circle cx="39" cy="21" r="5.5" fill="#fff"/><circle cx="49" cy="28" r="5.5" fill="#fff"/></svg>`
+
+// handleFavicon serves /favicon.svg dynamically so the browser tab
+// icon always matches the configured site logo: emoji/text logo ->
+// that glyph as SVG, image logo -> the logo itself, none -> paw.
+// (Previously the tab icon was only swapped by JS after load, and
+// browsers that had cached /favicon.ico or ignored the data-URI
+// swap kept showing the paw/globe instead of e.g. a custom emoji.)
+func (s *Server) handleFavicon(w http.ResponseWriter, r *http.Request) {
+	icon, style := s.siteLogo()
+	if logoIsImage(icon, style) {
+		s.handleBrandingLogo(w, r)
+		return
+	}
+	body := defaultFaviconSVG
+	if icon != "" {
+		text := []rune(icon)
+		if len(text) > 4 {
+			text = text[:4]
+		}
+		body = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><text x="32" y="47" font-size="44" text-anchor="middle">` +
+			html.EscapeString(string(text)) + `</text></svg>`
+	}
+	sum := sha256.Sum256([]byte(body))
+	etag := `"` + hex.EncodeToString(sum[:]) + `"`
+	w.Header().Set("Content-Type", "image/svg+xml")
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Cache-Control", "public, no-cache")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(body))
 }

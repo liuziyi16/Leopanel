@@ -62,12 +62,12 @@ func finishServiceFlight(key string, flight chan struct{}) {
 
 // downloaderStatusCache is shorter-lived: speeds on downloader cards
 // go stale fast, and qB/Transmission status calls are cheap.
-var downloaderStatusCache = services.NewCache[services.Result](10 * time.Second)
+var downloaderStatusCache = services.NewCache[services.Result](2 * time.Second)
 
-// downloaderDetailCache: the detail drawer polls while open; 5s of
+// downloaderDetailCache: the detail drawer polls while open; 2s of
 // server cache keeps that from becoming a qB login+list per poll
 // (the qB session itself is also cached in the services package).
-var downloaderDetailCache = services.NewCache[services.DownloaderDetail](5 * time.Second)
+var downloaderDetailCache = services.NewCache[services.DownloaderDetail](2 * time.Second)
 
 func clearStatusCaches() {
 	statusCache.Clear()

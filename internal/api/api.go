@@ -96,6 +96,7 @@ func (s *Server) Handler() http.Handler {
 	// Site branding is public (title/logo are not secrets): the PWA
 	// manifest and the configured logo image must load pre-login.
 	mux.HandleFunc("GET /manifest.webmanifest", s.handleManifest)
+	mux.HandleFunc("GET /favicon.svg", s.handleFavicon)
 	mux.HandleFunc("GET /api/branding/logo", s.handleBrandingLogo)
 
 	mux.Handle("GET /api/network", s.requireAuth(s.handleNetwork))

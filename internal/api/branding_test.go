@@ -200,3 +200,34 @@ func doReqList(t *testing.T, url string, headers map[string]string) (int, []map[
 	json.NewDecoder(resp.Body).Decode(&out)
 	return resp.StatusCode, out
 }
+
+// TestFaviconMatchesSiteLogo: /favicon.svg is dynamic — paw by
+// default, the custom emoji when a text logo is configured.
+func TestFaviconMatchesSiteLogo(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	srv := New(st, nil, "/nonexistent/docker.sock")
+	h := srv.Handler()
+	get := func() (int, string, string) {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", "/favicon.svg", nil))
+		return rec.Code, rec.Header().Get("Content-Type"), rec.Body.String()
+	}
+	code, ct, body := get()
+	if code != 200 || ct != "image/svg+xml" || !strings.Contains(body, "linearGradient") {
+		t.Fatalf("default favicon: %d %s %s", code, ct, body)
+	}
+	if err := st.SetSetting(setSiteLogo, "🐬"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetSetting(setSiteLogoStyle, "text"); err != nil {
+		t.Fatal(err)
+	}
+	code, ct, body = get()
+	if code != 200 || ct != "image/svg+xml" || !strings.Contains(body, "🐬") {
+		t.Fatalf("emoji favicon: %d %s %s", code, ct, body)
+	}
+}

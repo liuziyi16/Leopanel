@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 首页「服务」玻璃卡区：HA / Emby 状态四格；qBittorrent / Transmission 下载器卡
 // （2×2 指标格 + 速度 sparkline，点击打开详情弹窗，↗ 打开 WebUI）。
-// 轮询：有下载器卡时 10s，否则 30s；页签隐藏跳过。无集成时整区隐藏。
+// 轮询：有下载器卡时 3s（速率实时显示，后端下载器缓存 2s），否则 30s；页签隐藏跳过。
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
   formatBytes,
@@ -179,6 +179,14 @@ function barLabel(card: ServiceStatusCard, d: DayEnergy, i: number): string {
   if (d.today) return '今天'
   return date.getDate() === 1 || date.getDate() % 5 === 0 ? `${date.getDate()}` : ''
 }
+/* 柱悬停/点按提示：7 天与 30 天都显示日期+数值（原生 title 太慢且触屏没有） */
+const activeBar = ref<Record<number, string>>({})
+function setActiveBar(card: ServiceStatusCard, date: string | null) {
+  activeBar.value = { ...activeBar.value, [card.id]: date ?? '' }
+}
+function toggleActiveBar(card: ServiceStatusCard, date: string) {
+  setActiveBar(card, activeBar.value[card.id] === date ? null : date)
+}
 function barTitle(d: DayEnergy): string {
   return d.kwh === null ? `${d.date} 无数据` : `${d.date} 用电 ${formatKwh(d.kwh)} kWh`
 }
@@ -254,7 +262,7 @@ function schedule() {
     if (disposed) return
     if (!document.hidden) await load()
     if (!disposed) schedule()
-  }, hasDownloader.value ? 10 * 1000 : 30 * 1000)
+  }, hasDownloader.value ? 3 * 1000 : 30 * 1000)
 }
 
 function onVisibility() {
@@ -263,7 +271,7 @@ function onVisibility() {
 
 onMounted(async () => {
   document.addEventListener('visibilitychange', onVisibility)
-  await load() // 先拉一次再定轮询间隔（有下载器卡 10s / 否则 30s）
+  await load() // 先拉一次再定轮询间隔（有下载器卡 3s / 否则 30s）
   if (!disposed) schedule()
 })
 onUnmounted(() => {
@@ -330,7 +338,7 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
         v-for="card in cards"
         :key="`${card.id}-${card.extra?.chunk ?? 0}`"
         class="service-card glass"
-        :class="{ offline: !card.online, clickable: isClickable(card) }"
+        :class="[{ offline: !card.online, clickable: isClickable(card) }, `type-${card.type}`]"
         :tabindex="isClickable(card) ? 0 : undefined"
         :title="
           isDownloaderType(card.type)
@@ -517,8 +525,23 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
                   v-for="(d, i) in dailyBars(card)"
                   :key="d.date"
                   class="daily-col"
-                  :title="barTitle(d)"
+                  :class="{ active: activeBar[card.id] === d.date }"
+                  tabindex="0"
+                  role="button"
+                  :aria-label="barTitle(d)"
+                  @mouseenter="setActiveBar(card, d.date)"
+                  @mouseleave="setActiveBar(card, null)"
+                  @focus="setActiveBar(card, d.date)"
+                  @blur="setActiveBar(card, null)"
+                  @click.stop="toggleActiveBar(card, d.date)"
                 >
+                  <span
+                    v-if="activeBar[card.id] === d.date"
+                    class="daily-tip"
+                    :class="{ 'tip-left': i < 2, 'tip-right': i >= dailyBars(card).length - 2 }"
+                  >
+                    {{ barTitle(d) }}
+                  </span>
                   <span v-if="dailyDaysOf(card) === 7" class="daily-value">
                     {{ d.kwh === null ? '—' : formatKwh(d.kwh) }}
                   </span>
@@ -880,6 +903,14 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
   background: #52b54b;
   transition: width 0.4s ease;
 }
+.type-emby .stats {
+  flex: 1;
+  align-content: center;
+  row-gap: 14px;
+}
+.type-emby .stat-value {
+  font-size: 19px;
+}
 .energy,
 .latest {
   flex: 1;
@@ -889,6 +920,9 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
   margin-top: 10px;
   padding-top: 10px;
   border-top: 1px solid var(--border);
+}
+.type-emby .latest {
+  flex: none;
 }
 .energy-head {
   display: flex;
@@ -1016,6 +1050,7 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
   gap: 4px;
   flex: 1;
   min-height: 96px;
+  margin-top: 14px; /* 给悬停提示留出上浮空间，不被卡片裁掉 */
 }
 .daily-col {
   flex: 1 1 0;
@@ -1024,6 +1059,39 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
   flex-direction: column;
   align-items: center;
   gap: 3px;
+  position: relative;
+  cursor: pointer;
+  outline: none;
+}
+.daily-col.active .daily-bar {
+  background: #03a9f4;
+}
+.daily-tip {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: var(--surface-solid);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.daily-tip.tip-left {
+  left: 0;
+  transform: none;
+}
+.daily-tip.tip-right {
+  left: auto;
+  right: 0;
+  transform: none;
 }
 .daily-value {
   font-size: 11px;
@@ -1081,16 +1149,15 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
   }
 }
 .latest-strip {
-  flex: 1;
   display: flex;
-  align-items: stretch;
+  align-items: flex-start;
   gap: 10px;
   overflow-x: auto;
   padding-bottom: 4px;
 }
 .latest-card {
   flex: none;
-  width: 68px;
+  width: 72px;
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -1103,8 +1170,9 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
 }
 .latest-poster {
   display: block;
-  flex: 1;
-  min-height: 102px; /* 68px 宽 × 3/2 起步，等高拉伸时海报长高裁切填充（不用 aspect-ratio 免得锁死高度） */
+  /* 海报固定 2:3 不再被等高拉长；多余高度由上方四格区弹性吃掉（见 .type-emby .stats） */
+  aspect-ratio: 2 / 3;
+  width: 100%;
   border-radius: 8px;
   overflow: hidden;
   background: var(--chip-bg);

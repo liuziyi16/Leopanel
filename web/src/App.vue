@@ -97,6 +97,10 @@ const navItems: { value: View; label: string; short: string }[] = [
           <Logo :size="28" />
           <span>{{ siteBranding.title }}</span>
         </button>
+        <!-- 首页控件（搜索/内外网/编辑）由 HomeView Teleport 进顶栏，与页签同一行；
+             非首页时 HomeView 卸载，槽位自动为空 -->
+        <div id="topbar-search" class="topbar-slot topbar-search-slot"></div>
+        <div id="topbar-actions" class="topbar-slot topbar-actions-slot"></div>
         <nav class="main-nav" aria-label="主导航">
           <button
             v-for="item in navItems"
@@ -110,10 +114,6 @@ const navItems: { value: View; label: string; short: string }[] = [
             {{ item.short }}
           </button>
         </nav>
-        <!-- 首页控件（搜索/内外网/编辑）由 HomeView Teleport 进顶栏，与页签同一行；
-             非首页时 HomeView 卸载，槽位自动为空 -->
-        <div id="topbar-search" class="topbar-slot topbar-search-slot"></div>
-        <div id="topbar-actions" class="topbar-slot topbar-actions-slot"></div>
       </div>
     </header>
 
@@ -175,13 +175,11 @@ const navItems: { value: View; label: string; short: string }[] = [
 }
 .topbar-search-slot {
   flex: 1 1 auto;
-  justify-content: flex-end;
+  justify-content: flex-start;
+  min-width: 180px;
 }
 .topbar-actions-slot {
   flex: none;
-}
-.topbar-slot:empty {
-  display: none;
 }
 .brand {
   display: inline-flex;
@@ -203,6 +201,7 @@ const navItems: { value: View; label: string; short: string }[] = [
 }
 .main-nav {
   flex: none;
+  margin-left: auto;
 }
 .main-nav button {
   border: none;
@@ -261,15 +260,17 @@ const navItems: { value: View; label: string; short: string }[] = [
     height: 40px;
     font-size: 15px;
   }
-  .topbar-actions-slot {
+  .main-nav {
     margin-left: auto;
+    order: 2;
+  }
+  .brand { order: 1; }
+  .topbar-actions-slot {
+    order: 3;
   }
   .topbar-search-slot {
     order: 10;
     flex: 1 1 100%;
-  }
-  .topbar-search-slot:empty {
-    display: none;
   }
 }
 </style>

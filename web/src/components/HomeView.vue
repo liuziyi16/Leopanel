@@ -59,6 +59,12 @@ const loading = ref(true)
 }
 const loadError = ref('')
 const search = ref('')
+/* Teleport 兜底：顶栏槽位确认存在前先在首页内渲染，搜索栏永不消失；
+   挂载后切到顶栏（槽位在 App 里先于 HomeView 渲染，正常一帧内完成） */
+const topbarReady = ref(false)
+onMounted(() => {
+  topbarReady.value = !!document.getElementById('topbar-search')
+})
 const editMode = ref(false)
 const searchInput = ref<HTMLInputElement | null>(null)
 
@@ -998,8 +1004,8 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
 
     <AlertsBar @navigate="emit('navigateConsole', $event)" />
 
-    <!-- 搜索/内外网/编辑 Teleport 到 App 顶栏，与单字页签同一行（手机搜索整行次行） -->
-    <Teleport to="#topbar-search">
+    <!-- 搜索/内外网/编辑 Teleport 到 App 顶栏（页签在顶栏右侧）；槽位未就绪时内联兜底 -->
+    <Teleport to="#topbar-search" :disabled="!topbarReady">
       <div class="search-box">
         <select
           class="search-engine"
@@ -1126,7 +1132,7 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
           自
         </button>
     </Teleport>
-    <Teleport to="#topbar-actions">
+    <Teleport to="#topbar-actions" :disabled="!topbarReady">
       <div class="toolbar-right">
         <button
           class="btn topbar-single-btn"
