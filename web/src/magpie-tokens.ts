@@ -36,25 +36,28 @@ export interface TokenTotals {
 }
 
 /**
- * 中文计量：不足一万显示原数；以上按量级选 万/百万/千万/亿/十亿/百亿/千亿/万亿
- * （1 billion = 十亿），保留一位小数（.0 省略，如 3200万、1.2十亿）。
+ * 中文计量：只用常用汉字单位 万 / 亿 / 千亿 三档（Jackie 2026-12-14，
+ * 不用百万/千万/十亿/百亿/万亿）。不足一万显示原数；一万至一亿用万
+ * （如 3200万、9999.9万），一亿至千亿用亿（如 19.8亿、999.9亿），
+ * 千亿以上用千亿（如 1.98千亿量级显示 2千亿、1万亿显示 10千亿）。
+ * 保留一位小数（.0 省略）；进位边界自动升档（如 9999.96万 → 1亿）。
  */
 export function formatTokensCn(n: number): string {
   if (!Number.isFinite(n)) return '—'
   const abs = Math.abs(n)
-  const scaled = (v: number, unit: string) => {
-    const text = v.toFixed(1).replace(/\.0$/, '')
-    return `${text}${unit}`
+  if (abs < 1e4) return Math.round(n).toLocaleString('zh-CN')
+  const tiers: [number, string][] = [
+    [1e4, '万'],
+    [1e8, '亿'],
+    [1e11, '千亿'],
+  ]
+  let i = abs >= 1e11 ? 2 : abs >= 1e8 ? 1 : 0
+  // 一位小数进位后跨档（如 9999.96万→10000万、999.96亿→1000亿）则升档
+  while (i < 2 && Math.abs(Number((n / tiers[i][0]).toFixed(1))) >= tiers[i + 1][0] / tiers[i][0]) {
+    i++
   }
-  if (abs >= 1e12) return scaled(n / 1e12, '万亿')
-  if (abs >= 1e11) return scaled(n / 1e11, '千亿')
-  if (abs >= 1e10) return scaled(n / 1e10, '百亿')
-  if (abs >= 1e9) return scaled(n / 1e9, '十亿')
-  if (abs >= 1e8) return scaled(n / 1e8, '亿')
-  if (abs >= 1e7) return scaled(n / 1e7, '千万')
-  if (abs >= 1e6) return scaled(n / 1e6, '百万')
-  if (abs >= 1e4) return scaled(n / 1e4, '万')
-  return Math.round(n).toLocaleString('zh-CN')
+  const [base, unit] = tiers[i]
+  return `${(n / base).toFixed(1).replace(/\.0$/, '')}${unit}`
 }
 
 function num(v: unknown): number | null {

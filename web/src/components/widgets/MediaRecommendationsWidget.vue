@@ -86,7 +86,7 @@ function openItem(item: MediaItem) {
             v-for="item in items"
             :key="item.id"
             class="poster-card"
-            :title="`${item.title}${item.year ? ` (${item.year})` : ''} · TMDB ${item.rating.toFixed(1)}`"
+            :data-float-tip="`${item.title}${item.year ? ` (${item.year})` : ''} · TMDB ${item.rating.toFixed(1)}`"
             @click="openItem(item)"
           >
             <span class="poster-wrap">

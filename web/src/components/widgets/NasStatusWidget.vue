@@ -75,7 +75,7 @@ const bars = computed(() => {
       <div class="foot faint small">
         <span>已运行 {{ formatUptime(data.uptimeSec) }}</span>
         <span v-if="data.tempC !== null">· {{ Math.round(data.tempC) }}°C</span>
-        <span class="note" :title="data.note">· {{ data.note }}</span>
+        <span class="note" :data-float-tip="data.note">· {{ data.note }}</span>
       </div>
     </template>
     <div v-else class="faint small">加载中…</div>

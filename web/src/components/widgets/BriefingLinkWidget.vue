@@ -49,7 +49,7 @@ function open() {
           </span>
           <span class="muted small">点击打开 ↗</span>
         </div>
-        <div class="foot faint small" :title="data.url">
+        <div class="foot faint small" :data-float-tip="data.url">
           <template v-if="data.ok">
             HTTP {{ data.statusCode }} · {{ data.latencyMs }} ms
           </template>

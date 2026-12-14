@@ -217,11 +217,11 @@ onBeforeUnmount(endDrag)
               v-for="card in tokenCards"
               :key="card.key"
               class="mini"
-              :title="card.exact"
+              :data-float-tip="card.exact || undefined"
             >
               <header class="mini-head">
+                <!-- 只留左侧彩色徽标（今日/7d/30d/全部），不再重复窗标签 -->
                 <span class="badge">{{ card.badge }}</span>
-                <span class="mini-label">{{ card.label }}</span>
                 <span class="mini-total" :class="{ faint: !card.hasData }">
                   <span v-if="card.hasData" class="sigma" aria-hidden="true">Σ</span>{{ card.total }}<span v-if="card.hasData" class="unit">token</span>
                 </span>
@@ -349,15 +349,6 @@ onBeforeUnmount(endDrag)
   border-radius: 999px;
   padding: 1.5px 8px;
   line-height: 1.5;
-}
-.mini-label {
-  flex: 0 1 auto;
-  min-width: 0;
-  font-size: 11px;
-  color: var(--text-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 /* Σ 汇总：头部右侧，卡内最醒目的数字 */
 .mini-total {
@@ -510,18 +501,13 @@ onBeforeUnmount(endDrag)
   .strip.size-2x2 .mini {
     flex-basis: calc(50% - 12px);
   }
-  .mini-label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
   .mini-total {
     font-size: 15.5px;
   }
   .strip.size-1x1 .mini-total {
     font-size: 14.5px;
   }
-  /* 1x1 迷你卡内宽约 90px：藏窗标签与单位，留徽标 + Σ 汇总 */
-  .strip.size-1x1 .mini-label,
+  /* 1x1 迷你卡内宽约 90px：藏单位，留徽标 + Σ 汇总 */
   .strip.size-1x1 .mini-total .unit {
     display: none;
   }
@@ -582,5 +568,4 @@ onBeforeUnmount(endDrag)
     min-width: 0;
   }
 }
-
 </style>

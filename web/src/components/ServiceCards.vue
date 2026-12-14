@@ -340,13 +340,8 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
         class="service-card glass dyn-status-host"
         :class="[{ offline: !card.online, clickable: isClickable(card) }, `type-${card.type}`]"
         :tabindex="isClickable(card) ? 0 : undefined"
-        :title="
-          isDownloaderType(card.type)
-            ? `查看 ${card.name} 下载器详情`
-            : card.openUrl
-              ? `打开 ${card.name}`
-              : card.name
-        "
+        :title="isDownloaderType(card.type) ? `查看 ${card.name} 下载器详情` : undefined"
+        :aria-label="card.name"
         @click="openCard(card)"
         @keydown.enter="openCard(card)"
       >
@@ -430,7 +425,7 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
           </div>
           <div
             class="spark-wrap"
-            :title="`下载 ${formatSpeed(card.extra.downloader.dlSpeed)} · 上传 ${formatSpeed(card.extra.downloader.upSpeed)}`"
+            :data-float-tip="`下载 ${formatSpeed(card.extra.downloader.dlSpeed)} · 上传 ${formatSpeed(card.extra.downloader.upSpeed)}`"
           >
             <svg
               class="spark"
@@ -449,8 +444,8 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
         <template v-else>
           <div v-if="card.stats?.length" class="stats">
             <div v-for="(stat, i) in card.stats" :key="i" class="stat">
-              <span class="stat-value" :title="String(stat.value)">{{ stat.value }}</span>
-              <span class="stat-label" :title="stat.label">{{ stat.label }}</span>
+              <span class="stat-value" :data-float-tip="String(stat.value)">{{ stat.value }}</span>
+              <span class="stat-label" :data-float-tip="stat.label">{{ stat.label }}</span>
             </div>
           </div>
           <p
@@ -503,7 +498,7 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
                   今日用电<span
                     v-if="extraOf(card).energy?.todayEstimated"
                     class="energy-est"
-                    title="无电量实体，按功率历史积分估算"
+                    data-float-tip="无电量实体，按功率历史积分估算"
                     >估算</span
                   >
                 </span>
@@ -529,6 +524,7 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
                   tabindex="0"
                   role="button"
                   :aria-label="barTitle(d)"
+                  :data-float-tip="barTitle(d)"
                   @mouseenter="setActiveBar(card, d.date)"
                   @mouseleave="setActiveBar(card, null)"
                   @focus="setActiveBar(card, d.date)"
@@ -615,7 +611,7 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
                 v-for="item in extraOf(card).latest"
                 :key="item.id"
                 class="latest-card"
-                :title="`${item.title} · ${addedLabel(item.dateCreated)}`"
+                :data-float-tip="`${item.title} · ${addedLabel(item.dateCreated)}`"
                 @click="openLatest(card, item)"
               >
                 <span class="latest-poster">
@@ -637,7 +633,7 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
               class="np-row"
             >
               <span class="np-user">{{ np.user }}</span>
-              <span class="np-title" :title="np.title">{{ np.title }}</span>
+              <span class="np-title" :data-float-tip="np.title">{{ np.title }}</span>
               <span class="np-bar progress">
                 <span
                   class="np-fill"
@@ -648,7 +644,7 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
           </div>
         </template>
 
-        <p v-if="!card.online && card.error" class="card-error" :title="card.error">
+        <p v-if="!card.online && card.error" class="card-error" :data-float-tip="card.error">
           {{ card.error }}
         </p>
       </article>
@@ -1070,6 +1066,12 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
 }
 .daily-col.active .daily-bar {
   background: #03a9f4;
+}
+/* 桌面悬停走 FloatingTip 全局浮层（不局限卡内）；卡内提示仅触屏点按时保留 */
+@media (hover: hover) and (min-width: 721px) {
+  .daily-tip {
+    display: none;
+  }
 }
 .daily-tip {
   position: absolute;

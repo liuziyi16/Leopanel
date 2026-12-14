@@ -697,8 +697,9 @@ input[type='range']:focus {
       宽度从相邻弹性区借（标题省略号收缩 / 编辑条空白区），不推挤页面布局。
       标签宽度上限用 --dyn-w 按字数给（em 相对标签字号），aria-hidden，
       按钮本身保留 aria-label，且不再挂原生 title 防重复提示。
-   2) .dyn-status-host:hover 内的 .dyn-status[data-status]：状态点展开为
-      状态文字 pill（绝对定位覆盖层，向左展开，不占布局）。
+   2) .dyn-status-host 内的 .dyn-status[data-status] / [data-float-tip]：
+      状态与悬停信息由 FloatingTip 全局浮层展示（渲染到 body，
+      不局限在卡片内、不被 overflow/滚动容器裁剪）。
    3) .dyn-host:hover 内的 .dyn-wrap：被省略号截断的行内文字展开换行全文。
    prefers-reduced-motion 时取消过渡（展开本身保留，无动画）。 */
 .dyn-label {
@@ -721,38 +722,6 @@ input[type='range']:focus {
     margin-left: 4px;
     opacity: 1;
   }
-  .dyn-status::after {
-    content: attr(data-status);
-    position: absolute;
-    right: -5px;
-    top: 50%;
-    transform: translateY(-50%) translateX(4px);
-    z-index: 4;
-    max-width: 0;
-    padding: 3px 0;
-    border: 1px solid var(--border-strong);
-    border-radius: 999px;
-    background: var(--surface-solid);
-    box-shadow: var(--shadow);
-    color: var(--text);
-    font-size: 11.5px;
-    font-weight: 550;
-    line-height: 1.35;
-    white-space: normal;
-    overflow: hidden;
-    overflow-wrap: anywhere;
-    opacity: 0;
-    pointer-events: none;
-    transition: max-width 0.24s ease, padding 0.24s ease, opacity 0.18s ease,
-      transform 0.24s ease;
-  }
-  .dyn-status-host:hover .dyn-status::after,
-  .dyn-status-host:focus-within .dyn-status::after {
-    max-width: min(220px, 60vw);
-    padding: 3px 9px;
-    opacity: 1;
-    transform: translateY(-50%);
-  }
   .dyn-host:hover .dyn-wrap,
   .dyn-host:focus-within .dyn-wrap {
     white-space: normal;
@@ -762,8 +731,7 @@ input[type='range']:focus {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .dyn-label,
-  .dyn-status::after {
+  .dyn-label {
     transition: none;
   }
 }

@@ -201,7 +201,7 @@ function barClass(percent: number | null): string {
             :key="c.id"
             class="container-card dyn-status-host"
             :class="{ stopped: !isRunning(c) }"
-            :title="`${c.name} · ${c.image}`"
+            :data-float-tip="`${c.name} · ${c.image} · ${stateLabel(c)}`"
           >
             <!-- 状态点：桌面悬停容器卡时展开为状态文字 pill；状态不再进 title 防重复
                  （已停止在用量行有文字，运行中可由 CPU/RAM 读出，触屏不丢关键信息） -->

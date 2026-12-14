@@ -91,7 +91,8 @@ function onClick() {
     class="compact-chip glass dyn-status-host"
     :class="{ editing: editMode, dragging, 'drop-before': dropBefore, 'drop-after': dropAfter }"
     :draggable="draggable"
-    :title="editMode ? '拖拽排序，点击编辑' : card.note || card.name"
+    :data-float-tip="[healthText, card.note?.trim()].filter(Boolean).join(' · ') || undefined"
+    :title="editMode ? '拖拽排序，点击编辑' : undefined"
     @click="onClick"
     @contextmenu="onContextMenu"
     @pointerdown="onPointerDown"
@@ -205,10 +206,6 @@ function onClick() {
   height: 7px;
   border-radius: 50%;
   background: var(--text-3);
-}
-/* 编辑模式操作钮在右侧，健康 pill 抑制（与 NavCard 一致） */
-.compact-chip.editing .dyn-status::after {
-  display: none;
 }
 .chip-health.health-ok {
   background: var(--green);

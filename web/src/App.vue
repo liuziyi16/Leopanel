@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { api, setUnauthorizedHandler } from './api'
 import ConsoleView, { type ConsoleTab } from './components/ConsoleView.vue'
+import FloatingTip from './components/FloatingTip.vue'
 import HomeView from './components/HomeView.vue'
 import LoginView from './components/LoginView.vue'
 import Logo from './components/Logo.vue'
@@ -100,6 +101,8 @@ async function logout() {
       <SettingsPanel v-else @logout="logout" />
     </main>
   </div>
+
+  <FloatingTip />
 
   <div class="toast-stack">
     <div v-for="t in toasts" :key="t.id" class="toast" :class="t.type">{{ t.text }}</div>

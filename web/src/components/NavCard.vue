@@ -142,6 +142,12 @@ const healthTitle = computed(() => {
   return `无法访问${h.statusCode ? ` · HTTP ${h.statusCode}` : ''}${time ? ` · ${time} 检查` : ''}`
 })
 
+/** 悬浮提示全文（FloatingTip 渲染到 body，不受卡片裁剪）：状态 + 备注 */
+const floatTip = computed(() => {
+  const status = bound.value ? statusText.value : showHealthDot.value ? healthTitle.value : ''
+  return [status, props.card.note?.trim()].filter(Boolean).join(' · ')
+})
+
 /** 有指标可看（运行中，或暂停/重启但后端给了数据） */
 const showMetrics = computed(
   () =>
@@ -224,7 +230,8 @@ function onClick() {
       },
     ]"
     :draggable="draggable"
-    :title="editMode ? '拖拽排序，点击编辑' : card.note || card.name"
+    :data-float-tip="floatTip || undefined"
+    :title="editMode ? '拖拽排序，点击编辑' : undefined"
     @click="onClick"
     @contextmenu="onContextMenu"
     @pointerdown="onPointerDown"
@@ -236,7 +243,7 @@ function onClick() {
     @drop="emit('drop', card, $event)"
     @dragend="emit('dragend')"
   >
-    <!-- 状态点：桌面悬停卡片时展开为状态文字 pill（.dyn-status），不再挂 title 防重复 -->
+    <!-- 状态点：悬停信息走 FloatingTip 全局浮层（data-float-tip 全文），不挂 title 防重复 -->
     <span
       v-if="bound"
       class="status-dot dyn-status"
@@ -657,18 +664,9 @@ function onClick() {
 }
 /* 编辑条是右上角覆盖层，标签展开向左生长覆盖卡面，不推挤网格；
    1x1 卡太窄（操作区 2x2 排布），标签不展开、只保留图标；
-   编辑模式下操作条盖住状态点，状态 pill 同步抑制 */
+   编辑模式下操作条盖住状态点，悬浮提示同步抑制（FloatingTip） */
 .size-1-1 .card-actions .dyn-label {
   display: none;
-}
-.nav-card.editing .dyn-status::after {
-  display: none;
-}
-@media (hover: hover) and (min-width: 721px) {
-  .size-1-1 .dyn-status-host:hover .dyn-status::after,
-  .nav-card.size-1-1:hover .dyn-status::after {
-    max-width: 104px;
-  }
 }
 
 :root[data-density='loose'] .card-name {

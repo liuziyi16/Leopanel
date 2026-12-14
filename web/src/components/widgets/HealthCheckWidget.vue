@@ -35,7 +35,7 @@ const status = computed<'ok' | 'bad' | 'none'>(() =>
           HTTP {{ data.statusCode }} · {{ data.latencyMs }} ms
         </span>
       </div>
-      <div class="foot faint small" :title="data.url">
+      <div class="foot faint small" :data-float-tip="data.url">
         <template v-if="data.ok">{{ data.url }}</template>
         <template v-else>{{ data.error || data.url }}</template>
       </div>

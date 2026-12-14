@@ -461,7 +461,7 @@ function barColor(pct: number | null, knownUsed: boolean): string {
           <div v-if="w.tokens" class="token-total">
             <span
               class="token-total-value"
-              :title="`共 ${w.tokens.total.toLocaleString('zh-CN')} token`"
+              :data-float-tip="`共 ${w.tokens.total.toLocaleString('zh-CN')} token`"
             >
               {{ formatTokensCn(w.tokens.total) }}
             </span>
@@ -472,8 +472,8 @@ function barColor(pct: number | null, knownUsed: boolean): string {
           </div>
           <div v-if="w.stats.length" class="stats">
             <div v-for="(s, i) in w.stats" :key="i" class="stat">
-              <span class="stat-value" :title="s.value">{{ s.value }}</span>
-              <span class="stat-label" :title="s.label">{{ s.label }}</span>
+              <span class="stat-value" :data-float-tip="s.value">{{ s.value }}</span>
+              <span class="stat-label" :data-float-tip="s.label">{{ s.label }}</span>
             </div>
           </div>
         </section>
@@ -486,7 +486,7 @@ function barColor(pct: number | null, knownUsed: boolean): string {
           <article v-for="(q, i) in quotas" :key="i" class="glass quota-card">
             <div class="quota-head">
               <div class="quota-title">
-                <span class="quota-name" :title="q.title">{{ q.title }}</span>
+                <span class="quota-name" :data-float-tip="q.title">{{ q.title }}</span>
                 <span v-if="q.subtitle" class="faint small">{{ q.subtitle }}</span>
               </div>
               <span

@@ -309,7 +309,11 @@ function onSearchKeydown(e: KeyboardEvent) {
   overflow: visible;
 }
 .brand {
-  flex: none;
+  /* 三大块平均分布：品牌块与右侧按钮块等宽弹性（flex:1 basis 0），
+     搜索被夹在正中；按钮不再紧贴搜索栏，靠右成簇 */
+  flex: 1 1 0;
+  min-width: 0;
+  justify-content: flex-start;
   display: inline-flex;
   align-items: center;
   gap: 9px;
@@ -519,9 +523,13 @@ function onSearchKeydown(e: KeyboardEvent) {
 
 /* ---------- 内/外（自）+ 快/编 ---------- */
 .home-actions {
-  flex: none;
+  /* 与品牌块等宽弹性、内容靠右：内/外/自/快/编 与页签同在右侧成簇，
+     展开全称时向左借自身弹性空间，不挤搜索与品牌 */
+  flex: 1 1 0;
+  min-width: 0;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
 }
 .network-group,
@@ -547,7 +555,6 @@ function onSearchKeydown(e: KeyboardEvent) {
 /* ---------- 页签（右侧） ---------- */
 .main-nav {
   flex: none;
-  margin-left: auto;
   display: flex;
   gap: 2px;
   background: var(--chip-bg);
@@ -650,12 +657,14 @@ function onSearchKeydown(e: KeyboardEvent) {
   }
   .brand {
     order: 1;
+    flex: none;
     min-width: 40px;
     min-height: 44px;
     justify-content: center;
   }
   .main-nav {
     order: 2;
+    margin-left: auto;
   }
   .main-nav button {
     min-width: 40px;
@@ -664,6 +673,7 @@ function onSearchKeydown(e: KeyboardEvent) {
   }
   .home-actions {
     order: 3;
+    flex: none;
   }
   .search-box {
     order: 4;
