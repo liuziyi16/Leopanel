@@ -24,10 +24,12 @@ const lunarText = computed(() => {
 
 <template>
   <div class="hero-text">
-    <p class="greeting">{{ greeting }}</p>
-    <h1 class="clock" aria-label="当前时间">
-      {{ timeMain }}<span class="clock-sec">:{{ timeSec }}</span>
-    </h1>
+    <div class="clock-row">
+      <h1 class="clock" aria-label="当前时间">
+        {{ timeMain }}<span class="clock-sec">:{{ timeSec }}</span>
+      </h1>
+      <p class="greeting">{{ greeting }}</p>
+    </div>
     <p class="date-line">
       <span class="date-main">{{ dateText }}</span>
       <span v-if="lunarText" class="date-lunar">{{ lunarText }}</span>
@@ -42,15 +44,32 @@ const lunarText = computed(() => {
   justify-content: center;
   min-width: 0;
 }
+.clock-row {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
 .greeting {
   margin: 0;
   font-size: 15px;
-  font-weight: 650;
-  color: var(--accent);
-  letter-spacing: 0.06em;
+  font-weight: 600;
+  /* 暖灰陶土：accent 少量掺入次级文字色，保留一点暖意但不扎眼；
+     --text-2 随浅/深主题切换，壁纸下靠下方柔和阴影保可读 */
+  color: var(--text-2);
+  color: color-mix(in srgb, var(--accent) 26%, var(--text-2));
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+:global(:root[data-wallpaper='on']) .greeting {
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.22);
+}
+:global(:root[data-wallpaper='on'][data-theme='dark']) .greeting {
+  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.6);
 }
 .clock {
-  margin: 2px 0 0;
+  margin: 0;
   font-size: clamp(48px, 4.6vw, 64px);
   font-weight: 800;
   line-height: 1.05;
@@ -78,7 +97,22 @@ const lunarText = computed(() => {
   font-size: 13px;
   color: var(--text-2);
 }
+@media (max-width: 1100px) {
+  /* 中屏 hero 时钟列收窄（250–320px），时钟略缩保证问候语同行不溢出 */
+  .clock {
+    font-size: clamp(44px, 4.6vw, 56px);
+  }
+  .clock-row {
+    gap: 10px;
+  }
+  .greeting {
+    font-size: 14px;
+  }
+}
 @media (max-width: 720px) {
+  .clock-row {
+    gap: 12px;
+  }
   .greeting {
     font-size: 14px;
   }

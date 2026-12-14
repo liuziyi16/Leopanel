@@ -786,32 +786,28 @@ function widgetName(inst: WidgetInstance): string {
   .form-row .switch::after {
     top: 11.5px;
   }
-  /* 1x1 约半屏宽、近方形；2x1 全宽，2x2 全宽双高 */
+  /* 手机自动排布（Jackie 2026-12-14 截图：NAS/待办半宽旁留空、
+     magpie 全宽双高下半截全空）：
+     - 2 列 + dense 填充：半宽 1x1 自动配对补位，不再被全宽组件
+       隔开留半行空白（视觉顺序可能与排序略有出入，换空间利用）；
+     - 行高自然（auto）：高度由内容决定，2x1/2x2 全宽但不再强制
+       双高；列表型组件在各自样式里封顶滚动区高度防无限长；
+     - 1x1/2x1 保底密度行高（136 标准），同行配对等高拉伸。 */
   .widget-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    /* 手机行高走密度变量（宽松 148 / 标准 136 / 紧凑 124，原 152）；
-       仍 2 列保触控与可读，1x1 约 159x136 */
-    grid-auto-rows: var(--density-widget-row, 136px);
+    grid-auto-rows: auto;
+    grid-auto-flow: row dense;
   }
   :root[data-density='loose'] .widget-grid,
   :root[data-density='compact'] .widget-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .widget-cell {
-    min-height: 0;
+    min-width: 0;
+    min-height: var(--density-widget-row, 136px);
   }
-  /* 内容本质需要纵向空间的 2x1（月历/逐小时天气/海报与容器网格/
-     重要日期 3 行列表）在手机上全宽双高，否则格内只剩滚动陷阱或
-     被外壳裁切；其余 2x1（NAS/待办/magpie 等）保持单高 */
-  .widget-cell.size-2-1.widget-calendar,
-  .widget-cell.size-2-1.widget-weather,
-  .widget-cell.size-2-1.widget-media-recommendations,
-  .widget-cell.size-2-1.widget-docker-containers,
-  .widget-cell.size-2-1.widget-important-dates,
-  .widget-cell.size-2-1.widget-magpie-usage,
-  .widget-cell.size-2-1.widget-nas-status,
-  .widget-cell.size-2-1.widget-todo-summary {
-    grid-row: span 2;
+  .widget-cell.size-2-2 {
+    grid-row: auto;
   }
   /* 编辑条：1x1 内 6 个控件放不下一行，改 3 列两行、每钮 40px */
   .edit-bar {

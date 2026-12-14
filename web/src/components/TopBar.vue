@@ -722,10 +722,11 @@ function onSearchKeydown(e: KeyboardEvent) {
 
 @media (max-width: 720px) {
   .tip::after { display: none; }
-  /* 手机顶栏：搜索整行在下；首行品牌 + 内外/快编 + 页签。
-     触控目标全部 ≥40px 时首行最小宽约 425px（手动模式多一个「自」
-     约 470px），更窄的手机上内外/快编自动折到第二行整行排布、
-     搜索第三行——宁可多一行，也不把按钮压到 40px 以下或挤掉控件。 */
+  /* 手机顶栏两行（Jackie 2026-12-14 截图反馈，原三行太占屏）：
+     第一行 品牌 | 快/编 | 首待控设（右）；第二行 搜索（引擎收窄）
+     + 内/外（自）紧凑成簇。home-actions 用 display:contents 拆开
+     两组分别排序。360px 验算：行1 40+8+86+8+172=314≤332；
+     行2 手动模式 搜索≥166+8+136=310≤332。触控目标保持 ≥40px 高。 */
   .topbar-inner {
     padding: calc(8px + env(safe-area-inset-top)) 14px 8px;
     gap: 8px;
@@ -738,49 +739,55 @@ function onSearchKeydown(e: KeyboardEvent) {
     min-height: 44px;
     justify-content: center;
   }
-  .main-nav {
+  .home-actions {
+    display: contents;
+  }
+  .quick-group {
     order: 2;
     margin-left: auto;
+  }
+  .main-nav {
+    order: 3;
   }
   .main-nav button {
     min-width: 40px;
     height: 40px;
     font-size: 15px;
   }
-  .home-actions {
-    order: 3;
-    flex: none;
-  }
   .search-box {
     order: 4;
-    flex: 1 1 100%;
+    flex: 1 1 0;
     max-width: none;
     min-width: 0;
+  }
+  .network-group {
+    order: 5;
+    flex: none;
   }
   .search-box input {
     height: 44px;
     font-size: 16px; /* 防 iOS 聚焦自动缩放 */
-    padding-right: 50px;
+    padding-right: 44px;
   }
   .search-engine {
     height: 44px;
-    width: 92px;
-    max-width: 92px;
-    padding: 0 4px;
+    width: 70px;
+    max-width: 70px;
+    padding: 0 2px 0 6px;
     margin-right: 6px;
-    font-size: 16px;
+    font-size: 13.5px;
   }
   .search-clear {
-    width: 40px;
+    width: 36px;
     height: 40px;
   }
   .search-toggle {
-    width: 40px;
+    width: 36px;
     height: 40px;
-    right: 46px;
+    right: 40px;
   }
   .search-input-wrap.has-query input {
-    padding-right: 90px;
+    padding-right: 80px;
   }
   .search-dropdown {
     min-width: 0;
@@ -800,21 +807,10 @@ function onSearchKeydown(e: KeyboardEvent) {
     font-size: 14.5px;
   }
 }
-@media (min-width: 521px) and (max-width: 720px) {
-  /* 宽度够时首行顺序与桌面一致：品牌 | 内外/快编 | 页签（右） */
-  .home-actions {
-    order: 2;
-  }
-  .main-nav {
-    order: 3;
-  }
-}
-@media (max-width: 480px) {
-  /* 窄屏首行放不下全部控件：内外/快编整行展开（左网络、右快编），
-     搜索仍整行在下；品牌+页签保持首行 */
-  .home-actions {
-    flex: 1 1 100%;
-    justify-content: space-between;
+/* 非首页无搜索/快编/网络：品牌 + 页签一行，页签靠右 */
+@media (max-width: 720px) {
+  .topbar-inner:not(:has(.search-box)) .main-nav {
+    margin-left: auto;
   }
 }
 </style>

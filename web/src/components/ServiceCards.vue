@@ -16,6 +16,26 @@ import { normalizeUrl } from '../utils'
 import DownloaderDetailModal from './DownloaderDetailModal.vue'
 
 const cards = ref<ServiceStatusCard[]>([])
+
+/* 服务区折叠（与分组折叠同款：标题按钮 + chevron + grid 行高动画）；
+   状态存 localStorage，默认展开。折叠时暂停轮询，展开立即刷新一次。 */
+const COLLAPSE_KEY = 'leopanel-service-collapsed'
+const collapsed = ref(false)
+try {
+  collapsed.value = localStorage.getItem(COLLAPSE_KEY) === '1'
+} catch {
+  /* localStorage 不可用时按默认展开 */
+}
+function toggleCollapsed() {
+  collapsed.value = !collapsed.value
+  try {
+    localStorage.setItem(COLLAPSE_KEY, collapsed.value ? '1' : '0')
+  } catch {
+    /* 忽略持久化失败，本次会话内状态仍生效 */
+  }
+  if (!collapsed.value && !document.hidden) void load()
+}
+
 let timer: number | undefined
 let disposed = false
 let loadInFlight = false
@@ -187,6 +207,21 @@ function setActiveBar(card: ServiceStatusCard, date: string | null) {
 function toggleActiveBar(card: ServiceStatusCard, date: string) {
   setActiveBar(card, activeBar.value[card.id] === date ? null : date)
 }
+/* 触屏点按柱子只看数值不跳转：hover 激活只认鼠标指针，focus 激活只认键盘
+   （:focus-visible），否则点按的 mouseenter/focus 先激活、click 再 toggle 关掉，
+   提示一闪而过。点按靠 click toggle，再点同一根或点柱子以外任意处关闭。 */
+function onBarPointerEnter(e: PointerEvent, card: ServiceStatusCard, date: string) {
+  if (e.pointerType === 'mouse') setActiveBar(card, date)
+}
+function onBarPointerLeave(e: PointerEvent, card: ServiceStatusCard) {
+  if (e.pointerType === 'mouse') setActiveBar(card, null)
+}
+function onBarFocus(e: FocusEvent, card: ServiceStatusCard, date: string) {
+  if ((e.target as HTMLElement).matches(':focus-visible')) setActiveBar(card, date)
+}
+function onDocPointerDown(e: PointerEvent) {
+  if (!(e.target as Element).closest?.('.daily-col')) activeBar.value = {}
+}
 function barTitle(d: DayEnergy): string {
   return d.kwh === null ? `${d.date} 无数据` : `${d.date} 用电 ${formatKwh(d.kwh)} kWh`
 }
@@ -260,23 +295,25 @@ function schedule() {
   if (disposed) return
   timer = window.setTimeout(async () => {
     if (disposed) return
-    if (!document.hidden) await load()
+    if (!document.hidden && !collapsed.value) await load()
     if (!disposed) schedule()
   }, hasDownloader.value ? 3 * 1000 : 30 * 1000)
 }
 
 function onVisibility() {
-  if (!disposed && !document.hidden) void load()
+  if (!disposed && !document.hidden && !collapsed.value) void load()
 }
 
 onMounted(async () => {
   document.addEventListener('visibilitychange', onVisibility)
+  document.addEventListener('pointerdown', onDocPointerDown)
   await load() // 先拉一次再定轮询间隔（有下载器卡 3s / 否则 30s）
   if (!disposed) schedule()
 })
 onUnmounted(() => {
   stopPolling()
   document.removeEventListener('visibilitychange', onVisibility)
+  document.removeEventListener('pointerdown', onDocPointerDown)
 })
 
 const TYPE_META: Record<ServiceType, { label: string; gradient: string }> = {
@@ -331,8 +368,22 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
 </script>
 
 <template>
-  <section v-if="cards.length" class="service-section">
-    <h2 class="section-title">服务</h2>
+  <section v-if="cards.length" class="service-section" :class="{ collapsed }">
+    <header class="service-head">
+      <button
+        class="service-title"
+        :aria-expanded="!collapsed"
+        :aria-label="`服务（${collapsed ? '展开服务' : '折叠服务'}）`"
+        :title="collapsed ? '展开服务' : '折叠服务'"
+        aria-controls="service-body"
+        @click="toggleCollapsed"
+      >
+        <h2>服务</h2>
+        <span class="chevron" aria-hidden="true">{{ collapsed ? '▸' : '▾' }}</span>
+      </button>
+    </header>
+    <div id="service-body" class="service-body" :aria-hidden="collapsed || undefined">
+      <div class="service-body-inner" :inert="collapsed || undefined">
     <div class="service-grid">
       <article
         v-for="card in cards"
@@ -455,8 +506,10 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
             {{ card.online ? '暂无数据' : '服务不可达' }}
           </p>
 
-          <!-- HA 用电趋势：当前功率 / 今日用电 / 24h·7d 折线 -->
-          <div v-if="card.type === 'ha' && extraOf(card).energy" class="energy" @click.stop>
+          <!-- HA 用电趋势：当前功率 / 今日用电 / 24h·7d 折线。
+               不整块 stop：点图以外（标题/数值格/汇总）照常跳转 HA，
+               只有柱状图区与范围切换按钮拦截点击 -->
+          <div v-if="card.type === 'ha' && extraOf(card).energy" class="energy">
             <div class="energy-head">
               <span class="energy-title">{{ dailyMode(card) ? '每日电量' : '用电趋势' }}</span>
               <div
@@ -465,12 +518,12 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
                 role="group"
                 aria-label="每日电量范围"
               >
-                <button :class="{ active: dailyDaysOf(card) === 7 }" @click="setDailyDays(card, 7)">7天</button>
-                <button :class="{ active: dailyDaysOf(card) === 30 }" @click="setDailyDays(card, 30)">30天</button>
+                <button :class="{ active: dailyDaysOf(card) === 7 }" @click.stop="setDailyDays(card, 7)" @keydown.enter.stop>7天</button>
+                <button :class="{ active: dailyDaysOf(card) === 30 }" @click.stop="setDailyDays(card, 30)" @keydown.enter.stop>30天</button>
               </div>
               <div v-else class="segmented energy-range" role="group" aria-label="用电趋势范围">
-                <button :class="{ active: rangeOf(card) === '24h' }" @click="setRange(card, '24h')">24h</button>
-                <button :class="{ active: rangeOf(card) === '7d' }" @click="setRange(card, '7d')">7d</button>
+                <button :class="{ active: rangeOf(card) === '24h' }" @click.stop="setRange(card, '24h')" @keydown.enter.stop>24h</button>
+                <button :class="{ active: rangeOf(card) === '7d' }" @click.stop="setRange(card, '7d')" @keydown.enter.stop>7d</button>
               </div>
             </div>
             <!-- 两个用电量并排大格子（与下载器指标格同一语言），数值单位完整不折行 -->
@@ -511,10 +564,12 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
               </div>
             </div>
             <div v-if="dailyMode(card)" class="energy-chart-wrap daily-wrap">
+              <!-- 柱状图区拦截点击：点柱看数值、点柱间空隙关提示，都不跳转 -->
               <div
                 class="daily-bars"
                 role="img"
                 :aria-label="`近 ${dailyDaysOf(card)} 天每日电量，${dailySummary(card)}`"
+                @click.stop="setActiveBar(card, null)"
               >
                 <div
                   v-for="(d, i) in dailyBars(card)"
@@ -525,11 +580,13 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
                   role="button"
                   :aria-label="barTitle(d)"
                   :data-float-tip="barTitle(d)"
-                  @mouseenter="setActiveBar(card, d.date)"
-                  @mouseleave="setActiveBar(card, null)"
-                  @focus="setActiveBar(card, d.date)"
+                  @pointerenter="onBarPointerEnter($event, card, d.date)"
+                  @pointerleave="onBarPointerLeave($event, card)"
+                  @focus="onBarFocus($event, card, d.date)"
                   @blur="setActiveBar(card, null)"
                   @click.stop="toggleActiveBar(card, d.date)"
+                  @keydown.enter.stop.prevent="toggleActiveBar(card, d.date)"
+                  @keydown.space.stop.prevent="toggleActiveBar(card, d.date)"
                 >
                   <span
                     v-if="activeBar[card.id] === d.date"
@@ -649,6 +706,8 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
         </p>
       </article>
     </div>
+      </div>
+    </div>
 
     <DownloaderDetailModal
       v-if="detailCard"
@@ -665,11 +724,63 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
 .service-section {
   margin-top: 30px;
 }
-.section-title {
-  margin: 0 0 14px;
+/* 折叠标题行：与分组折叠同款（标题按钮 + chevron，grid 行高 1fr→0fr 动画） */
+.service-head {
+  display: flex;
+  align-items: center;
+  margin-bottom: 14px;
+  transition: margin-bottom 0.25s ease;
+}
+.service-section.collapsed .service-head {
+  margin-bottom: 0;
+}
+.service-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  padding: 2px 4px 2px 0;
+  min-width: 0;
+  cursor: pointer;
+}
+.service-title h2 {
+  margin: 0;
   font-size: 16px;
   font-weight: 650;
   letter-spacing: 0.01em;
+}
+.service-title .chevron {
+  flex: none;
+  font-size: 13px;
+  color: var(--text-2);
+  line-height: 1;
+}
+.service-title:hover .chevron {
+  color: var(--text);
+}
+.service-body {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 0.25s ease, opacity 0.2s ease;
+}
+.service-body-inner {
+  min-height: 0;
+  min-width: 0;
+}
+.service-section.collapsed .service-body {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+.service-section.collapsed .service-body-inner {
+  overflow: hidden;
+}
+@media (prefers-reduced-motion: reduce) {
+  .service-body,
+  .service-head {
+    transition: none;
+  }
 }
 .service-grid {
   display: grid;
@@ -1065,6 +1176,10 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
   position: relative;
   cursor: pointer;
   outline: none;
+  touch-action: manipulation; /* 点按即响应，不等双击缩放判定 */
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
 }
 .daily-col.active .daily-bar {
   background: #03a9f4;
@@ -1233,6 +1348,16 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
   .service-section {
     /* 纵向节奏跟密度档走，手机上封顶免得宽松档留白过大 */
     margin-top: clamp(20px, var(--density-group-gap), 28px);
+  }
+  .service-head {
+    margin-bottom: 12px;
+  }
+  .service-title {
+    min-height: 44px;
+    padding-right: 8px;
+  }
+  .service-title h2 {
+    font-size: 15.5px;
   }
   .service-grid {
     /* minmax(0,1fr) 防卡内 nowrap 内容把轨道撑过容器被 overflow-x:clip 裁掉右半截 */

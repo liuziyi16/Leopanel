@@ -452,6 +452,11 @@ function barClass(percent: number | null): string {
   }
   .container-grid {
     overscroll-behavior: contain;
+    /* 手机网格行高自然：滚动区封顶，容器再多也不撑爆整页 */
+    max-height: 264px;
+  }
+  .size-1-1 .container-grid {
+    max-height: 180px;
   }
   .container-main {
     gap: 8px;

@@ -60,6 +60,7 @@ watch(
 )
 
 function shiftMonth(delta: number) {
+  pickerOpen.value = false
   navigated.value = true
   const d = new Date(viewYear.value, viewMonth.value + delta, 1)
   viewYear.value = d.getFullYear()
@@ -67,6 +68,7 @@ function shiftMonth(delta: number) {
   selected.value = null
 }
 function backToToday() {
+  pickerOpen.value = false
   navigated.value = false
   today.value = parseToday()
   viewYear.value = today.value.getFullYear()
@@ -78,6 +80,51 @@ const isCurrentMonth = computed(
 )
 const title = computed(() => `日历 · ${viewYear.value}年${viewMonth.value + 1}月`)
 const todayLunar = computed(() => toLunar(today.value))
+
+/**
+ * 标题行阴历文案（与阳历年月、左右按钮同一行）：
+ * 当月显示今天的农历月日；翻到其他月份显示该阳历月跨的农历月（起~止）。
+ * 干支全称放悬停提示，行内只留月日避免窄卡截断。
+ */
+const headerLunar = computed(() => {
+  if (isCurrentMonth.value) {
+    const l = todayLunar.value
+    return l ? { text: `${l.monthName}${l.dayName}`, tip: l.full } : null
+  }
+  const first = toLunar(new Date(viewYear.value, viewMonth.value, 1))
+  const last = toLunar(new Date(viewYear.value, viewMonth.value + 1, 0))
+  if (!first) return null
+  if (!last || last.monthName === first.monthName) {
+    return { text: first.monthName, tip: `${first.ganZhi}年${first.monthName}` }
+  }
+  return {
+    text: `${first.monthName}~${last.monthName}`,
+    tip: `${first.ganZhi}年${first.monthName} ~ ${last.ganZhi}年${last.monthName}`,
+  }
+})
+
+/* ---------- 年月选择器：点阳历标题弹出，直接跳某年某月 ---------- */
+const pickerOpen = ref(false)
+const pickerYear = ref(viewYear.value)
+function togglePicker() {
+  pickerOpen.value = !pickerOpen.value
+  if (pickerOpen.value) pickerYear.value = viewYear.value
+}
+function clampPickerYear() {
+  // 农历表 1900-2100，超出钳制（阳历本身不受限，但阴历小字会空）
+  if (!Number.isFinite(pickerYear.value)) pickerYear.value = viewYear.value
+  pickerYear.value = Math.min(2100, Math.max(1900, Math.trunc(pickerYear.value)))
+}
+function jumpTo(year: number, month: number) {
+  viewYear.value = year
+  viewMonth.value = month
+  navigated.value = !(year === today.value.getFullYear() && month === today.value.getMonth())
+  selected.value = null
+  pickerOpen.value = false
+}
+function onPickerKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape') pickerOpen.value = false
+}
 
 const weekdayLabels = computed(() =>
   weekStart.value === 'monday'
@@ -307,6 +354,33 @@ function onRefresh() {
 
 <template>
   <WidgetShell :title="title" :loading="loading" :error="error" @refresh="onRefresh">
+    <!-- 标题行一行：‹ 阳历年月（点开年月选择器）阴历 [回到今天] › -->
+    <template v-if="size !== '1x1'" #head>
+      <div class="cal-head">
+        <button class="icon-btn nav-btn dyn-btn" style="--dyn-w: 2.2em" aria-label="上个月" @click="shiftMonth(-1)"><span aria-hidden="true">‹</span><span class="dyn-label" aria-hidden="true">上月</span></button>
+        <button
+          type="button"
+          class="cal-solar"
+          aria-haspopup="dialog"
+          :aria-expanded="pickerOpen"
+          aria-label="选择年月"
+          @click="togglePicker"
+        >
+          {{ viewYear }}年{{ viewMonth + 1 }}月<span class="cal-solar-caret" :class="{ open: pickerOpen }" aria-hidden="true">▾</span>
+        </button>
+        <span
+          v-if="headerLunar"
+          class="cal-lunar muted small"
+          :data-float-tip="headerLunar.tip"
+        >{{ headerLunar.text }}</span>
+        <button
+          v-if="!isCurrentMonth"
+          class="btn btn-ghost btn-sm today-btn"
+          @click="backToToday"
+        ><span class="today-full">回到今天</span><span class="today-short">今天</span></button>
+        <button class="icon-btn nav-btn dyn-btn" style="--dyn-w: 2.2em" aria-label="下个月" @click="shiftMonth(1)"><span aria-hidden="true">›</span><span class="dyn-label" aria-hidden="true">下月</span></button>
+      </div>
+    </template>
     <!-- 1x1 降级：只显示今天 -->
     <div v-if="size === '1x1'" class="mini">
       <div class="mini-day" :class="{ important: todayImportant.length }" :data-float-tip="todayImportant.map((i) => importantDateDisplayTitle(i)).join('、') || undefined">{{ today.getDate() }}</div>
@@ -323,20 +397,42 @@ function onRefresh() {
     </div>
 
     <template v-else>
-      <div class="cal-nav">
-        <button class="icon-btn nav-btn dyn-btn" style="--dyn-w: 2.2em" aria-label="上个月" @click="shiftMonth(-1)"><span aria-hidden="true">‹</span><span class="dyn-label" aria-hidden="true">上月</span></button>
-        <span class="cal-lunar muted small" :title="todayLunar?.full">
-          {{ todayLunar ? todayLunar.full : '' }}
-        </span>
-        <button
-          v-if="!isCurrentMonth"
-          class="btn btn-ghost btn-sm today-btn"
-          @click="backToToday"
-        >
-          回到今天
-        </button>
-        <button class="icon-btn nav-btn dyn-btn" style="--dyn-w: 2.2em" aria-label="下个月" @click="shiftMonth(1)"><span aria-hidden="true">›</span><span class="dyn-label" aria-hidden="true">下月</span></button>
-      </div>
+      <!-- 年月选择器浮层 -->
+      <template v-if="pickerOpen">
+        <div class="picker-backdrop" @click="pickerOpen = false" />
+        <div class="picker-panel" role="dialog" aria-label="选择年月" @keydown="onPickerKeydown">
+          <div class="picker-year">
+            <button class="icon-btn picker-step" aria-label="上一年" @click="pickerYear--; clampPickerYear()">‹</button>
+            <input
+              v-model.number="pickerYear"
+              type="number"
+              min="1900"
+              max="2100"
+              aria-label="年份"
+              @change="clampPickerYear"
+            />
+            <span class="muted small">年</span>
+            <button class="icon-btn picker-step" aria-label="下一年" @click="pickerYear++; clampPickerYear()">›</button>
+          </div>
+          <div class="picker-months">
+            <button
+              v-for="m in 12"
+              :key="m"
+              type="button"
+              class="picker-month"
+              :class="{
+                current: pickerYear === viewYear && m - 1 === viewMonth,
+                'is-today-month': pickerYear === today.getFullYear() && m - 1 === today.getMonth(),
+              }"
+              @click="jumpTo(pickerYear, m - 1)"
+            >{{ m }}月</button>
+          </div>
+          <div class="picker-foot">
+            <button class="btn btn-ghost btn-sm" @click="backToToday">回到今天</button>
+            <button class="btn btn-ghost btn-sm" @click="pickerOpen = false">关闭</button>
+          </div>
+        </div>
+      </template>
 
       <div class="cal-grid" :class="{ compact: size === '2x1' }">
         <span v-for="w in weekdayLabels" :key="w" class="weekday">{{ w }}</span>
@@ -438,11 +534,123 @@ function onRefresh() {
   margin-top: 4px;
 }
 
-.cal-nav {
+/* 标题行：‹ 阳历年月 阴历 [回到今天] › 一行（刷新钮在外壳右侧） */
+.cal-head {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 4px;
-  margin-bottom: 4px;
+}
+.cal-solar {
+  flex: none;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 4px;
+  border-radius: 8px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.cal-solar:hover {
+  background: var(--chip-bg);
+}
+.cal-solar-caret {
+  display: inline-block;
+  margin-left: 2px;
+  font-size: 11px;
+  color: var(--text-3);
+  transition: transform 0.18s ease;
+}
+.cal-solar-caret.open {
+  transform: rotate(180deg);
+}
+.today-short {
+  display: none;
+}
+
+/* 年月选择器浮层 */
+.picker-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+}
+.picker-panel {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 38px;
+  z-index: 5;
+  background: var(--surface-solid);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  box-shadow: var(--shadow-lg);
+  padding: 10px 12px;
+  animation: modal-in 0.14s ease;
+}
+.picker-year {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.picker-year input {
+  width: 76px;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  padding: 4px 6px;
+}
+.picker-step {
+  width: 30px;
+  height: 30px;
+  font-size: 17px;
+  flex: none;
+}
+.picker-months {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.picker-month {
+  position: relative;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  border-radius: 9px;
+  min-height: 34px;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+.picker-month:hover {
+  background: var(--chip-bg);
+}
+.picker-month.current {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 700;
+}
+.picker-month.is-today-month:not(.current) {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.picker-foot {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 8px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cal-solar-caret {
+    transition: none;
+  }
+  .picker-panel {
+    animation: none;
+  }
 }
 .nav-btn {
   /* 宽度随「上月/下月」标签展开生长，借农历弹性空间；移动端下方定回 40px */
@@ -455,7 +663,7 @@ function onRefresh() {
 }
 .cal-lunar {
   flex: 1;
-  text-align: center;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -643,7 +851,8 @@ function onRefresh() {
     text-overflow: ellipsis;
     max-width: 100%;
   }
-  .cell { line-height: 1.1; }
+  /* 网格行高自然：日期格保底 34px，月历高度由内容决定不塌陷 */
+  .cell { line-height: 1.1; min-height: 34px; }
   .mini-sub,
   .mini-lunar,
   .mini-todos {
@@ -653,21 +862,53 @@ function onRefresh() {
   .mini-todos {
     font-size: 12.5px;
   }
-  /* 翻月/回到今天命中区 40px（原 26px / 约 24px） */
-  .cal-nav {
+  /* 标题行一行：翻月/回到今天命中高 40px，宽度收紧给阳历+阴历留位 */
+  .cal-head {
     gap: 2px;
-    margin-bottom: 2px;
   }
   .nav-btn {
-    width: 40px;
+    width: 34px;
     height: 40px;
     flex: none;
     font-size: 19px;
   }
+  .cal-solar {
+    font-size: 14.5px;
+    min-height: 40px;
+    padding: 2px 2px;
+  }
   .today-btn {
     min-height: 40px;
-    padding: 6px 10px;
+    padding: 6px 8px;
     flex: none;
+  }
+  .today-full {
+    display: none;
+  }
+  .today-short {
+    display: inline;
+  }
+  .picker-panel {
+    left: 8px;
+    right: 8px;
+    top: 50px;
+    padding: 10px;
+  }
+  .picker-step {
+    width: 40px;
+    height: 40px;
+  }
+  .picker-year input {
+    min-height: 40px;
+    font-size: 16px; /* 防 iOS 聚焦自动放大 */
+  }
+  .picker-month {
+    min-height: 42px;
+    font-size: 14px;
+  }
+  .picker-foot .btn {
+    min-height: 40px;
+    padding: 6px 12px;
   }
   .cal-lunar {
     min-width: 0;

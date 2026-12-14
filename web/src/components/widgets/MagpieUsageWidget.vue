@@ -563,11 +563,26 @@ onBeforeUnmount(endDrag)
   .foot {
     font-size: 12px;
   }
-  /* 手机内容预算：行高 136 下内容区约 84px，统一紧行高防上下半截裁剪 */
+  /* 手机网格行高自然：卡带按迷你卡内容定高，不再被双高格拉出空底 */
+  .strip { flex: none; }
   .mini { justify-content: flex-start; line-height: 1.25; }
   .badge { flex: none; white-space: nowrap; }
   .mini-total .unit { display: none; }
   .mini-io { grid-template-columns: repeat(2, minmax(0, 1fr)); line-height: 1.25; }
+  /* 2x 迷你卡内宽约 140px、每列约 65px：标签与数值同行必截断
+     （截图「输入 349....」）。改标签上、数值下，数值独占列宽
+     完整显示（9999.9万 约 50px）；1x1 单列保持同行。 */
+  .strip.size-2x1 .mini-io > div,
+  .strip.size-2x2 .mini-io > div {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+  }
+  .strip.size-2x1 .mini-io dd,
+  .strip.size-2x2 .mini-io dd {
+    overflow: visible;
+    text-overflow: clip;
+  }
   .strip.size-2x2 .mini { padding: 10px 12px; gap: 5px; }
   /* 1x1 只留徽标+Σ+输入/输出：藏缓存行与页脚，数值完整不切 */
   .strip.size-1x1 .mini-io > div:nth-child(n+3) { display: none; }

@@ -1318,7 +1318,7 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
   .shortcut-hint {
     display: none;
   }
-  /* 移动端 2 单元列：1x1 两张一行，1x2/2x2 占满整行（NavCard 内 span 2） */
+  /* 移动端 2 单元列：1x1/1x2 两张一行（含容器卡），2x2 占满整行（NavCard 内 span） */
   .card-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     /* 82px 行高（原 86）：2x2 两行+gap 约 174px，仍容纳名称+备注+指标+状态行 */

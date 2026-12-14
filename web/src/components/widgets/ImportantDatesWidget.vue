@@ -297,7 +297,7 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 @media (max-width: 760px) {
-  .list { overscroll-behavior: contain; }
+  .list { overscroll-behavior: contain; max-height: 220px; }
   .row { gap: 8px; padding: 6px; min-width: 0; }
   .row-icon { width: 22px; font-size: 17px; }
   .row-title { min-width: 0; font-size: 13.5px; }

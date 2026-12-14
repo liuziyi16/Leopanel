@@ -225,6 +225,7 @@ function onClick() {
         editing: editMode,
         dragging,
         bound,
+        preview,
         'drop-before': dropBefore,
         'drop-after': dropAfter,
       },
@@ -687,10 +688,64 @@ function onClick() {
   .nav-card {
     padding: 12px 13px;
   }
-  /* 移动端网格为 2 单元列：1x1 占 1 列（两张一行），1x2/2x2 占满整行 */
-  .nav-card.size-1-2,
+  /* 移动端网格为 2 单元列：1x1/1x2 占 1 列（两张一行，含绑定容器的
+     CPU/RAM 卡），2x2 内容多（名称+备注+指标+状态行）保留占满整行。
+     编辑器预览 stage 自带列宽，不参与半宽排布 */
+  .nav-card.size-1-2:not(.preview) {
+    grid-column: span 1;
+  }
   .nav-card.size-2-2 {
     grid-column: span 2;
+  }
+  /* 半宽 1x2（360 屏卡宽约 160px）：内边距收紧给内容让宽 */
+  .nav-card.size-1-2:not(.preview) {
+    padding: 10px 11px;
+  }
+  /* 普通 1x2：图标略缩，名称/备注在剩余约 90px 内省略号截断 */
+  .nav-card.size-1-2:not(.bound):not(.preview) .card-main {
+    gap: 9px;
+  }
+  .nav-card.size-1-2:not(.bound):not(.preview) .icon-tile {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+  }
+  .nav-card.size-1-2:not(.bound):not(.preview) .card-note {
+    font-size: 12px;
+  }
+  /* 绑定容器 1x2 半宽：横排（图标列+指标）指标只剩约 60px 必截断，
+     改竖排——图标+名称一行，CPU/RAM 整宽在下，数值完整显示 */
+  .nav-card.bound.size-1-2:not(.preview) .card-main {
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: center;
+    gap: 8px;
+  }
+  .nav-card.bound.size-1-2:not(.preview) .icon-col {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    /* 右上角状态点留位，名称不被压住 */
+    padding-right: 12px;
+  }
+  .nav-card.bound.size-1-2:not(.preview) .icon-tile {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+  }
+  .nav-card.bound.size-1-2:not(.preview) .card-name.under-icon {
+    flex: 1;
+    max-width: none;
+    font-size: 13.5px;
+    text-align: left;
+  }
+  .nav-card.bound.size-1-2:not(.preview) .metrics {
+    gap: 5px;
+  }
+  .nav-card.bound.size-1-2:not(.preview) .metric-label {
+    /* 数值不截断：半宽整行约 138px，CPU: 100% / RAM: 1023 MB 均放得下 */
+    overflow: visible;
+    text-overflow: clip;
   }
   .card-main {
     gap: 11px;
@@ -744,19 +799,22 @@ function onClick() {
     font-size: 15px;
     border-radius: 10px;
   }
-  /* 1x1 卡宽约 161px（360 屏），4x40px 一行放不下（原 34px 触控不足）：
+  /* 1x1/半宽 1x2 卡宽约 160px（360 屏），4x40px 一行放不下：
      改 2x2 网格，卡片底部预留相应高度 */
-  .nav-card.size-1-1.editing {
+  .nav-card.size-1-1.editing,
+  .nav-card.size-1-2:not(.preview).editing {
     padding-bottom: 100px;
   }
-  .size-1-1 .card-actions {
+  .size-1-1 .card-actions,
+  .size-1-2:not(.preview) .card-actions {
     display: grid;
     grid-template-columns: repeat(2, 40px);
     width: auto;
     right: 7px;
     gap: 6px;
   }
-  .size-1-1 .card-actions .icon-btn {
+  .size-1-1 .card-actions .icon-btn,
+  .size-1-2:not(.preview) .card-actions .icon-btn {
     width: 40px;
     height: 40px;
   }

@@ -19,7 +19,8 @@ const emit = defineEmits<{ refresh: [] }>()
   <div class="widget-shell glass">
     <div class="widget-head">
       <span v-if="status !== 'none'" class="dot" :class="status" aria-hidden="true" />
-      <span class="widget-title">{{ title }}</span>
+      <!-- head 插槽：自定义标题行内容（如日历的年月导航），缺省显示 title -->
+      <slot name="head"><span class="widget-title">{{ title }}</span></slot>
       <span v-if="loading" class="spinner" aria-label="加载中" />
       <button
         class="icon-btn refresh-btn dyn-btn"

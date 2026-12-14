@@ -256,6 +256,7 @@ function openItem(item: MediaItem) {
   .poster-grid {
     flex: 1;
     min-height: 0;
+    max-height: 324px;
     gap: 8px;
     overscroll-behavior: contain;
     align-content: start;
