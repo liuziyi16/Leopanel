@@ -173,6 +173,7 @@ function barClass(percent: number | null): string {
 
 <template>
   <WidgetShell
+    :class="`size-${instance.size.replace('x', '-')}`"
     title="Docker 容器"
     :status="status"
     :loading="loading"
@@ -436,4 +437,92 @@ function barClass(percent: number | null): string {
     font-size: 11px;
   }
 }
+
+@media (max-width: 760px) {
+  .summary {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    margin-bottom: 6px;
+  }
+  .big {
+    font-size: 24px;
+  }
+  .container-grid {
+    overscroll-behavior: contain;
+  }
+  .container-main {
+    gap: 8px;
+    min-height: 44px;
+  }
+  .container-icon {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+  }
+  .container-icon.emoji {
+    font-size: 22px;
+  }
+  .usage-line > span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .container-name {
+    font-size: 12.5px;
+  }
+  .row-actions {
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 5px;
+  }
+  .action-btn {
+    min-height: 40px;
+    padding: 6px 12px;
+    font-size: 13px;
+  }
+  /* 1x1（约 159px 宽）：双列容器卡每张只剩 60px、用量文字全挤没。
+     降级为单列紧凑行：图标 + 名称，藏用量条（点开 2x 尺寸看详情） */
+  .size-1-1 .summary .chip {
+    display: none;
+  }
+  .size-1-1 .big {
+    font-size: 20px;
+  }
+  .size-1-1 .container-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .size-1-1 .container-card {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 9px;
+    padding: 7px 9px;
+  }
+  .size-1-1 .container-main {
+    min-height: 0;
+  }
+  .size-1-1 .container-icon {
+    width: 34px;
+    height: 34px;
+  }
+  .size-1-1 .usage {
+    display: none;
+  }
+  .size-1-1 .container-name {
+    flex: 1;
+    min-width: 0;
+    margin-top: 0;
+    text-align: left;
+  }
+  .size-1-1 .state-dot {
+    top: 7px;
+    right: 7px;
+  }
+  .size-1-1 .row-actions {
+    margin-top: 0;
+    flex: 1 0 100%;
+    justify-content: flex-end;
+  }
+}
+
 </style>

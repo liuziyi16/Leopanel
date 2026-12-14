@@ -208,18 +208,31 @@ const navItems: { value: View; label: string }[] = [
     padding: 18px 14px calc(56px + env(safe-area-inset-bottom));
   }
   .brand {
+    flex: none;
+    min-width: 44px;
     min-height: 44px;
+    justify-content: center;
     font-size: 15.5px;
+  }
+  /* 自定义站点名过长时截断，不挤压导航到 <40px/项 */
+  .brand span {
+    max-width: 26vw;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .main-nav {
     flex: 1;
+    min-width: 0;
     max-width: 300px;
   }
   .main-nav button {
     flex: 1;
-    padding: 5px 8px;
+    min-width: 0;
+    padding: 5px 4px;
     min-height: 40px;
     font-size: 13.5px;
+    white-space: nowrap;
   }
 }
 @media (max-width: 380px) {

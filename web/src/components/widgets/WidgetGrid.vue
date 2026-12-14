@@ -425,6 +425,7 @@ function widgetName(inst: WidgetInstance): string {
         class="widget-cell"
         :class="[
           `size-${inst.size.replace('x', '-')}`,
+          `widget-${inst.widgetId}`,
           {
             disabled: !inst.enabled,
             dragging: dragId === inst.id,
@@ -725,9 +726,94 @@ function widgetName(inst: WidgetInstance): string {
   .widget-section {
     margin-top: 22px;
   }
+  .section-head {
+    flex-wrap: wrap;
+  }
+  .head-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-left: auto;
+  }
+  .head-actions .btn,
+  .modal-foot .btn {
+    min-height: 40px;
+  }
+  /* 开关视觉轨不变，命中区扩到 40px 高 */
+  .head-actions .switch,
+  .edit-bar .switch,
+  .form-row .switch {
+    height: 40px;
+    background: transparent;
+  }
+  .head-actions .switch::before,
+  .edit-bar .switch::before,
+  .form-row .switch::before {
+    content: '';
+    position: absolute;
+    inset: 8.5px 0;
+    border-radius: 999px;
+    background: var(--border-strong);
+  }
+  .head-actions .switch.on::before,
+  .edit-bar .switch.on::before,
+  .form-row .switch.on::before {
+    background: var(--green);
+  }
+  .head-actions .switch::after,
+  .edit-bar .switch::after,
+  .form-row .switch::after {
+    top: 11.5px;
+  }
+  /* 1x1 约半屏宽、近方形；2x1 全宽，2x2 全宽双高 */
   .widget-grid {
-    grid-template-columns: repeat(2, 1fr);
-    grid-auto-rows: 140px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: 152px;
+  }
+  .widget-cell {
+    min-height: 0;
+  }
+  /* 内容本质需要纵向空间的 2x1（月历/逐小时天气/海报与容器网格/
+     重要日期 3 行列表）在手机上全宽双高，否则格内只剩滚动陷阱或
+     被外壳裁切；其余 2x1（NAS/待办/magpie 等）保持单高 */
+  .widget-cell.size-2-1.widget-calendar,
+  .widget-cell.size-2-1.widget-weather,
+  .widget-cell.size-2-1.widget-media-recommendations,
+  .widget-cell.size-2-1.widget-docker-containers,
+  .widget-cell.size-2-1.widget-important-dates {
+    grid-row: span 2;
+  }
+  /* 编辑条：1x1 内 6 个控件放不下一行，改 3 列两行、每钮 40px */
+  .edit-bar {
+    display: grid;
+    grid-template-columns: repeat(3, 40px);
+    justify-content: end;
+    justify-items: center;
+    gap: 2px;
+    padding: 4px;
+  }
+  .edit-bar .icon-btn,
+  .edit-bar .size-btn {
+    width: 100%;
+    min-width: 40px;
+    height: 40px;
+  }
+  .edit-bar .switch {
+    margin: 0;
+  }
+  .catalog-item {
+    min-height: 56px;
+  }
+  .segmented {
+    flex-wrap: wrap;
+  }
+  .segmented button {
+    min-height: 40px;
+    padding: 6px 16px;
+  }
+  .field input {
+    min-height: 44px;
+    font-size: 16px; /* 防 iOS 聚焦自动放大 */
   }
 }
 </style>

@@ -870,32 +870,155 @@ function stateCls(state: TorrentState): string {
   }
 }
 @media (max-width: 720px) {
-  .overview {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* 卡头：图标+名称+状态一行，打开/刷新整行均分（原 btn-sm 仅约 28px 高且换行参差） */
+  .dl-head {
+    gap: 8px;
   }
-  .panels {
-    grid-template-columns: 1fr;
+  .type-tile {
+    width: 40px;
+    height: 40px;
+  }
+  .dl-title {
+    flex: 1;
+  }
+  .dl-name {
+    font-size: 17px;
+  }
+  .dl-head .spacer {
+    display: none;
+  }
+  .dl-head .chip {
+    font-size: 11.5px;
+    padding: 2px 8px;
+  }
+  .dl-head .btn {
+    order: 5;
+    flex: 1 1 40%;
+    min-height: 44px;
+    font-size: 14px;
   }
   .updated {
     display: none;
   }
-  .dl-name {
-    font-size: 18px;
+  .notice-retry {
+    min-height: 40px;
+    flex: none;
+  }
+  .section-h {
+    margin: 18px 0 10px;
+    font-size: 15.5px;
+  }
+  /* 运行概览 2×2：值字号随屏宽缩放（原 22px 在 360 屏「123.4 MB/s」被省略号截断） */
+  .overview {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: min(var(--density-widget-gap), 10px);
+  }
+  .tile {
+    padding: 12px;
+    gap: 5px;
+  }
+  .tile-label {
+    font-size: 12.5px;
+  }
+  .tile-value {
+    font-size: clamp(17px, 5.2vw, 20px);
+  }
+  .panels {
+    grid-template-columns: 1fr;
+    gap: min(var(--density-widget-gap), 12px);
+  }
+  .panel {
+    padding: 13px 14px;
+  }
+  .panel-head {
+    margin-bottom: 10px;
+  }
+  .window-select {
+    /* 触控 40px；16px 字号防 iOS 聚焦自动缩放（与搜索框一致） */
+    min-height: 40px;
+    max-width: 62%;
+    padding: 6px 10px;
+    font-size: 16px;
+  }
+  /* 趋势图在窄屏降高，图例/累计不再被 150px 高图挤到一屏外 */
+  .chart {
+    height: 112px;
+  }
+  .chart-empty {
+    min-height: 112px;
+  }
+  .chart-legend {
+    gap: 6px 12px;
+    font-size: 12.5px;
+  }
+  .cumulative {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 12px;
+  }
+  .cum-value {
+    font-size: 15px;
+    white-space: nowrap;
+  }
+  .dist-rows {
+    gap: 9px;
+    font-size: 13px;
+  }
+  .status-rows > div {
+    padding: 7px 0;
+    font-size: 13px;
+  }
+  .task-toolbar {
+    gap: 10px;
+  }
+  .search-field {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .search-field input {
+    min-height: 44px;
+    font-size: 16px;
   }
   .task-tabs {
     width: 100%;
   }
   .task-tabs button {
     flex: 1;
-    padding: 11px 6px;
+    min-width: 0;
+    padding: 11px 4px;
     min-height: 44px;
+    font-size: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
-  .search-field input {
-    min-height: 44px;
-    font-size: 16px;
-  }
+  /* 种子列表不再内嵌滚动（原 50vh 套在弹窗滚动里是双重滚动陷阱），整弹窗一起滚 */
   .torrent-list {
-    max-height: 50vh;
+    max-height: none;
+    overflow-y: visible;
+  }
+  .torrent-row {
+    padding: 12px 2px;
+  }
+  /* 种子名整行两行显示（触屏无 hover 看全名），状态/分类 chip 排到下一行 */
+  .torrent-main {
+    flex-wrap: wrap;
+    gap: 5px 8px;
+  }
+  .torrent-name {
+    flex: 1 1 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    line-height: 1.4;
+    font-size: 14px;
+  }
+  .torrent-meta {
+    gap: 4px 12px;
+    font-size: 12.5px;
   }
 }
 </style>

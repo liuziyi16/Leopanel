@@ -49,6 +49,7 @@ const bars = computed(() => {
 
 <template>
   <WidgetShell
+    :class="`size-${instance.size.replace('x', '-')}`"
     title="NAS 状态"
     :status="status"
     :loading="loading"
@@ -118,12 +119,38 @@ const bars = computed(() => {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-@media (max-width: 560px) {
+@media (max-width: 760px) {
+  .bars {
+    gap: 7px;
+    min-width: 0;
+    min-height: 0;
+  }
+  /* 原 34+40(min)+42+间距 在 360px 的 1x1 内宽里溢出 */
+  .bar-row {
+    grid-template-columns: 30px minmax(0, 1fr) 40px;
+    gap: 7px;
+  }
+  .bar-track {
+    min-width: 0;
+  }
+  .bar-label {
+    font-size: 12.5px;
+  }
   .bar-detail {
     display: none;
   }
-  .bar-row {
-    grid-template-columns: 34px 1fr 42px;
+  /* 2x1/2x2 手机上是全宽，明细放得下，不必跟 1x1 一起藏 */
+  .size-2-1 .bar-row,
+  .size-2-2 .bar-row {
+    grid-template-columns: 34px minmax(0, 1fr) 42px minmax(0, auto);
+  }
+  .size-2-1 .bar-detail,
+  .size-2-2 .bar-detail {
+    display: block;
+  }
+  .foot {
+    font-size: 12.5px;
+    margin-top: 5px;
   }
 }
 </style>

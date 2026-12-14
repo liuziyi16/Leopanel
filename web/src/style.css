@@ -86,6 +86,10 @@ html,
 body {
   margin: 0;
   padding: 0;
+  /* 横向溢出兜底：clip 不破坏 sticky（hidden 会），内部横滚条不受影响 */
+  overflow-x: clip;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 body {
@@ -591,6 +595,11 @@ table.data tbody tr:hover {
     padding: 18px 16px;
     max-height: calc(100dvh - 24px);
   }
+  /* 弹窗关闭等图标按钮触控目标 >=40px（视觉字形不变） */
+  .icon-btn {
+    width: 40px;
+    height: 40px;
+  }
 }
 
 input[type='range'] {
@@ -646,11 +655,28 @@ input[type='range']:focus {
   padding: 22px var(--page-pad-x) 72px;
 }
 @media (max-width: 720px) {
-  /* 与 App.vue 移动端规则对齐（安全区），仅边距略收窄 */
+  /* 与 App.vue 移动端规则对齐（安全区）；页边距随密度档位，
+     但触控目标尺寸由各组件固定 >=40px，不随 compact 缩小 */
   #app .topbar-inner {
     padding: calc(8px + env(safe-area-inset-top)) 14px 8px;
   }
   #app .content {
     padding: 16px 14px calc(56px + env(safe-area-inset-bottom));
+  }
+  :root[data-density='loose'] #app .topbar-inner {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  :root[data-density='loose'] #app .content {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  :root[data-density='compact'] #app .topbar-inner {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  :root[data-density='compact'] #app .content {
+    padding-left: 12px;
+    padding-right: 12px;
   }
 }

@@ -67,4 +67,11 @@ const title = computed(
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+@media (max-width: 760px) {
+  .main { flex-wrap: wrap; gap: 4px 7px; min-width: 0; }
+  .big { font-size: 34px; }
+  .foot { font-size: 12.5px; }
+}
+
 </style>

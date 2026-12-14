@@ -212,22 +212,37 @@ const emit = defineEmits<{
 
 @media (max-width: 720px) {
   .group-section {
-    margin-top: 24px;
+    /* 随密度档位（compact 18 / 标准 30 / loose 32），不再固定 24px */
+    margin-top: var(--density-group-gap);
   }
   .group-head {
     margin-bottom: 12px;
+    flex-wrap: wrap;
+    row-gap: 4px;
   }
   .group-title h2 {
     font-size: 15.5px;
+    min-width: 0;
   }
   .group-title {
-    min-height: 40px;
+    flex: 1 1 auto;
+    min-width: 44px;
+    min-height: 44px;
+    padding-right: 8px;
+  }
+  /* 编辑模式 6 个 40px 按钮 = 260px，与标题同行会把组名挤到只剩一两字；
+     操作区整行下移右对齐（drag-handle 仅编辑模式渲染，移动端隐藏但可作 :has 标记） */
+  .group-head:has(.drag-handle) .group-actions {
+    flex-basis: 100%;
+    margin-left: 0;
+    justify-content: flex-end;
   }
   /* 触屏拖拽不可用，隐藏拖拽手柄，靠上下移按钮排序 */
   .drag-handle {
     display: none;
   }
   .group-actions {
+    flex: none;
     gap: 4px;
   }
   .group-actions .icon-btn {

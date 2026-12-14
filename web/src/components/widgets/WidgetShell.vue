@@ -104,5 +104,33 @@ const emit = defineEmits<{ refresh: [] }>()
   gap: 2px;
   justify-content: center;
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .widget-shell {
+    /* 宽松密度 20px 内边距在 1x1（约 159px 宽）太吃内容，封顶 */
+    padding: min(var(--density-card-pad-y), 12px) min(var(--density-card-pad-x), 13px);
+  }
+  .widget-head {
+    padding-right: 34px; /* 给绝对定位的刷新钮留位，标题不被压 */
+  }
+  .widget-body {
+    min-width: 0;
+  }
+  /* 刷新钮：40px 命中区、触屏常显（原 24px 且 hover 才显形），
+     绝对定位不撑高标题行、不挤压内容区 */
+  .refresh-btn {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 40px;
+    height: 40px;
+    font-size: 15px;
+    opacity: 0.55;
+  }
+  .refresh-btn:active {
+    opacity: 1;
+  }
 }
 </style>

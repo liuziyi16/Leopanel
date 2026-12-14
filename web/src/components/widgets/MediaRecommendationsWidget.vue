@@ -53,6 +53,7 @@ function openItem(item: MediaItem) {
 
 <template>
   <WidgetShell
+    :class="`size-${instance.size.replace('x', '-')}`"
     title="影视推荐"
     :status="status"
     :loading="loading"
@@ -225,4 +226,85 @@ function openItem(item: MediaItem) {
   justify-content: center;
   flex: 1;
 }
+
+@media (max-width: 760px) {
+  .tabs {
+    gap: 2px;
+    margin-bottom: 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+  }
+  .tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .tabs button {
+    flex: none;
+    min-height: 40px;
+    padding: 6px 13px;
+    font-size: 13px;
+  }
+  .tabs .chip {
+    flex: none;
+  }
+  .note {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .poster-grid {
+    flex: 1;
+    min-height: 0;
+    gap: 8px;
+    overscroll-behavior: contain;
+    align-content: start;
+  }
+  .item-title {
+    font-size: 12.5px;
+    overflow-wrap: anywhere;
+  }
+  .source {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-top: 5px;
+  }
+  /* 1x1：海报网格单列时一张海报比格子还高、只剩纵向滚动陷阱。
+     降级为横向海报条（有意横滑）：藏 tabs/来源/年份，标题单行 */
+  .size-1-1 .tabs,
+  .size-1-1 .source,
+  .size-1-1 .item-year {
+    display: none;
+  }
+  .size-1-1 .poster-grid {
+    display: flex;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-snap-type: x proximity;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    flex: 1;
+    align-items: flex-start;
+    padding-bottom: 2px;
+  }
+  .size-1-1 .poster-grid::-webkit-scrollbar {
+    display: none;
+  }
+  .size-1-1 .poster-card {
+    flex: 0 0 52px;
+    scroll-snap-align: start;
+  }
+  .size-1-1 .item-title {
+    display: block;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-size: 11.5px;
+  }
+  .size-1-1 .rating {
+    font-size: 10.5px;
+    padding: 0 4px;
+  }
+}
+
 </style>

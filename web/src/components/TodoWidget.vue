@@ -163,4 +163,38 @@ li {
     margin-top: 22px;
   }
 }
+
+@media (max-width: 760px) {
+  .todo-widget {
+    padding: 14px;
+  }
+  header {
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    margin-bottom: 8px;
+  }
+  .counts {
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
+  .empty {
+    display: flex;
+    align-items: center;
+    min-height: 40px;
+    margin: 0;
+  }
+  ul {
+    gap: 4px;
+  }
+  li {
+    min-height: 28px;
+    font-size: 13.5px;
+    gap: 8px;
+  }
+  .due {
+    white-space: nowrap;
+    font-size: 12px;
+  }
+}
+
 </style>

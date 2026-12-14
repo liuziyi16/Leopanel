@@ -274,14 +274,154 @@ function formatDuration(totalSeconds: number): string {
 }
 @media (max-width: 720px) {
   .panel {
-    padding: 16px;
+    /* 内边距跟密度档走（紧凑 11/13、标准 15/17、宽松封顶 16/18）；
+       --emby-pad-x 供海报条出血到面板边缘时对齐 */
+    --emby-pad-x: min(calc(var(--density-card-pad-x) + 2px), 18px);
+    padding: min(calc(var(--density-card-pad-y) + 2px), 16px) var(--emby-pad-x);
   }
   .segmented button {
-    min-height: 40px;
+    min-height: 44px;
     padding: 4px 12px;
+    white-space: nowrap;
   }
   .title-cell {
     max-width: 180px;
+  }
+  /* 海报条：出血到面板边缘横滑，下一张露头提示可滑；
+     contain 防横滑带跑页面，隐藏滚动条，snap 对齐 */
+  .latest-strip {
+    gap: min(calc(var(--density-chip-gap) + 2px), 12px);
+    margin-left: calc(-1 * var(--emby-pad-x));
+    margin-right: calc(-1 * var(--emby-pad-x));
+    margin-bottom: 14px;
+    padding-left: var(--emby-pad-x);
+    padding-right: var(--emby-pad-x);
+    padding-bottom: 2px;
+    scroll-padding-left: var(--emby-pad-x);
+    scroll-snap-type: x proximity;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .latest-strip::-webkit-scrollbar {
+    display: none;
+  }
+  .latest-card {
+    /* 360px→86px、390px→94px、430px→96px，恒露约 3.3 张（原固定 92px 在 360 屏只露 2.8 张） */
+    width: clamp(84px, 24vw, 96px);
+    scroll-snap-align: start;
+  }
+  .latest-title {
+    /* 预留两行，1 行/2 行标题的 meta 都对齐 */
+    min-height: calc(2 * 1.35em);
+  }
+  .latest-meta {
+    /* 「电影 · 2026-12-14 11:50」在海报宽下单行必截断，改两行完整显示 */
+    white-space: normal;
+    line-height: 1.35;
+    min-height: calc(2 * 1.35em);
+    overflow: visible;
+    text-overflow: clip;
+  }
+  .total-line {
+    font-size: 13.5px;
+  }
+  .total-line strong {
+    font-size: 15.5px;
+  }
+}
+@media (max-width: 560px) {
+  /* 播放记录表：5 列在手机上改卡片式行，免横滑陷阱和列挤压换行 */
+  .table-wrap {
+    overflow-x: visible;
+  }
+  table.data,
+  table.data tbody {
+    display: block;
+  }
+  table.data thead {
+    /* 视觉隐藏表头，保留给读屏 */
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  table.data tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'title user'
+      'duration plays'
+      'date date';
+    column-gap: 12px;
+    row-gap: 2px;
+    padding: 11px 2px;
+    border-bottom: 1px solid var(--border);
+  }
+  table.data tbody tr:last-child {
+    border-bottom: none;
+  }
+  table.data td {
+    padding: 0;
+    border-bottom: none;
+    font-size: 13px;
+    min-width: 0;
+  }
+  .title-cell {
+    grid-area: title;
+    max-width: none;
+    font-size: 14.5px;
+    font-weight: 600;
+  }
+  table.data td:nth-child(2) {
+    grid-area: user;
+    text-align: right;
+    max-width: 96px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  table.data td:nth-child(3) {
+    grid-area: duration;
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+  }
+  table.data td:nth-child(3)::before {
+    content: '时长 ';
+    color: var(--text-3);
+  }
+  table.data td:nth-child(4) {
+    grid-area: plays;
+    text-align: right;
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+  }
+  table.data td:nth-child(4)::after {
+    content: ' 次';
+    color: var(--text-3);
+  }
+  table.data td:nth-child(5) {
+    grid-area: date;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+}
+@media (max-width: 480px) {
+  /* 标题与天数切换上下排，切换条整行均分，不再挤在一行换行参差 */
+  .panel-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .segmented {
+    display: flex;
+  }
+  .segmented button {
+    flex: 1;
+    padding: 4px 6px;
+    font-size: 13.5px;
   }
 }
 </style>

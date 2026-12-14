@@ -152,6 +152,26 @@ const hasAlerts = computed(
   color: var(--accent);
   font-weight: 650;
 }
+@media (max-width: 720px) {
+  .alerts-bar {
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .alert-item {
+    /* 原 padding 5px/13px 字 => 高约 30px，触控不足；长域名/仓库名还会溢出 */
+    min-height: 44px;
+    max-width: 100%;
+    padding: 9px 14px;
+    border-radius: 18px;
+    font-size: 13.5px;
+    line-height: 1.45;
+    text-align: left;
+  }
+  .alert-item > span:last-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}
 .alert-item .dot {
   width: 8px;
   height: 8px;

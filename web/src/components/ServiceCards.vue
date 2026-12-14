@@ -821,27 +821,166 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
 }
 @media (max-width: 720px) {
   .service-section {
-    margin-top: 24px;
+    /* 纵向节奏跟密度档走，手机上封顶免得宽松档留白过大 */
+    margin-top: clamp(20px, var(--density-group-gap), 28px);
   }
   .service-grid {
     grid-template-columns: 1fr;
+    gap: var(--density-widget-gap);
   }
   .service-card {
-    padding: 14px 16px;
-    min-height: 44px;
+    /* 内边距跟密度档走（紧凑 11/13、标准 15/17、宽松封顶 16/18）；
+       --svc-pad-x 供海报条出血到卡片边缘时对齐 */
+    --svc-pad-x: min(calc(var(--density-card-pad-x) + 2px), 18px);
+    padding: min(calc(var(--density-card-pad-y) + 2px), 16px) var(--svc-pad-x);
+  }
+  .card-head {
+    gap: 9px;
+    margin-bottom: 12px;
+  }
+  .type-tile {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+  }
+  .card-name {
+    font-size: clamp(14px, calc(var(--density-font-size) - 0.5px), 15px);
+  }
+  .conn-state {
+    gap: 5px;
+    font-size: 12px;
   }
   .open-btn {
-    width: 40px;
+    /* 触控目标 44px，负边距吃掉卡片内边距，不挤标题也不撑高卡头 */
+    width: 44px;
+    height: 44px;
+    margin: -6px -8px -6px 0;
+  }
+  /* 下载器 2×2：收紧格距/内边距，值字号随屏宽缩放防省略号 */
+  .dl-tiles {
+    gap: min(var(--density-widget-gap), 10px);
+  }
+  .dl-tile {
+    padding: 10px 6px;
+    gap: 2px;
+  }
+  .dl-tile-label {
+    font-size: 12px;
+  }
+  .dl-tile-value {
+    font-size: clamp(15.5px, 4.6vw, 17px);
+  }
+  .spark-wrap {
+    margin-top: 8px;
+    padding: 7px 8px;
+  }
+  .spark {
     height: 40px;
+  }
+  .stats {
+    gap: 8px;
+  }
+  .stat-value {
+    font-size: 16px;
+  }
+  /* 正在播放：用户名+标题一行，进度条整行，避免标题被挤成几个字 */
+  .np-row {
+    display: grid;
+    grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+    gap: 4px 10px;
+  }
+  .np-user {
+    max-width: 96px;
+  }
+  .np-bar {
+    grid-column: 1 / -1;
+    width: auto;
+  }
+  .energy,
+  .latest {
+    margin-top: 12px;
+    padding-top: 11px;
+  }
+  .energy-head {
+    margin-bottom: 6px;
+  }
+  .energy-range button {
+    /* 原 26px 高点不准，提到与全站一致的 40px */
+    min-height: 40px;
+    min-width: 46px;
+    padding: 4px 12px;
+    font-size: 12.5px;
+  }
+  /* HA 三个数：固定三列上下排（值上标签下），不再 flex 换行参差 */
+  .energy-nums {
+    display: grid;
+    /* auto-fit：无峰值时两列均分，有峰值时三列 */
+    grid-template-columns: repeat(auto-fit, minmax(78px, 1fr));
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .energy-num {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    min-width: 0;
+  }
+  .energy-num strong {
+    font-size: clamp(14.5px, 4.3vw, 16px);
+    white-space: nowrap;
+  }
+  .energy-num .small {
+    font-size: 11.5px;
+    line-height: 1.35;
+  }
+  .energy-chart {
+    height: 64px;
+  }
+  /* Emby 海报条：出血到卡片边缘横滑，下一张露头提示可滑；
+     contain 防横滑带跑页面，隐藏滚动条，snap 对齐 */
+  .latest-strip {
+    gap: min(calc(var(--density-chip-gap) + 2px), 12px);
+    margin-left: calc(-1 * var(--svc-pad-x));
+    margin-right: calc(-1 * var(--svc-pad-x));
+    padding-left: var(--svc-pad-x);
+    padding-right: var(--svc-pad-x);
+    padding-bottom: 2px;
+    scroll-padding-left: var(--svc-pad-x);
+    scroll-snap-type: x proximity;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .latest-strip::-webkit-scrollbar {
+    display: none;
+  }
+  .latest-card {
+    /* 360px→83px、390px→90px、430px→92px，恒露约 3.5 张 */
+    width: clamp(80px, 23vw, 92px);
+    scroll-snap-align: start;
+  }
+  .latest-title {
+    font-size: 12.5px;
+    /* 预留两行，1 行/2 行标题的 meta 都对齐 */
+    min-height: calc(2 * 1.35em);
+  }
+  .latest-meta {
+    /* 原单行省略号把「类型·年份·入库时间」截没，改两行完整显示 */
+    white-space: normal;
+    line-height: 1.35;
+    min-height: calc(2 * 1.35em);
+    overflow: visible;
+    text-overflow: clip;
+  }
+  .card-error {
+    /* 触屏没有 hover title，错误信息完整换行显示 */
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 @media (max-width: 480px) {
   /* 四格在窄屏收成 2×2，值和标签都不挤 */
   .stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .np-bar {
-    width: 60px;
   }
 }
 </style>

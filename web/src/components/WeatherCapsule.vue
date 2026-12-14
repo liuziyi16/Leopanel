@@ -835,4 +835,157 @@ export default defineComponent({
     display: none;
   }
 }
+
+@media (max-width: 760px) {
+  /* ---- hero 常驻面板 ---- */
+  .weather-panel.hero {
+    gap: 8px;
+  }
+  .hero .now {
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    min-width: 0;
+  }
+  .hero .now-icon {
+    font-size: 34px;
+  }
+  .now-main {
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    min-width: 0;
+  }
+  .now-temp {
+    font-size: 36px;
+  }
+  .now-meta {
+    flex-basis: 100%;
+    overflow-wrap: anywhere;
+  }
+  .alert {
+    padding: 7px 10px;
+    font-size: 13px;
+  }
+  .alert-text,
+  .alert-summary {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  /* 逐小时条是有意横滑：吸附 + 不把横滑传给页面，藏滚动条 */
+  .hour-strip {
+    scroll-snap-type: x proximity;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .hour-strip::-webkit-scrollbar {
+    display: none;
+  }
+  .hour {
+    flex-basis: 52px;
+    scroll-snap-align: start;
+  }
+  .foot {
+    gap: 4px 10px;
+    font-size: 12px;
+  }
+  .foot-stats {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .placeholder {
+    flex-wrap: wrap;
+    text-align: center;
+    min-height: 64px;
+    padding: 6px 0;
+  }
+  .placeholder .btn {
+    min-height: 40px;
+    padding: 6px 16px;
+  }
+
+  /* ---- 小组件格内：手机上 2x 尺寸是全宽（约 332px），桌面横排
+     （当前天气列 + 主区）会把主区挤到约 100-150px。统一改纵排，
+     当前天气一行、提醒/逐小时占满整宽 ---- */
+  .weather-panel.widget {
+    flex-direction: column;
+    gap: 6px;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .widget .now {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .widget .now-icon {
+    font-size: 30px;
+  }
+  .widget .now-temp {
+    font-size: 32px;
+  }
+  .widget .now-cond {
+    font-size: 15px;
+  }
+  /* 城市已在小组件标题（天气 · 城市）里，格内再显示只会挤爆一行 */
+  .widget .now-city {
+    display: none;
+  }
+  .widget .main {
+    min-height: 0;
+    justify-content: flex-start;
+  }
+  /* 2x1 手机上已升为全宽双高（WidgetGrid），体感/湿度一行放得下 */
+  .widget.size-2-1 .now-meta {
+    display: block;
+    flex-basis: auto;
+    font-size: 12px;
+  }
+  .widget.size-2-1 .alert,
+  .widget.size-2-2 .alert {
+    padding: 6px 10px;
+    font-size: 13px;
+  }
+  .widget.size-2-1 .hour {
+    padding: 5px 2px 6px;
+    font-size: 12px;
+  }
+  .widget.size-2-1 .hour-icon {
+    font-size: 16px;
+  }
+  .widget.size-2-1 .prob-bar {
+    display: block;
+  }
+  /* 2x2：曲线压矮、藏 12 小时统计行，给逐日 chip 留位防裁切 */
+  .widget.size-2-2 .curve {
+    height: 32px;
+  }
+  .widget.size-2-2 .foot-stats {
+    display: none;
+  }
+  .widget.size-2-2 .now-meta {
+    display: none;
+  }
+  .widget.size-2-1 .main {
+    justify-content: center;
+  }
+  /* 1x1（约 159x152）：图标+温度+状况一行，提醒在下 */
+  .widget.size-1-1 .now {
+    gap: 6px;
+  }
+  .widget.size-1-1 .now-icon {
+    font-size: 26px;
+  }
+  .widget.size-1-1 .now-temp {
+    font-size: 28px;
+  }
+  .widget.size-1-1 .now-cond {
+    font-size: 14px;
+  }
+  .widget.size-1-1 .alert {
+    font-size: 12.5px;
+    padding: 6px 8px;
+    line-height: 1.45;
+  }
+}
+
 </style>

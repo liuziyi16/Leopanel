@@ -79,11 +79,23 @@ const lunarText = computed(() => {
   color: var(--text-2);
 }
 @media (max-width: 720px) {
+  .greeting {
+    font-size: 14px;
+  }
   .clock {
-    font-size: 46px;
+    /* 360px 下 46px 固定字号 + 秒数易贴边，随视口缩放且不换行 */
+    font-size: clamp(40px, 11.5vw, 46px);
+    white-space: nowrap;
+  }
+  .date-line {
+    margin-top: 6px;
+    gap: 2px 10px;
   }
   .date-main {
-    font-size: 16.5px;
+    font-size: 15.5px;
+  }
+  .date-lunar {
+    font-size: 12.5px;
   }
 }
 </style>

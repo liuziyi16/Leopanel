@@ -595,4 +595,108 @@ function onRefresh() {
   padding: 6px 10px;
   font-size: 13.5px;
 }
+
+@media (max-width: 760px) {
+  .mini-day {
+    font-size: 34px;
+  }
+  .mini-sub,
+  .mini-lunar,
+  .mini-todos {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .mini-todos {
+    font-size: 12.5px;
+  }
+  /* 翻月/回到今天命中区 40px（原 26px / 约 24px） */
+  .cal-nav {
+    gap: 2px;
+    margin-bottom: 2px;
+  }
+  .nav-btn {
+    width: 40px;
+    height: 40px;
+    flex: none;
+    font-size: 19px;
+  }
+  .today-btn {
+    min-height: 40px;
+    padding: 6px 10px;
+    flex: none;
+  }
+  .cal-lunar {
+    min-width: 0;
+    font-size: 12.5px;
+  }
+  .weekday {
+    font-size: 11.5px;
+    padding: 0 0 2px;
+  }
+  /* 2x1 手机上已升为全宽双高（WidgetGrid），不再用桌面紧凑字号 */
+  .cal-grid.compact .cell-day {
+    font-size: 13.5px;
+  }
+  .cell-day {
+    font-size: 13.5px;
+  }
+  .cell-lunar {
+    font-size: 10px;
+    transform: none;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .day-panel {
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    max-height: calc(100% - 16px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 8px 10px 10px;
+  }
+  .day-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .day-head .icon-btn {
+    width: 40px;
+    height: 40px;
+    flex: none;
+    margin: -6px -8px -6px 0;
+  }
+  .day-todos {
+    overscroll-behavior: contain;
+  }
+  .day-todo {
+    min-width: 0;
+    padding: 3px 0;
+  }
+  .day-todo-title {
+    flex: 1;
+    min-width: 0;
+  }
+  .day-todo .chip {
+    flex: none;
+    padding: 1px 7px;
+    font-size: 11.5px;
+  }
+  .quick-add {
+    gap: 6px;
+  }
+  .quick-add input {
+    min-height: 44px;
+    font-size: 16px; /* 防 iOS 聚焦自动放大 */
+    padding: 8px 10px;
+  }
+  .quick-add .btn {
+    min-height: 44px;
+    padding: 6px 14px;
+    flex: none;
+  }
+}
+
 </style>

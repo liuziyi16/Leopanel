@@ -66,4 +66,11 @@ const status = computed<'ok' | 'warn' | 'none'>(() =>
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+@media (max-width: 760px) {
+  .main { gap: 4px 8px; min-width: 0; }
+  .state { font-size: 24px; }
+  .foot { font-size: 12.5px; }
+}
+
 </style>

@@ -236,15 +236,26 @@ function onClick() {
     max-width: none;
     min-height: 44px;
   }
+  /* compact 密度只收间距/字号，触控高度不低于标准档 */
   :root[data-density='compact'] .compact-chip {
-    min-height: 40px;
+    min-height: 44px;
+  }
+  .chip-name {
+    font-size: 14px;
   }
   .compact-chip.editing {
     flex-basis: 100%;
+    min-height: 56px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+  .chip-actions {
+    gap: 4px;
   }
   .chip-actions .icon-btn {
-    width: 30px;
-    height: 30px;
+    width: 40px;
+    height: 40px;
+    font-size: 14px;
   }
 }
 </style>

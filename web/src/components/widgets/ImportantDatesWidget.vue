@@ -55,6 +55,7 @@ function onKeydown(e: KeyboardEvent) {
 
 <template>
   <WidgetShell
+    :class="`size-${instance.size.replace('x', '-')}`"
     title="重要日期"
     :status="hasToday ? 'warn' : 'none'"
     :loading="loading"
@@ -103,7 +104,7 @@ function onKeydown(e: KeyboardEvent) {
         >
           💡 {{ nearest.tip }}
         </div>
-        <div v-if="items.length > 1" class="faint small">还有 {{ items.length - 1 }} 个日期</div>
+        <div v-if="items.length > 1" class="faint small mini-more">还有 {{ items.length - 1 }} 个日期</div>
       </div>
 
       <!-- 2x1 / 2x2：倒计时列表 -->
@@ -294,4 +295,21 @@ function onKeydown(e: KeyboardEvent) {
 .more {
   padding: 2px 8px;
 }
+
+@media (max-width: 760px) {
+  .list { overscroll-behavior: contain; }
+  .row { gap: 8px; padding: 6px; min-width: 0; }
+  .row-icon { width: 22px; font-size: 17px; }
+  .row-title { min-width: 0; font-size: 13.5px; }
+  .title-text { min-width: 0; }
+  .who { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .row-title .chip { flex: none; padding: 1px 7px; font-size: 11.5px; }
+  .countdown { font-size: 13px; white-space: nowrap; }
+  /* 1x1：标题+大字+日期+提醒已占满，收小大字并藏「还有 N 个」防裁切 */
+  .mini-count { font-size: 30px; }
+  .mini-more { display: none; }
+  .mini-sub, .mini-tip { font-size: 12.5px; }
+  .empty .btn { min-height: 40px; padding: 6px 16px; }
+}
+
 </style>

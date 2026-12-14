@@ -98,4 +98,14 @@ const status = computed<'ok' | 'bad' | 'none'>(() => {
   justify-content: center;
   flex: 1;
 }
+
+@media (max-width: 760px) {
+  .summary { flex-wrap: wrap; gap: 4px 8px; }
+  .big { font-size: 24px; }
+  .list { overscroll-behavior: contain; }
+  .row { font-size: 13px; padding: 3px 0; min-width: 0; }
+  .row .title { min-width: 0; }
+  .row .chip { flex: none; padding: 1px 7px; font-size: 11.5px; }
+}
+
 </style>

@@ -1400,8 +1400,15 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
 @media (max-width: 720px) {
   .hero {
     grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
+    gap: min(var(--density-widget-gap), 12px);
     margin-top: 2px;
+  }
+  .hero > * {
+    min-width: 0;
+  }
+  /* 天气逐小时横滚条：横滑不带动整页（组件本体不在本次范围，用 :deep 约束） */
+  .hero :deep(.hour-strip) {
+    overscroll-behavior-x: contain;
   }
   .toolbar {
     flex-direction: column;
@@ -1420,41 +1427,75 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
   .search-box input {
     height: 46px;
     font-size: 16px; /* 防 iOS 聚焦自动缩放 */
+    padding-right: 50px; /* 清空按钮 40px，不再压住输入文字 */
   }
   .search-engine {
     height: 46px;
-    max-width: 104px;
-    font-size: 13px;
+    width: 96px;
+    max-width: 96px;
+    padding: 0 4px;
+    margin-right: 6px;
+    font-size: 16px; /* select <16px 同样触发 iOS 聚焦缩放 */
   }
   .search-box .icon-btn {
     width: 40px;
     height: 40px;
   }
+  /* 一行排完 segmented+跟随自动+快速打开+编辑：原 flex-wrap 在
+     「跟随自动」出现时把按钮挤到第二行孤行；收紧内边距后 360px 可容纳 */
   .toolbar-right {
     margin-left: 0;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    gap: 8px;
   }
   .toolbar-right .segmented {
-    flex: 1;
+    flex: 1 1 auto;
+    min-width: 0;
   }
   .toolbar-right .segmented button {
     flex: 1;
-    min-height: 40px;
+    min-width: 0;
+    padding: 4px 8px;
+    min-height: 44px;
+    white-space: nowrap;
   }
   .toolbar-right .btn {
+    flex: none;
     min-height: 44px;
+    padding: 7px 10px;
+    font-size: 13.5px;
+  }
+  .toolbar-right .btn-sm {
+    padding: 4px 8px;
+  }
+  .autobind-banner span {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+  .autobind-banner .btn {
+    flex: 1;
+    min-height: 44px;
+  }
+  /* 触屏无键盘，快捷键提示只占行高 */
+  .shortcut-hint {
+    display: none;
   }
   /* 移动端 2 单元列：1x1 两张一行，1x2/2x2 占满整行（NavCard 内 span 2） */
   .card-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-auto-rows: minmax(78px, auto);
-    gap: 10px;
+    /* 86px 行高：2x2（两行+gap=182px）容纳 名称+2行备注+CPU/RAM+状态行，
+       原 78px 行高在 360px 下会裁掉状态行 */
+    grid-auto-rows: minmax(86px, auto);
+    gap: min(var(--density-card-gap), 12px);
+  }
+  .group-empty {
+    padding: 16px 12px;
   }
   .add-group-row {
     margin-top: 26px;
   }
   .add-group-row .btn {
-    flex: 1;
+    flex: 1 1 140px;
     min-height: 46px;
   }
 }

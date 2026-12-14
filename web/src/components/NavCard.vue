@@ -697,6 +697,21 @@ function onClick() {
   .card-name.center {
     font-size: 13px;
   }
+  /* 次级文字原 10.5-12.5px 在手机上偏小，统一抬到 >=12px */
+  .card-note {
+    font-size: 13px;
+  }
+  .metric-label,
+  .mini-cpu,
+  .card-name.under-icon {
+    font-size: 12px;
+  }
+  .card-name.under-icon {
+    max-width: 76px;
+  }
+  .status-line {
+    overflow: hidden;
+  }
   /* 编辑模式操作按钮移到卡片底部一排，触控目标 40px，不挤卡片名 */
   .nav-card.editing {
     padding-bottom: 54px;
@@ -713,15 +728,21 @@ function onClick() {
     font-size: 15px;
     border-radius: 10px;
   }
+  /* 1x1 卡宽约 161px（360 屏），4x40px 一行放不下（原 34px 触控不足）：
+     改 2x2 网格，卡片底部预留相应高度 */
+  .nav-card.size-1-1.editing {
+    padding-bottom: 100px;
+  }
   .size-1-1 .card-actions {
-    flex-wrap: nowrap;
+    display: grid;
+    grid-template-columns: repeat(2, 40px);
     width: auto;
-    right: 4px;
-    gap: 4px;
+    right: 7px;
+    gap: 6px;
   }
   .size-1-1 .card-actions .icon-btn {
-    width: 34px;
-    height: 34px;
+    width: 40px;
+    height: 40px;
   }
 }
 </style>

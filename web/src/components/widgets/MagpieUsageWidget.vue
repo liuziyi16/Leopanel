@@ -470,4 +470,102 @@ onBeforeUnmount(endDrag)
   justify-content: center;
   flex: 1;
 }
+
+@media (max-width: 760px) {
+  .strip {
+    overscroll-behavior-x: contain;
+    scroll-padding-left: 1px;
+  }
+  .mini {
+    padding: 9px 11px;
+    gap: 4px;
+  }
+  .strip.size-1x1 .mini {
+    flex-basis: 88%;
+  }
+  .strip.size-2x1 .mini,
+  .strip.size-2x2 .mini {
+    flex-basis: calc(50% - 12px);
+  }
+  .mini-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mini-total {
+    font-size: 23px;
+  }
+  .strip.size-1x1 .mini-total {
+    font-size: 20px;
+  }
+  /* 1x1 迷你卡内宽约 90px：「19.76亿 token」放不下，藏单位（标题已说明用量） */
+  .strip.size-1x1 .mini-total .unit {
+    display: none;
+  }
+  .strip.size-2x2 .mini-total {
+    font-size: 28px;
+  }
+  /* 输入/输出/缓存三列横排在手机迷你卡里必溢出：改标签在上、数值在下 */
+  .mini-io {
+    gap: 10px;
+  }
+  .mini-io > div {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+    flex: 1;
+  }
+  .mini-io dd {
+    font-size: 12px;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* 1x1 只留输入/输出，缓存列藏起（总计仍含缓存，悬停有明细） */
+  .strip.size-1x1 .mini-io > div:nth-child(3) {
+    display: none;
+  }
+  .strip-nav {
+    margin-top: 2px;
+    min-height: 24px;
+  }
+  /* 圆点视觉不变，命中区扩到 28x40（负边距不撑高导航行） */
+  .dot-btn {
+    position: relative;
+    width: 28px;
+    height: 40px;
+    margin: -8px 0;
+    background: transparent;
+  }
+  .dot-btn::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--border-strong);
+    transform: translate(-50%, -50%);
+    transition: width 0.2s ease, background 0.2s ease;
+  }
+  .dot-btn.active {
+    width: 36px;
+    background: transparent;
+  }
+  .dot-btn.active::after {
+    width: 16px;
+    background: var(--accent);
+  }
+  .dots {
+    gap: 0;
+  }
+  .foot {
+    font-size: 12px;
+  }
+  .row {
+    font-size: 13px;
+    min-width: 0;
+  }
+}
+
 </style>
