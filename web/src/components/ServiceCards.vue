@@ -683,7 +683,9 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
 .service-card {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  /* 等高靠网格 align-items:stretch，不用 height:100%（百分比对 auto 行高
+     是循环定义，移动端单列时部分内核会把卡片固有高度算小，下半截被盖住） */
+  min-width: 0;
   box-sizing: border-box;
   padding: calc(var(--density-card-pad-y) + 2px) calc(var(--density-card-pad-x) + 2px);
   transition: transform 0.15s ease, background 0.15s ease, opacity 0.15s ease;
@@ -1233,14 +1235,44 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
     margin-top: clamp(20px, var(--density-group-gap), 28px);
   }
   .service-grid {
-    grid-template-columns: 1fr;
+    /* minmax(0,1fr) 防卡内 nowrap 内容把轨道撑过容器被 overflow-x:clip 裁掉右半截 */
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--density-widget-gap);
+    align-items: start;
   }
   .service-card {
+    /* 手机单列不需要等高：关掉桌面等高弹性结构，卡片按内容自然高度，
+       避免 flex:1/min-height:0 子区在移动内核里固有高度算小、只显示一半 */
+    height: auto;
+    min-width: 0;
     /* 内边距跟密度档走（紧凑 11/13、标准 15/17、宽松封顶 16/18）；
        --svc-pad-x 供海报条出血到卡片边缘时对齐 */
     --svc-pad-x: min(calc(var(--density-card-pad-x) + 2px), 18px);
     padding: min(calc(var(--density-card-pad-y) + 2px), 16px) var(--svc-pad-x);
+  }
+  /* 等高弹性区全部定高/自然高：HA 电量、Emby 四格与海报、下载器 sparkline */
+  .energy,
+  .latest,
+  .type-emby .stats,
+  .spark-wrap,
+  .energy-chart-wrap {
+    flex: none;
+    min-height: 0;
+  }
+  .type-emby .stats {
+    align-content: start;
+  }
+  .spark {
+    flex: none;
+    height: 48px;
+  }
+  .energy-chart {
+    flex: none;
+    height: 88px;
+  }
+  .daily-bars {
+    flex: none;
+    height: 118px;
   }
   .card-head {
     gap: 9px;

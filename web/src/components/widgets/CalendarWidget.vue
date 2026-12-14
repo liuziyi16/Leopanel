@@ -632,9 +632,18 @@ function onRefresh() {
 }
 
 @media (max-width: 760px) {
+  .mini { justify-content: flex-start; line-height: 1.25; }
   .mini-day {
-    font-size: 34px;
+    font-size: 30px;
+    line-height: 1.1;
   }
+  .mini-todos {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+  .cell { line-height: 1.1; }
   .mini-sub,
   .mini-lunar,
   .mini-todos {

@@ -22,6 +22,7 @@ import {
   setPanelSettings,
   settingsToInput,
 } from '../composables/useSettings'
+import { useNetwork } from '../composables/useNetwork'
 import { setTheme } from '../composables/useTheme'
 import { applyWallpaper } from '../composables/useWallpaper'
 import { errorText, toast } from '../composables/useToast'
@@ -48,6 +49,14 @@ const emit = defineEmits<{ logout: [] }>()
 const loaded = ref<Settings | null>(null)
 const loading = ref(true)
 const saving = ref(false)
+
+/* 网络判定现状（后端按来源 IP 检测，见「网络」区说明） */
+const {
+  detected: netDetected,
+  clientIp: netClientIp,
+  manual: netManual,
+  effective: netEffective,
+} = useNetwork()
 
 const form = reactive({
   weatherCity: '北京',
@@ -1168,6 +1177,20 @@ const themes: { value: ThemeMode; label: string }[] = [
 
       <section class="glass panel">
         <h2>网络</h2>
+        <p class="faint small" style="margin: 0 0 12px">
+          当前判定：
+          <span class="chip" :class="netEffective === 'lan' ? 'green' : 'amber'">
+            {{ netEffective === 'lan' ? '内网' : '外网' }}
+          </span>
+          <template v-if="netManual">
+            （手动选择，自动检测为{{ netDetected === 'wan' ? '外网' : '内网' }}；顶栏点「自」恢复自动）
+          </template>
+          <template v-else-if="netDetected">（自动检测）</template>
+          <template v-else>（尚未检测到，暂按内网）</template>
+          <template v-if="netClientIp">
+            · 你的来源 IP <span class="mono">{{ netClientIp }}</span>
+          </template>
+        </p>
         <label class="field" style="margin-bottom: 0">
           <span>自定义内网网段（lanCidrs）</span>
           <input
@@ -1176,7 +1199,12 @@ const themes: { value: ThemeMode; label: string }[] = [
             placeholder="如 192.168.1.0/24,10.0.0.0/8（逗号分隔，可空）"
           />
           <div class="field-hint">
-            在默认私有网段判定之外，额外算作内网的来源网段；Tailscale 段（100.64.0.0/10）始终算外网。
+            内/外网按访问面板的来源 IP 自动判定（决定卡片用内网还是外网地址），规则依次为：
+            ① 顶栏手动切换优先；② 命中上方自定义网段算内网（想让 Tailscale
+            也走内网地址，就把 100.64.0.0/10 填进来）；③ Tailscale 段
+            100.64.0.0/10 算外网；④ 私有/本地网段（10.0.0.0/8、172.16.0.0/12、192.168.0.0/16、127.0.0.0/8
+            及 IPv6 本地地址）算内网；⑤ 其余算外网。保存后刷新页面重新判定。若面板前面有反向代理，来源
+            IP 是代理的地址，判定会以它为准。
           </div>
         </label>
       </section>

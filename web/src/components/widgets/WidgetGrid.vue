@@ -807,7 +807,10 @@ function widgetName(inst: WidgetInstance): string {
   .widget-cell.size-2-1.widget-weather,
   .widget-cell.size-2-1.widget-media-recommendations,
   .widget-cell.size-2-1.widget-docker-containers,
-  .widget-cell.size-2-1.widget-important-dates {
+  .widget-cell.size-2-1.widget-important-dates,
+  .widget-cell.size-2-1.widget-magpie-usage,
+  .widget-cell.size-2-1.widget-nas-status,
+  .widget-cell.size-2-1.widget-todo-summary {
     grid-row: span 2;
   }
   /* 编辑条：1x1 内 6 个控件放不下一行，改 3 列两行、每钮 40px */

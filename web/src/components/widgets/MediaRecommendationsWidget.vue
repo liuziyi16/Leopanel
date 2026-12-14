@@ -263,7 +263,10 @@ function openItem(item: MediaItem) {
   .item-title {
     font-size: 12.5px;
     overflow-wrap: anywhere;
+    -webkit-line-clamp: 1;
   }
+  .item-year { display: none; }
+  .poster-grid { grid-template-columns: repeat(auto-fill, minmax(64px, 72px)); }
   .source {
     white-space: nowrap;
     overflow: hidden;
@@ -292,7 +295,7 @@ function openItem(item: MediaItem) {
     display: none;
   }
   .size-1-1 .poster-card {
-    flex: 0 0 52px;
+    flex: 0 0 40px;
     scroll-snap-align: start;
   }
   .size-1-1 .item-title {

@@ -563,6 +563,16 @@ onBeforeUnmount(endDrag)
   .foot {
     font-size: 12px;
   }
+  /* 手机内容预算：行高 136 下内容区约 84px，统一紧行高防上下半截裁剪 */
+  .mini { justify-content: flex-start; line-height: 1.25; }
+  .badge { flex: none; white-space: nowrap; }
+  .mini-total .unit { display: none; }
+  .mini-io { grid-template-columns: repeat(2, minmax(0, 1fr)); line-height: 1.25; }
+  .strip.size-2x2 .mini { padding: 10px 12px; gap: 5px; }
+  /* 1x1 只留徽标+Σ+输入/输出：藏缓存行与页脚，数值完整不切 */
+  .strip.size-1x1 .mini-io > div:nth-child(n+3) { display: none; }
+  .strip.size-1x1 .mini-io { grid-template-columns: minmax(0, 1fr); }
+  .strip.size-1x1 ~ .strip-nav .foot { display: none; }
   .row {
     font-size: 13px;
     min-width: 0;

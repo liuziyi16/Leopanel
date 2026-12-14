@@ -141,6 +141,8 @@ onBeforeUnmount(() => {
   position: fixed;
   z-index: 95; /* 高于顶栏(60)与相邻卡片，低于弹窗(100) */
   max-width: min(320px, 90vw);
+  max-height: 60dvh;
+  overflow: auto;
   padding: 5px 10px;
   border: 1px solid var(--border-strong);
   border-radius: 10px;

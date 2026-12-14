@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   SEARCH_ENGINES,
   editMode,
@@ -15,6 +16,7 @@ import {
   searchPlaceholder,
   searchResultTotal,
   searchResults,
+  searching,
   submitSearch,
 } from '../composables/useHomeControls'
 import { useNetwork } from '../composables/useNetwork'
@@ -45,9 +47,40 @@ const navItems: { value: TopBarView; label: string; short: string }[] = [
   { value: 'settings', label: '设置', short: '设' },
 ]
 
+let searchInputEl: HTMLInputElement | null = null
 function setSearchInput(el: unknown) {
-  registerSearchInput(el instanceof HTMLInputElement ? el : null)
+  searchInputEl = el instanceof HTMLInputElement ? el : null
+  registerSearchInput(searchInputEl)
 }
+
+/**
+ * 候选框折叠/展开：有站内查询时输入框右侧出现 chevron 按钮。
+ * 展开 = 取消 dismissed 并聚焦输入框（下拉的 open 条件含 focused）；
+ * 收起 = dismissed（保留查询词与页面过滤，与 Esc 第一下一致）。
+ * 点输入框本身也展开——收起后输入框仍聚焦、不会再触发 focus 事件。
+ */
+function toggleSearchDropdown() {
+  if (searchDropdownOpen.value) {
+    searchDropdownDismissed.value = true
+  } else {
+    searchDropdownDismissed.value = false
+    searchInputEl?.focus()
+  }
+}
+function expandSearchDropdown() {
+  if (searching.value) searchDropdownDismissed.value = false
+}
+
+/* 点搜索区外关闭候选框（失焦本就会关，这里兜住焦点不在输入框等情形） */
+const searchBoxEl = ref<HTMLElement | null>(null)
+function onDocumentPointerDown(e: PointerEvent) {
+  if (!searchDropdownOpen.value) return
+  if (searchBoxEl.value && !searchBoxEl.value.contains(e.target as Node)) {
+    searchDropdownDismissed.value = true
+  }
+}
+onMounted(() => document.addEventListener('pointerdown', onDocumentPointerDown))
+onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPointerDown))
 
 /** 高亮片段：按查询词切分，模板里 <mark> 渲染（不用 v-html） */
 function highlightParts(text: string): { text: string; hit: boolean }[] {
@@ -108,7 +141,7 @@ function onSearchKeydown(e: KeyboardEvent) {
       </button>
 
       <template v-if="props.view === 'home'">
-        <div class="search-box">
+        <div ref="searchBoxEl" class="search-box">
           <select
             class="search-engine"
             aria-label="搜索引擎"
@@ -124,7 +157,7 @@ function onSearchKeydown(e: KeyboardEvent) {
               {{ e.label }}
             </option>
           </select>
-          <div class="search-input-wrap">
+          <div class="search-input-wrap" :class="{ 'has-query': searching }">
             <input
               :ref="setSearchInput"
               v-model="search"
@@ -142,7 +175,24 @@ function onSearchKeydown(e: KeyboardEvent) {
               @keydown="onSearchKeydown"
               @focus="searchFocused = true"
               @blur="searchFocused = false"
+              @click="expandSearchDropdown"
             />
+            <button
+              v-if="searching"
+              class="icon-btn search-toggle tip tip-right"
+              :data-tip="searchDropdownOpen ? '收起候选框' : '展开候选框'"
+              :aria-label="searchDropdownOpen ? '收起候选框' : '展开候选框'"
+              :aria-expanded="searchDropdownOpen"
+              aria-controls="leo-search-results"
+              @mousedown.prevent
+              @click="toggleSearchDropdown"
+            >
+              <span
+                class="search-chevron"
+                :class="{ open: searchDropdownOpen }"
+                aria-hidden="true"
+              >▾</span>
+            </button>
             <button
               v-if="search"
               class="icon-btn search-clear tip tip-right"
@@ -447,6 +497,31 @@ function onSearchKeydown(e: KeyboardEvent) {
   top: 50%;
   transform: translateY(-50%);
 }
+/* 候选框折叠按钮：紧挨清空按钮左侧；仅站内有查询时出现（模板 v-if） */
+.search-toggle {
+  position: absolute;
+  right: 34px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.search-chevron {
+  display: inline-block;
+  font-size: 13px;
+  line-height: 1;
+  transition: transform 0.18s ease;
+}
+.search-chevron.open {
+  transform: rotate(180deg);
+}
+/* 有候选框按钮时给输入文字让出右侧两个按钮的宽度 */
+.search-input-wrap.has-query input {
+  padding-right: 64px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .search-chevron {
+    transition: none;
+  }
+}
 /* 清空按钮的 tooltip 在按钮下方（.tip 通用规则），但按钮本身
    translateY(-50%) 居中，::after 的 top 以按钮盒为准，不受影响 */
 .search-dropdown {
@@ -646,6 +721,7 @@ function onSearchKeydown(e: KeyboardEvent) {
 }
 
 @media (max-width: 720px) {
+  .tip::after { display: none; }
   /* 手机顶栏：搜索整行在下；首行品牌 + 内外/快编 + 页签。
      触控目标全部 ≥40px 时首行最小宽约 425px（手动模式多一个「自」
      约 470px），更窄的手机上内外/快编自动折到第二行整行排布、
@@ -697,6 +773,14 @@ function onSearchKeydown(e: KeyboardEvent) {
   .search-clear {
     width: 40px;
     height: 40px;
+  }
+  .search-toggle {
+    width: 40px;
+    height: 40px;
+    right: 46px;
+  }
+  .search-input-wrap.has-query input {
+    padding-right: 90px;
   }
   .search-dropdown {
     min-width: 0;
