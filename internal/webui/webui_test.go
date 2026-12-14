@@ -81,3 +81,37 @@ func TestStaticCacheHeadersAndETag(t *testing.T) {
 		t.Errorf("api 404 = %d cc=%q", rec.Code, rec.Header().Get("Cache-Control"))
 	}
 }
+
+func TestFaviconRoutesServeIconsNotSPA(t *testing.T) {
+	h := Handler()
+	cases := map[string]string{
+		"/favicon.ico":                      "image/x-icon",
+		"/favicon.png":                      "image/png",
+		"/favicon.svg":                      "image/svg+xml",
+		"/apple-touch-icon.png":             "image/png",
+		"/apple-touch-icon-precomposed.png": "image/png",
+		"/icons/icon-192.png":               "image/png",
+		"/icons/icon-512.png":               "image/png",
+		"/icons/icon.svg":                   "image/svg+xml",
+	}
+	for path, wantCT := range cases {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if rec.Code != 200 {
+			t.Errorf("%s status %d", path, rec.Code)
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != wantCT {
+			t.Errorf("%s Content-Type = %q, want %q", path, ct, wantCT)
+		}
+		if strings.Contains(rec.Body.String(), "<!doctype html") {
+			t.Errorf("%s returned SPA HTML instead of icon", path)
+		}
+	}
+	// ICO magic + PNG magic inside.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/favicon.ico", nil))
+	b := rec.Body.Bytes()
+	if len(b) < 30 || b[0] != 0 || b[2] != 1 || string(b[22:26]) != "\x89PNG" {
+		t.Errorf("favicon.ico not a PNG-wrapped ICO: % x", b[:min(30, len(b))])
+	}
+}

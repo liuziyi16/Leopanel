@@ -664,7 +664,7 @@ func (s *Server) mcpTools() []mcpTool {
 			},
 		},
 		{
-			Name: "list_ports", Description: "端口清单：Docker 容器端口映射 + 手动登记 + 冲突端口（默认不含已屏蔽容器，blocked 字段列出屏蔽名单）",
+			Name: "list_ports", Description: "端口清单：Docker 容器端口映射 + 手动登记 + 冲突端口（默认不含已屏蔽容器，blocked 字段列出屏蔽名单）。host 网络容器 ports 为其实际占用端口，source 标注来源：listen=实际监听（容器内 /proc 探测）/declared=镜像声明/env=PORT 环境变量推测",
 			Schema: objSchema(map[string]any{
 				"includeBlocked": boolProp("true 时已屏蔽容器也出现在 containers 中（带 blocked 标记），但仍不计入冲突"),
 			}),

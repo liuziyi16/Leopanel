@@ -260,6 +260,8 @@ export interface PortMapping {
   hostPort: number
   containerPort: number
   proto: string
+  /** 仅 host 网络容器：listen=实际监听（/proc 探测） declared=镜像声明 env=环境变量推测 */
+  source?: 'listen' | 'declared' | 'env' | ''
 }
 
 export interface ContainerPorts {

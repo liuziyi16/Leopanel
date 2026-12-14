@@ -86,8 +86,11 @@ export const siteBranding = ref<SiteBranding>({
   logoStyle: '',
 })
 
-/** index.html 里的内置 favicon，清除自定义 Logo 时恢复 */
-let defaultFavicon = ''
+/** index.html 里的内置图标链接（svg/png/ico/apple），首次应用品牌时
+ * 按原始属性快照，清除自定义 Logo 时逐条恢复，避免只剩一条被改坏的链接 */
+interface DefaultIconLink { rel: string; href: string; type: string; sizes: string }
+let defaultIconLinks: DefaultIconLink[] | null = null
+let faviconProbeToken = 0
 
 export function setSiteBranding(
   title?: string,
@@ -120,25 +123,73 @@ function applySiteIdentity(branding: SiteBranding) {
   const appleTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]')
   if (appleTitle) appleTitle.setAttribute('content', branding.title)
 
-  let favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
-  if (!favicon) {
-    favicon = document.createElement('link')
-    favicon.rel = 'icon'
-    document.head.appendChild(favicon)
+  const iconLinks = () =>
+    Array.from(
+      document.querySelectorAll<HTMLLinkElement>(
+        'link[rel="icon"], link[rel="shortcut icon"], link[rel="apple-touch-icon"]',
+      ),
+    )
+  if (!defaultIconLinks) {
+    defaultIconLinks = iconLinks().map((l) => ({
+      rel: l.rel,
+      href: l.getAttribute('href') || '/favicon.svg',
+      type: l.getAttribute('type') || '',
+      sizes: l.getAttribute('sizes') || '',
+    }))
+    if (!defaultIconLinks.length) {
+      defaultIconLinks = [
+        { rel: 'icon', href: '/favicon.svg', type: 'image/svg+xml', sizes: '' },
+        { rel: 'icon', href: '/favicon.png', type: 'image/png', sizes: '192x192' },
+        { rel: 'shortcut icon', href: '/favicon.ico', type: 'image/x-icon', sizes: '' },
+        { rel: 'apple-touch-icon', href: '/apple-touch-icon.png', type: '', sizes: '180x180' },
+      ]
+    }
   }
-  if (!defaultFavicon) defaultFavicon = favicon.href
+  const restoreDefaultIcons = () => {
+    iconLinks().forEach((l) => l.remove())
+    for (const d of defaultIconLinks!) {
+      const l = document.createElement('link')
+      l.rel = d.rel
+      l.href = d.href
+      if (d.type) l.type = d.type
+      if (d.sizes) l.setAttribute('sizes', d.sizes)
+      document.head.appendChild(l)
+    }
+  }
+  const setCustomIcon = (href: string) => {
+    iconLinks().forEach((l) => l.remove())
+    const l = document.createElement('link')
+    l.rel = 'icon'
+    l.href = href
+    document.head.appendChild(l)
+    const apple = document.createElement('link')
+    apple.rel = 'apple-touch-icon'
+    apple.href = href
+    document.head.appendChild(apple)
+  }
+  const token = ++faviconProbeToken
   if (logoIsImage(branding.logo, branding.logoStyle)) {
-    favicon.href = logoImageSrc(branding.logo)
+    const src = logoImageSrc(branding.logo)
+    // 先探活再替换：自定义 Logo 地址失效时保留内置图标，不留地球占位
+    const probe = new Image()
+    probe.onload = () => { if (token === faviconProbeToken) setCustomIcon(src) }
+    probe.onerror = () => { if (token === faviconProbeToken) restoreDefaultIcons() }
+    probe.src = src
   } else if (branding.logo) {
     // emoji/文字 Logo：生成一个 SVG favicon
-    const text = branding.logo.replace(/[<>&"]/g, '')
-    favicon.href =
-      'data:image/svg+xml,' +
-      encodeURIComponent(
-        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><text x="32" y="46" font-size="42" text-anchor="middle">${text}</text></svg>`,
+    const text = branding.logo.replace(/[<>&"]/g, '').slice(0, 4)
+    if (text) {
+      setCustomIcon(
+        'data:image/svg+xml,' +
+          encodeURIComponent(
+            `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><text x="32" y="46" font-size="42" text-anchor="middle">${text}</text></svg>`,
+          ),
       )
+    } else {
+      restoreDefaultIcons()
+    }
   } else {
-    favicon.href = defaultFavicon
+    restoreDefaultIcons()
   }
 }
 

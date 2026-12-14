@@ -128,10 +128,10 @@ function onSearchEngineChange(engine: SearchEngine) {
 }
 const searchPlaceholder = computed(() => {
   const engine = searchEngines.find((e) => e.value === searchEngine.value)
-  if (!engine || engine.value === 'site') return '搜索卡片，回车打开第一个匹配'
+  if (!engine || engine.value === 'site') return '搜索卡片'
   if (engine.value === 'custom' && !panelSettings.value?.customSearchUrl)
-    return '自定义引擎未配置（设置 → 首页与搜索）'
-  return `用${engine.label}搜索，回车打开`
+    return '自定义引擎未配置'
+  return `用${engine.label}搜索`
 })
 
 /** 站内模式才过滤卡片；网络引擎模式下卡片照常全部显示 */
@@ -154,12 +154,31 @@ async function load(silent = false) {
 }
 onMounted(load)
 
+const groupNameById = computed(() => new Map(groups.value.map((g) => [g.id, g.name])))
+
+/** 站内匹配口径统一：卡片名 / 分组名 / 描述(note) / 内外网与自定义 URL。
+ *  下拉结果与页面卡片过滤共用，避免两边结果不一致。返回命中权重，0=不匹配 */
+function cardMatchScore(card: Card, q: string): number {
+  const name = card.name.toLowerCase()
+  if (name === q) return 100
+  if (name.startsWith(q)) return 80
+  if (name.includes(q)) return 60
+  if ((groupNameById.value.get(card.groupId) ?? '').toLowerCase().includes(q)) return 40
+  if (card.note.toLowerCase().includes(q)) return 30
+  if (
+    card.lanUrl.toLowerCase().includes(q) ||
+    card.wanUrl.toLowerCase().includes(q) ||
+    card.customUrl.toLowerCase().includes(q)
+  )
+    return 20
+  return 0
+}
+
 const cardsByGroup = computed<Map<number, Card[]>>(() => {
   const q = searchEngine.value === 'site' ? search.value.trim().toLowerCase() : ''
   const map = new Map<number, Card[]>()
   for (const c of cards.value) {
-    if (q && !c.name.toLowerCase().includes(q) && !c.note.toLowerCase().includes(q))
-      continue
+    if (q && cardMatchScore(c, q) === 0) continue
     const list = map.get(c.groupId) ?? []
     list.push(c)
     map.set(c.groupId, list)
@@ -176,6 +195,101 @@ const visibleGroups = computed(() =>
     ? groups.value.filter((g) => (cardsByGroup.value.get(g.id)?.length ?? 0) > 0)
     : groups.value,
 )
+
+/* ---------- 站内搜索下拉结果 ----------
+ * 与页面过滤并存：输入即过滤下方卡片，同时下拉列出前 8 个匹配供直接打开；
+ * Ctrl+K 启动器不变（动作+卡片全局入口）。仅站内引擎模式出现。 */
+const SEARCH_RESULT_LIMIT = 8
+interface SearchResult {
+  card: Card
+  groupName: string
+  score: number
+}
+const searchResults = computed<SearchResult[]>(() => {
+  if (!searching.value) return []
+  const q = search.value.trim().toLowerCase()
+  const groupOrder = new Map(groups.value.map((g, i) => [g.id, i]))
+  return cards.value
+    .map((card) => ({
+      card,
+      groupName: groupNameById.value.get(card.groupId) ?? '',
+      score: cardMatchScore(card, q),
+    }))
+    .filter((r) => r.score > 0)
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        (groupOrder.get(a.card.groupId) ?? 0) - (groupOrder.get(b.card.groupId) ?? 0) ||
+        a.card.sort - b.card.sort,
+    )
+    .slice(0, SEARCH_RESULT_LIMIT)
+})
+const searchResultTotal = computed(() => {
+  if (!searching.value) return 0
+  const q = search.value.trim().toLowerCase()
+  return cards.value.filter((c) => cardMatchScore(c, q) > 0).length
+})
+const searchFocused = ref(false)
+const searchDropdownDismissed = ref(false)
+const searchActiveIndex = ref(0)
+const searchDropdownOpen = computed(
+  () => searching.value && searchFocused.value && !searchDropdownDismissed.value,
+)
+watch(search, () => {
+  searchActiveIndex.value = 0
+  searchDropdownDismissed.value = false
+})
+watch(searchEngine, () => {
+  searchDropdownDismissed.value = false
+  searchActiveIndex.value = 0
+})
+/** 高亮片段：按查询词切分，模板里 <mark> 渲染（不用 v-html） */
+function highlightParts(text: string): { text: string; hit: boolean }[] {
+  const q = search.value.trim()
+  if (!q || !text) return [{ text, hit: false }]
+  const lower = text.toLowerCase()
+  const needle = q.toLowerCase()
+  const parts: { text: string; hit: boolean }[] = []
+  let i = 0
+  for (;;) {
+    const idx = lower.indexOf(needle, i)
+    if (idx < 0) break
+    if (idx > i) parts.push({ text: text.slice(i, idx), hit: false })
+    parts.push({ text: text.slice(idx, idx + needle.length), hit: true })
+    i = idx + needle.length
+  }
+  if (i < text.length) parts.push({ text: text.slice(i), hit: false })
+  return parts.length ? parts : [{ text, hit: false }]
+}
+function pickSearchResult(result: SearchResult) {
+  searchDropdownDismissed.value = true
+  searchInput.value?.blur()
+  openCard(result.card)
+}
+function onSearchKeydown(e: KeyboardEvent) {
+  if (isImeComposing(e)) return
+  if (e.key === 'Enter') {
+    e.preventDefault()
+    onSearchEnter(e)
+    return
+  }
+  if (!searchDropdownOpen.value) return
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault()
+    const n = searchResults.value.length
+    if (!n) return
+    const delta = e.key === 'ArrowDown' ? 1 : -1
+    searchActiveIndex.value = (searchActiveIndex.value + delta + n) % n
+    document
+      .getElementById(`leo-search-opt-${searchActiveIndex.value}`)
+      ?.scrollIntoView({ block: 'nearest' })
+  } else if (e.key === 'Escape') {
+    // 先只关下拉（保留查询与页面过滤），再按 Esc 走全局清空
+    e.preventDefault()
+    e.stopPropagation()
+    searchDropdownDismissed.value = true
+  }
+}
 
 function cardUrl(card: Card): string {
   const primary = networkMode.value === 'lan' ? card.lanUrl : card.wanUrl
@@ -407,13 +521,9 @@ function onSearchEnter(e?: KeyboardEvent) {
     else window.open(url, '_blank', 'noopener')
     return
   }
-  for (const g of groups.value) {
-    const first = cardsOf(g.id)[0]
-    if (first) {
-      openCardUrl(first, 'default')
-      return
-    }
-  }
+  const picked =
+    searchResults.value[searchActiveIndex.value] ?? searchResults.value[0]
+  if (picked) pickSearchResult(picked)
 }
 
 /* ---------- Ctrl/Cmd+K 快速启动器 ---------- */
@@ -888,12 +998,13 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
 
     <AlertsBar @navigate="emit('navigateConsole', $event)" />
 
-    <!-- 顶部控制条：搜索/内外网/快速打开/编辑集中于此，桌面端吸顶 -->
-    <div class="toolbar control-bar">
+    <!-- 搜索/内外网/编辑 Teleport 到 App 顶栏，与单字页签同一行（手机搜索整行次行） -->
+    <Teleport to="#topbar-search">
       <div class="search-box">
         <select
           class="search-engine"
           aria-label="搜索引擎"
+          title="搜索引擎（站内卡片为默认）"
           :value="searchEngine"
           @change="onSearchEngineChange(($event.target as HTMLSelectElement).value as SearchEngine)"
         >
@@ -901,50 +1012,141 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
             {{ e.label }}
           </option>
         </select>
-        <input
-          ref="searchInput"
-          v-model="search"
-          :placeholder="searchPlaceholder"
-          title="快捷键：/ 聚焦搜索，Ctrl/⌘+K 快速打开，Esc 清空"
-          @keydown.enter="onSearchEnter"
-        />
-        <button v-if="search" class="icon-btn" aria-label="清空搜索" @click="search = ''">
-          ✕
-        </button>
-      </div>
-      <div class="toolbar-right">
-        <div class="segmented" role="group" aria-label="网络模式">
-          <button :class="{ active: networkMode === 'lan' }" @click="setNetworkMode('lan')">
-            内网
+        <div class="search-input-wrap">
+          <input
+            ref="searchInput"
+            v-model="search"
+            role="combobox"
+            aria-autocomplete="list"
+            :aria-expanded="searchDropdownOpen"
+            aria-controls="leo-search-results"
+            :aria-activedescendant="
+              searchDropdownOpen && searchResults.length
+                ? `leo-search-opt-${searchActiveIndex}`
+                : undefined
+            "
+            :placeholder="searchPlaceholder"
+            title="快捷键：/ 聚焦搜索，Ctrl/⌘+K 快速打开，Esc 关闭下拉/清空"
+            @keydown="onSearchKeydown"
+            @focus="searchFocused = true"
+            @blur="searchFocused = false"
+          />
+          <button
+            v-if="search"
+            class="icon-btn search-clear"
+            aria-label="清空搜索"
+            title="清空搜索"
+            @mousedown.prevent
+            @click="search = ''"
+          >
+            ✕
           </button>
-          <button :class="{ active: networkMode === 'wan' }" @click="setNetworkMode('wan')">
-            外网
+          <div
+            v-if="searchDropdownOpen"
+            id="leo-search-results"
+            class="search-dropdown glass"
+            role="listbox"
+            aria-label="卡片搜索结果"
+          >
+            <p v-if="!searchResults.length" class="search-empty faint">
+              没有匹配「{{ search.trim() }}」的卡片
+            </p>
+            <template v-else>
+              <button
+                v-for="(r, i) in searchResults"
+                :id="`leo-search-opt-${i}`"
+                :key="r.card.id"
+                class="search-result"
+                :class="{ active: i === searchActiveIndex }"
+                role="option"
+                :aria-selected="i === searchActiveIndex"
+                @mousedown.prevent
+                @mouseenter="searchActiveIndex = i"
+                @click="pickSearchResult(r)"
+              >
+                <span class="search-result-main">
+                  <span class="search-result-name">
+                    <template v-for="(part, pi) in highlightParts(r.card.name)" :key="pi">
+                      <mark v-if="part.hit">{{ part.text }}</mark>
+                      <template v-else>{{ part.text }}</template>
+                    </template>
+                  </span>
+                  <span v-if="r.groupName" class="chip search-result-group">
+                    <template v-for="(part, pi) in highlightParts(r.groupName)" :key="pi">
+                      <mark v-if="part.hit">{{ part.text }}</mark>
+                      <template v-else>{{ part.text }}</template>
+                    </template>
+                  </span>
+                </span>
+                <span
+                  v-if="r.card.note || cardUrl(r.card)"
+                  class="search-result-sub faint small"
+                >
+                  <template
+                    v-for="(part, pi) in highlightParts(r.card.note || cardUrl(r.card))"
+                    :key="pi"
+                  >
+                    <mark v-if="part.hit">{{ part.text }}</mark>
+                    <template v-else>{{ part.text }}</template>
+                  </template>
+                </span>
+              </button>
+              <p v-if="searchResultTotal > searchResults.length" class="search-more faint small">
+                共 {{ searchResultTotal }} 张匹配，下方卡片已过滤显示全部
+              </p>
+            </template>
+          </div>
+        </div>
+      </div>
+        <div class="segmented network-segmented" role="group" aria-label="网络模式">
+          <button
+            :class="{ active: networkMode === 'lan' }"
+            title="内网地址"
+            aria-label="内网地址"
+            @click="setNetworkMode('lan')"
+          >
+            内
+          </button>
+          <button
+            :class="{ active: networkMode === 'wan' }"
+            title="外网地址"
+            aria-label="外网地址"
+            @click="setNetworkMode('wan')"
+          >
+            外
           </button>
         </div>
         <button
           v-if="isManual"
-          class="btn btn-ghost btn-sm"
-          :title="`当前手动选择，自动检测为${detected === 'wan' ? '外网' : '内网'}`"
+          class="btn btn-ghost btn-sm topbar-single-btn"
+          :title="`跟随自动（当前手动选择，自动检测为${detected === 'wan' ? '外网' : '内网'}）`"
+          aria-label="跟随自动检测网络"
           @click="setNetworkMode(null)"
         >
-          跟随自动
+          自
         </button>
+    </Teleport>
+    <Teleport to="#topbar-actions">
+      <div class="toolbar-right">
         <button
-          class="btn"
+          class="btn topbar-single-btn"
           title="快速打开（Ctrl/⌘+K）"
+          aria-label="快速打开"
           @click="launcherOpen = true"
         >
-          快速打开
+          快
         </button>
         <button
-          class="btn"
+          class="btn topbar-single-btn"
           :class="{ 'btn-primary': editMode }"
+          :title="editMode ? '完成编辑' : '编辑模式'"
+          :aria-label="editMode ? '完成编辑' : '编辑模式'"
           @click="editMode = !editMode"
         >
-          {{ editMode ? '完成' : '编辑' }}
+          {{ editMode ? '完' : '编' }}
         </button>
       </div>
-    </div>
+    </Teleport>
     <p v-if="editMode" class="edit-hint faint small">
       编辑模式：拖拽卡片排序（可跨组），拖分组标题旁的 ⠿ 排分组；触屏可用卡片/分组上的 ↑↓ 按钮排序；点击卡片编辑；分组标题旁 ☰/▦ 切换紧凑书签/普通卡片，页面底部可 Docker 一键建卡 / 导入浏览器书签。
     </p>
@@ -1255,61 +1457,139 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
   gap: var(--density-widget-gap);
   margin-top: 6px;
 }
-/* 控制条：玻璃底 + 桌面吸顶（贴在 App 顶栏下方），滚动时控制常驻可见 */
-.toolbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-top: 18px;
-  flex-wrap: wrap;
-}
-.control-bar {
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 18px;
-  background: var(--surface);
-  backdrop-filter: blur(16px) saturate(1.4);
-  -webkit-backdrop-filter: blur(16px) saturate(1.4);
-  box-shadow: var(--shadow);
-}
-@media (min-width: 721px) {
-  .control-bar {
-    position: sticky;
-    /* App 顶栏高约 57px（10+28+10+边框），留 8px 间隙 */
-    top: 65px;
-    z-index: 40;
-  }
-}
+/* 顶栏控件（Teleport 到 App 顶栏）：搜索缩短，内外网/快速打开/编辑单字按钮 */
 .search-box {
-  flex: 1;
-  min-width: 240px;
-  max-width: 640px;
+  flex: 0 1 340px;
+  min-width: 0;
+  width: 100%;
+  max-width: 340px; margin-right: 8px;
   position: relative;
   display: flex;
   align-items: center;
 }
 .search-engine {
   flex: none;
-  height: 40px;
-  max-width: 118px;
+  height: 36px;
+  width: 92px;
+  max-width: 92px;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--surface);
   backdrop-filter: blur(12px);
   color: var(--text-2);
-  font-size: 13px;
-  padding: 0 8px;
-  margin-right: 8px;
+  font-size: 12.5px;
+  padding: 0 6px;
+  margin-right: 6px;
 }
-.search-box input {
+.search-input-wrap {
+  position: relative;
   flex: 1;
   min-width: 0;
-  padding-left: 16px;
-  padding-right: 34px;
+}
+.search-box input {
+  width: 100%;
+  min-width: 0;
+  padding-left: 14px;
+  padding-right: 30px;
   border-radius: 999px;
   background: var(--surface);
   backdrop-filter: blur(12px);
-  height: 40px;
+  height: 36px;
+}
+.search-clear {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.search-dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  right: 0;
+  min-width: min(320px, 86vw);
+  max-height: min(420px, 62vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  z-index: 80;
+  padding: 6px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow: var(--shadow);
+}
+.search-result {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 1px;
+  width: 100%;
+  min-height: 44px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.search-result.active {
+  background: var(--chip-bg);
+}
+.search-result-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.search-result-name {
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.search-result-group {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.search-result-sub {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.search-dropdown mark {
+  background: rgba(245, 158, 11, 0.38);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 1px;
+}
+.search-empty,
+.search-more {
+  margin: 0;
+  padding: 10px;
+}
+.toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.network-segmented button {
+  width: 36px;
+  height: 32px;
+  padding: 0;
+  font-size: 13.5px;
+}
+.topbar-single-btn {
+  width: 38px;
+  height: 36px;
+  padding: 0;
+  font-size: 14px;
+  flex: none;
 }
 .hide-title-toggle {
   display: inline-flex;
@@ -1334,16 +1614,6 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
   border-bottom-width: 2px;
   border-radius: 5px;
   background: var(--chip-bg);
-}
-.search-box .icon-btn {
-  position: absolute;
-  right: 6px;
-}
-.toolbar-right {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-left: auto;
 }
 .autobind-banner {
   display: flex;
@@ -1410,63 +1680,47 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
   .hero :deep(.hour-strip) {
     overscroll-behavior-x: contain;
   }
-  .toolbar {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 10px;
-    margin-top: 14px;
-  }
-  .control-bar {
-    padding: 10px;
-    border-radius: 16px;
-  }
+  /* 顶栏次行整行搜索；首行单字按钮触控 ≥40px */
   .search-box {
-    min-width: 0;
+    flex: 1 1 auto;
     max-width: none;
   }
   .search-box input {
-    height: 46px;
+    height: 44px;
     font-size: 16px; /* 防 iOS 聚焦自动缩放 */
-    padding-right: 50px; /* 清空按钮 40px，不再压住输入文字 */
+    padding-right: 50px;
   }
   .search-engine {
-    height: 46px;
-    width: 96px;
-    max-width: 96px;
+    height: 44px;
+    width: 92px;
+    max-width: 92px;
     padding: 0 4px;
     margin-right: 6px;
-    font-size: 16px; /* select <16px 同样触发 iOS 聚焦缩放 */
+    font-size: 16px;
   }
-  .search-box .icon-btn {
+  .search-clear {
     width: 40px;
     height: 40px;
   }
-  /* 一行排完 segmented+跟随自动+快速打开+编辑：原 flex-wrap 在
-     「跟随自动」出现时把按钮挤到第二行孤行；收紧内边距后 360px 可容纳 */
+  .search-dropdown {
+    min-width: 0;
+    max-height: 56vh;
+  }
+  .search-result {
+    min-height: 48px;
+  }
   .toolbar-right {
-    margin-left: 0;
-    flex-wrap: nowrap;
-    gap: 8px;
+    gap: 6px;
   }
-  .toolbar-right .segmented {
-    flex: 1 1 auto;
-    min-width: 0;
+  .network-segmented button {
+    width: 40px;
+    height: 40px;
+    font-size: 14.5px;
   }
-  .toolbar-right .segmented button {
-    flex: 1;
-    min-width: 0;
-    padding: 4px 8px;
-    min-height: 44px;
-    white-space: nowrap;
-  }
-  .toolbar-right .btn {
-    flex: none;
-    min-height: 44px;
-    padding: 7px 10px;
-    font-size: 13.5px;
-  }
-  .toolbar-right .btn-sm {
-    padding: 4px 8px;
+  .topbar-single-btn {
+    width: 40px;
+    height: 44px;
+    font-size: 14.5px;
   }
   .autobind-banner span {
     flex-basis: 100%;

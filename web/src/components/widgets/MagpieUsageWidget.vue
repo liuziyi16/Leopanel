@@ -341,7 +341,7 @@ onBeforeUnmount(endDrag)
   min-width: 0;
 }
 .badge {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 750;
   letter-spacing: 0.04em;
   color: var(--accent);
@@ -351,7 +351,9 @@ onBeforeUnmount(endDrag)
   line-height: 1.5;
 }
 .mini-label {
-  font-size: 12px;
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 11px;
   color: var(--text-3);
   white-space: nowrap;
   overflow: hidden;
@@ -361,7 +363,7 @@ onBeforeUnmount(endDrag)
 .mini-total {
   margin-left: auto;
   flex: none;
-  font-size: 21px;
+  font-size: 16.5px;
   font-weight: 800;
   line-height: 1.12;
   letter-spacing: -0.01em;
@@ -369,19 +371,19 @@ onBeforeUnmount(endDrag)
   white-space: nowrap;
 }
 .mini-total .sigma {
-  font-size: 13px;
+  font-size: 11px;
   font-weight: 700;
   color: var(--accent);
   margin-right: 3px;
 }
 .strip.size-1x1 .mini-total {
-  font-size: 18px;
+  font-size: 15px;
 }
 .strip.size-2x2 .mini-total {
-  font-size: 26px;
+  font-size: 20px;
 }
 .mini-total .unit {
-  font-size: 11.5px;
+  font-size: 10px;
   font-weight: 600;
   color: var(--text-3);
   margin-left: 5px;
@@ -404,19 +406,19 @@ onBeforeUnmount(endDrag)
   min-width: 0;
 }
 .mini-io dt {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--text-3);
   flex: none;
 }
 .mini-io dd {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 11.5px;
   font-weight: 650;
   color: var(--text-2);
   white-space: nowrap;
 }
 .strip.size-2x2 .mini-io dd {
-  font-size: 14px;
+  font-size: 12.5px;
 }
 
 /* ---------- 圆点 + 页脚 ---------- */
@@ -513,10 +515,10 @@ onBeforeUnmount(endDrag)
     text-overflow: ellipsis;
   }
   .mini-total {
-    font-size: 19px;
+    font-size: 15.5px;
   }
   .strip.size-1x1 .mini-total {
-    font-size: 17px;
+    font-size: 14.5px;
   }
   /* 1x1 迷你卡内宽约 90px：藏窗标签与单位，留徽标 + Σ 汇总 */
   .strip.size-1x1 .mini-label,
@@ -524,7 +526,7 @@ onBeforeUnmount(endDrag)
     display: none;
   }
   .strip.size-2x2 .mini-total {
-    font-size: 23px;
+    font-size: 18px;
   }
   /* 明细两列网格：标签左、数值右，手机上也不溢出 */
   .mini-io {
@@ -532,7 +534,7 @@ onBeforeUnmount(endDrag)
     padding-top: 5px;
   }
   .mini-io dd {
-    font-size: 12px;
+    font-size: 11px;
     max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;

@@ -64,6 +64,8 @@ interface PortRow {
   containerPort: number | null
   proto: string
   hostNetwork: boolean
+  /** host 网络端口来源：listen/declared/env，普通映射为空 */
+  source: string
   conflict: boolean
 }
 
@@ -85,6 +87,7 @@ const rows = computed<PortRow[]>(() => {
         containerPort: null,
         proto: '',
         hostNetwork: isHost,
+        source: '',
         conflict: false,
       })
     } else {
@@ -99,6 +102,7 @@ const rows = computed<PortRow[]>(() => {
           containerPort: p.containerPort,
           proto: p.proto,
           hostNetwork: isHost,
+          source: p.source ?? '',
           conflict: conflicts.has(p.hostPort),
         })
       }
@@ -168,6 +172,13 @@ function toggleSelectAllBlocked() {
   selectedBlocked.value = allBlockedSelected.value
     ? new Set()
     : new Set((data.value?.blocked ?? []).map((b) => b.name))
+}
+
+function sourceChip(source: string): { text: string; cls: string } | null {
+  if (source === 'listen') return { text: '实际监听', cls: 'green' }
+  if (source === 'declared') return { text: '声明', cls: 'amber' }
+  if (source === 'env') return { text: '推测', cls: '' }
+  return null
 }
 
 function stateChip(state: string): string {
@@ -350,10 +361,7 @@ async function confirmDelete() {
                 <td class="mono muted cell-image">{{ row.image }}</td>
                 <td><span class="chip" :class="stateChip(row.state)">{{ row.state }}</span></td>
                 <td class="mono" :class="{ 'port-conflict': row.conflict }">
-                  <template v-if="row.hostNetwork">
-                    <span class="chip amber">host 网络</span>
-                  </template>
-                  <template v-else-if="row.hostPort !== null">
+                  <template v-if="row.hostPort !== null && row.hostPort > 0">
                     <span v-if="row.hostIp && row.hostIp !== '0.0.0.0'" class="faint">
                       {{ row.hostIp }}:
                     </span>{{ row.hostPort }}
@@ -363,7 +371,22 @@ async function confirmDelete() {
                 </td>
                 <td class="mono">
                   <template v-if="row.hostNetwork">
-                    <span class="faint small">端口以容器内监听为准</span>
+                    <span class="chip amber">host 网络</span>
+                    <span
+                      v-if="sourceChip(row.source)"
+                      class="chip"
+                      :class="sourceChip(row.source)!.cls"
+                      :title="
+                        row.source === 'listen'
+                          ? '容器内进程实际监听的端口'
+                          : row.source === 'declared'
+                            ? '镜像/容器声明的端口（未能探测实际监听）'
+                            : '根据 PORT 类环境变量推测的端口'
+                      "
+                    >
+                      {{ sourceChip(row.source)!.text }}
+                    </span>
+                    <span v-if="row.hostPort === null" class="faint small">未探测到端口</span>
                   </template>
                   <template v-else>{{ row.containerPort ?? '—' }}</template>
                 </td>

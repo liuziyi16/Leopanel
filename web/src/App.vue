@@ -69,11 +69,12 @@ async function logout() {
   phase.value = 'login'
 }
 
-const navItems: { value: View; label: string }[] = [
-  { value: 'home', label: '首页' },
-  { value: 'todo', label: '待办' },
-  { value: 'console', label: '控制台' },
-  { value: 'settings', label: '设置' },
+/* 顶栏单字页签：悬停 title / aria-label 展示全称，给搜索与内外网/编辑腾一行 */
+const navItems: { value: View; label: string; short: string }[] = [
+  { value: 'home', label: '首页', short: '首' },
+  { value: 'todo', label: '待办', short: '待' },
+  { value: 'console', label: '控制台', short: '控' },
+  { value: 'settings', label: '设置', short: '设' },
 ]
 </script>
 
@@ -92,20 +93,27 @@ const navItems: { value: View; label: string }[] = [
   <div v-else class="shell">
     <header class="topbar">
       <div class="topbar-inner">
-        <button class="brand" @click="view = 'home'">
+        <button class="brand" :title="siteBranding.title" @click="view = 'home'">
           <Logo :size="28" />
           <span>{{ siteBranding.title }}</span>
         </button>
-        <nav class="main-nav">
+        <nav class="main-nav" aria-label="主导航">
           <button
             v-for="item in navItems"
             :key="item.value"
             :class="{ active: view === item.value }"
+            :title="item.label"
+            :aria-label="item.label"
+            :aria-current="view === item.value ? 'page' : undefined"
             @click="view = item.value"
           >
-            {{ item.label }}
+            {{ item.short }}
           </button>
         </nav>
+        <!-- 首页控件（搜索/内外网/编辑）由 HomeView Teleport 进顶栏，与页签同一行；
+             非首页时 HomeView 卸载，槽位自动为空 -->
+        <div id="topbar-search" class="topbar-slot topbar-search-slot"></div>
+        <div id="topbar-actions" class="topbar-slot topbar-actions-slot"></div>
       </div>
     </header>
 
@@ -155,11 +163,25 @@ const navItems: { value: View; label: string }[] = [
 .topbar-inner {
   max-width: 1180px;
   margin: 0 auto;
-  padding: 10px 24px;
+  padding: 8px 24px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
+}
+.topbar-slot {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.topbar-search-slot {
+  flex: 1 1 auto;
+  justify-content: flex-end;
+}
+.topbar-actions-slot {
+  flex: none;
+}
+.topbar-slot:empty {
+  display: none;
 }
 .brand {
   display: inline-flex;
@@ -179,13 +201,18 @@ const navItems: { value: View; label: string }[] = [
   border-radius: 999px;
   padding: 3px;
 }
+.main-nav {
+  flex: none;
+}
 .main-nav button {
   border: none;
   background: transparent;
   color: var(--text-2);
   border-radius: 999px;
-  padding: 5px 18px;
-  font-size: 14px;
+  width: 38px;
+  height: 34px;
+  padding: 0;
+  font-size: 14.5px;
   transition: background 0.15s ease, color 0.15s ease;
 }
 .main-nav button.active {
@@ -199,44 +226,49 @@ const navItems: { value: View; label: string }[] = [
   margin: 0 auto;
   padding: 26px 24px 70px;
 }
+.brand {
+  flex: none;
+}
+.brand span {
+  max-width: 180px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 中屏先藏站点名（Logo+title 兜底），保顶栏一行不挤 */
+@media (max-width: 1240px) {
+  .brand span {
+    display: none;
+  }
+}
 @media (max-width: 720px) {
+  /* 手机顶栏两行：首行 Logo+单字页签+内外网/编辑，次行搜索整行（触控 ≥40px） */
   .topbar-inner {
     padding: calc(8px + env(safe-area-inset-top)) 14px 8px;
-    gap: 10px;
+    gap: 8px;
+    flex-wrap: wrap;
   }
   .content {
     padding: 18px 14px calc(56px + env(safe-area-inset-bottom));
   }
   .brand {
-    flex: none;
-    min-width: 44px;
+    min-width: 40px;
     min-height: 44px;
     justify-content: center;
-    font-size: 15.5px;
-  }
-  /* 自定义站点名过长时截断，不挤压导航到 <40px/项 */
-  .brand span {
-    max-width: 26vw;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .main-nav {
-    flex: 1;
-    min-width: 0;
-    max-width: 300px;
   }
   .main-nav button {
-    flex: 1;
-    min-width: 0;
-    padding: 5px 4px;
-    min-height: 40px;
-    font-size: 13.5px;
-    white-space: nowrap;
+    width: 40px;
+    height: 40px;
+    font-size: 15px;
   }
-}
-@media (max-width: 380px) {
-  .brand span {
+  .topbar-actions-slot {
+    margin-left: auto;
+  }
+  .topbar-search-slot {
+    order: 10;
+    flex: 1 1 100%;
+  }
+  .topbar-search-slot:empty {
     display: none;
   }
 }

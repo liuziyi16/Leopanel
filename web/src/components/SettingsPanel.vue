@@ -1642,18 +1642,20 @@ const themes: { value: ThemeMode; label: string }[] = [
               />
             </label>
             <label class="field">
-              <span>今日电量实体（可选）</span>
+              <span>电量实体（可选）</span>
               <input
                 v-model="serviceEditor.energyEntityId"
                 class="mono"
-                placeholder="如 sensor.today_energy（kWh，当日累计）"
+                placeholder="如 sensor.today_energy（kWh，当日累计或总累计均可）"
                 autocomplete="off"
               />
             </label>
           </div>
           <p class="field-hint" style="margin: -6px 0 14px">
-            填功率实体后 HA 卡显示当前功率与 24h/7d 用电趋势（读 HA history，需
-            recorder 记录该实体）；今日电量请填当日累计传感器，不填则按功率积分估算。
+            有功率实体时 HA 卡显示当前功率与 24h/7d 趋势；没有功率传感器只填电量实体即可，
+            卡片自动按日展示每日电量柱状图（7天/30天）。电量实体当日累计（每日清零）或
+            总累计都可以，会自动识别；都读 HA history，需 recorder 记录该实体（默认保留
+            10 天，30 天视图更早的日期可能无数据）。
           </p>
         </template>
 

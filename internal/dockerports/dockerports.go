@@ -1,5 +1,7 @@
 // Package dockerports reads container port mappings from the Docker API
-// over the unix socket. Read-only: only GET /containers/json is used.
+// over the unix socket. Host-network containers publish no mappings, so
+// their occupied ports are probed inside the container (see
+// hostports.go; fixed read-only exec command, declared-port fallback).
 // Note mounting docker.sock is effectively host-root equivalent; see the
 // project proposal §7 for the accepted tradeoff.
 package dockerports
@@ -24,9 +26,15 @@ type PortMapping struct {
 	HostPort      int    `json:"hostPort"`
 	ContainerPort int    `json:"containerPort"`
 	Proto         string `json:"proto"`
+	// Source is set only for host-network containers, where HostPort
+	// == ContainerPort: "listen" (actually listening, probed via
+	// /proc), "declared" (ExposedPorts) or "env" (PORT-like env var
+	// guess). Empty for ordinary published mappings.
+	Source string `json:"source,omitempty"`
 }
 
 type Container struct {
+	ID          string        `json:"-"`
 	Name        string        `json:"name"`
 	Image       string        `json:"image"`
 	State       string        `json:"state"`
@@ -55,6 +63,7 @@ type Result struct {
 }
 
 type dockerContainer struct {
+	ID    string   `json:"Id"`
 	Names []string `json:"Names"`
 	Image string   `json:"Image"`
 	State string   `json:"State"`
@@ -97,6 +106,15 @@ func List(ctx context.Context, socketPath string, manual []store.ManualPort,
 		}
 	} else {
 		res.DockerAvailable = true
+		// Probe host-network containers for their real ports; skip
+		// blocklisted ones unless they are being shown anyway.
+		skip := map[string]bool{}
+		if !includeBlocked {
+			for _, n := range blockedNames {
+				skip[n] = true
+			}
+		}
+		enrichHostContainers(ctx, socketPath, containers, skip)
 		res.Containers, res.Blocked = applyBlocklist(containers, blockedNames, includeBlocked)
 	}
 	res.Conflicts = conflicts(res.Containers, res.Manual)
@@ -175,6 +193,7 @@ func fetchContainers(ctx context.Context, socketPath string) ([]Container, error
 	out := []Container{}
 	for _, rc := range raw {
 		c := Container{
+			ID:          rc.ID,
 			Image:       rc.Image,
 			State:       rc.State,
 			NetworkMode: rc.HostConfig.NetworkMode,
@@ -232,6 +251,8 @@ func networkModeFromNetworks(networks map[string]json.RawMessage) string {
 // Only running containers count (a stopped container's declared mapping
 // does not actually hold the port); manual entries always count. The same
 // container mapping one port for both tcp and udp is not a conflict.
+// Host-network ports count too (listen/declared), except env guesses,
+// which are too speculative to raise a conflict.
 func conflicts(containers []Container, manual []store.ManualPort) []int {
 	sources := map[int]map[string]bool{}
 	add := func(port int, source string) {
@@ -248,6 +269,9 @@ func conflicts(containers []Container, manual []store.ManualPort) []int {
 			continue
 		}
 		for _, p := range c.Ports {
+			if p.Source == SourceEnv {
+				continue
+			}
 			add(p.HostPort, "container:"+c.Name)
 		}
 	}

@@ -41,7 +41,7 @@ func cacheControlFor(name string) string {
 	case strings.HasPrefix(name, "assets/"):
 		// Content-hashed by Vite: bytes for a name never change.
 		return "public, max-age=31536000, immutable"
-	case strings.HasPrefix(name, "icons/"):
+	case strings.HasPrefix(name, "icons/") || name == "favicon.svg":
 		return "public, max-age=604800, stale-while-revalidate=86400"
 	default:
 		// index.html, sw.js, manifest: always revalidate so a new
@@ -77,8 +77,15 @@ func loadAssets() map[string]*asset {
 		}
 		sum := sha256.Sum256(body)
 		ct := mime.TypeByExtension(path.Ext(name))
-		if name == "manifest.webmanifest" {
+		switch {
+		case name == "manifest.webmanifest":
 			ct = "application/manifest+json"
+		case strings.HasSuffix(name, ".svg"):
+			ct = "image/svg+xml"
+		case strings.HasSuffix(name, ".png"):
+			ct = "image/png"
+		case strings.HasSuffix(name, ".ico"):
+			ct = "image/x-icon"
 		}
 		if ct == "" {
 			ct = http.DetectContentType(body)
@@ -146,6 +153,9 @@ func Handler() http.Handler {
 			return
 		}
 		clean := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+		if serveGeneratedIcon(w, r, clean) {
+			return
+		}
 		a, ok := assets[clean]
 		if !ok {
 			a, ok = assets["index.html"] // SPA fallback

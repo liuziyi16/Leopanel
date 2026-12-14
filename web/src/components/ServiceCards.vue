@@ -32,14 +32,18 @@ const detailCard = ref<ServiceStatusCard | null>(null)
 
 /* HA 用电趋势 / Emby 最近入库（extra 扩展字段，本地类型） */
 interface EnergyPoint { t: string; v: number }
+interface DayEnergy { date: string; kwh: number | null; today?: boolean }
 interface EnergyData {
   configured: boolean
   powerEntityId?: string
+  energyEntityId?: string
   powerW: number | null
   todayKwh: number | null
   todayEstimated: boolean
   series24h: EnergyPoint[]
   series7d: EnergyPoint[]
+  daily?: DayEnergy[]
+  energyKind?: string
   error?: string
 }
 interface LatestItem {
@@ -132,6 +136,58 @@ function energyAxisStart(card: ServiceStatusCard): string {
   if (!Number.isFinite(d.getTime())) return ''
   if (rangeOf(card) === '7d') return `${d.getMonth() + 1}/${d.getDate()}`
   return `${String(d.getHours()).padStart(2, '0')}:00`
+}
+
+/* 每日电量模式：无功率传感器（或功率不可用）时，只用电量实体按日展示 */
+const dailyRange = ref<Record<number, 7 | 30>>({})
+function dailyDaysOf(card: ServiceStatusCard): 7 | 30 {
+  return dailyRange.value[card.id] ?? 7
+}
+function setDailyDays(card: ServiceStatusCard, days: 7 | 30) {
+  dailyRange.value = { ...dailyRange.value, [card.id]: days }
+}
+function dailyMode(card: ServiceStatusCard): boolean {
+  const e = extraOf(card).energy
+  return !!e?.daily?.length && (e.powerW === null || e.powerW === undefined)
+}
+function dailyBars(card: ServiceStatusCard): DayEnergy[] {
+  const daily = extraOf(card).energy?.daily ?? []
+  return daily.slice(-dailyDaysOf(card))
+}
+function dailyMax(card: ServiceStatusCard): number {
+  return Math.max(...dailyBars(card).map((d) => d.kwh ?? 0), 0.01)
+}
+function barHeightPct(card: ServiceStatusCard, d: DayEnergy): number {
+  if (d.kwh === null) return 0
+  return Math.max(3, (d.kwh / dailyMax(card)) * 100)
+}
+function yesterdayKwh(card: ServiceStatusCard): number | null {
+  const daily = extraOf(card).energy?.daily ?? []
+  return daily.length >= 2 ? daily[daily.length - 2].kwh : null
+}
+function formatKwh(kwh: number | null | undefined): string {
+  if (kwh === null || kwh === undefined || !Number.isFinite(kwh)) return '—'
+  return kwh >= 100 ? kwh.toFixed(1) : kwh.toFixed(2)
+}
+/** 柱下日期标签：7 天显示「周X」，30 天只标 1/5/10… 日与今天 */
+function barLabel(card: ServiceStatusCard, d: DayEnergy, i: number): string {
+  const date = new Date(`${d.date}T00:00:00`)
+  if (Number.isNaN(date.getTime())) return ''
+  if (dailyDaysOf(card) === 7) {
+    return d.today ? '今天' : `周${'日一二三四五六'[date.getDay()]}`
+  }
+  if (d.today) return '今天'
+  return date.getDate() === 1 || date.getDate() % 5 === 0 ? `${date.getDate()}` : ''
+}
+function barTitle(d: DayEnergy): string {
+  return d.kwh === null ? `${d.date} 无数据` : `${d.date} 用电 ${formatKwh(d.kwh)} kWh`
+}
+/** 底部汇总：所选窗口内有数据天数的合计与日均 */
+function dailySummary(card: ServiceStatusCard): string {
+  const vals = dailyBars(card).map((d) => d.kwh).filter((v): v is number => v !== null)
+  if (!vals.length) return ''
+  const total = vals.reduce((a, b) => a + b, 0)
+  return `近 ${dailyDaysOf(card)} 天合计 ${formatKwh(total)} kWh · 日均 ${formatKwh(total / vals.length)} kWh`
 }
 
 function posterUrl(card: ServiceStatusCard, item: LatestItem): string {
@@ -399,15 +455,33 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
           <!-- HA 用电趋势：当前功率 / 今日用电 / 24h·7d 折线 -->
           <div v-if="card.type === 'ha' && extraOf(card).energy" class="energy" @click.stop>
             <div class="energy-head">
-              <span class="energy-title">用电趋势</span>
-              <div class="segmented energy-range" role="group" aria-label="用电趋势范围">
+              <span class="energy-title">{{ dailyMode(card) ? '每日电量' : '用电趋势' }}</span>
+              <div
+                v-if="dailyMode(card)"
+                class="segmented energy-range"
+                role="group"
+                aria-label="每日电量范围"
+              >
+                <button :class="{ active: dailyDaysOf(card) === 7 }" @click="setDailyDays(card, 7)">7天</button>
+                <button :class="{ active: dailyDaysOf(card) === 30 }" @click="setDailyDays(card, 30)">30天</button>
+              </div>
+              <div v-else class="segmented energy-range" role="group" aria-label="用电趋势范围">
                 <button :class="{ active: rangeOf(card) === '24h' }" @click="setRange(card, '24h')">24h</button>
                 <button :class="{ active: rangeOf(card) === '7d' }" @click="setRange(card, '7d')">7d</button>
               </div>
             </div>
             <!-- 两个用电量并排大格子（与下载器指标格同一语言），数值单位完整不折行 -->
             <div class="energy-tiles">
-              <div class="energy-tile">
+              <div v-if="dailyMode(card)" class="energy-tile">
+                <span class="energy-tile-label">昨日用电</span>
+                <span class="energy-tile-value">
+                  {{ kwhParts(yesterdayKwh(card)).value
+                  }}<span v-if="kwhParts(yesterdayKwh(card)).unit" class="energy-unit">
+                    {{ kwhParts(yesterdayKwh(card)).unit }}</span
+                  >
+                </span>
+              </div>
+              <div v-else class="energy-tile">
                 <span class="energy-tile-label">当前功率</span>
                 <span class="energy-tile-value">
                   {{ powerParts(extraOf(card).energy?.powerW).value
@@ -433,7 +507,38 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
                 </span>
               </div>
             </div>
-            <div v-if="energyLine(card)" class="energy-chart-wrap">
+            <div v-if="dailyMode(card)" class="energy-chart-wrap daily-wrap">
+              <div
+                class="daily-bars"
+                role="img"
+                :aria-label="`近 ${dailyDaysOf(card)} 天每日电量，${dailySummary(card)}`"
+              >
+                <div
+                  v-for="(d, i) in dailyBars(card)"
+                  :key="d.date"
+                  class="daily-col"
+                  :title="barTitle(d)"
+                >
+                  <span v-if="dailyDaysOf(card) === 7" class="daily-value">
+                    {{ d.kwh === null ? '—' : formatKwh(d.kwh) }}
+                  </span>
+                  <span class="daily-track">
+                    <span
+                      class="daily-bar"
+                      :class="{ today: d.today, empty: d.kwh === null }"
+                      :style="{ height: `${barHeightPct(card, d)}%` }"
+                    />
+                  </span>
+                  <span class="daily-label" :class="{ today: d.today }">
+                    {{ barLabel(card, d, i) }}
+                  </span>
+                </div>
+              </div>
+              <div v-if="dailySummary(card)" class="energy-axis faint daily-summary">
+                <span>{{ dailySummary(card) }}</span>
+              </div>
+            </div>
+            <div v-else-if="energyLine(card)" class="energy-chart-wrap">
               <svg
                 class="energy-chart"
                 viewBox="0 0 300 64"
@@ -470,9 +575,11 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
             <p v-else class="faint small energy-note">
               {{
                 extraOf(card).energy?.error ||
-                (extraOf(card).energy?.powerEntityId
-                  ? '暂无历史数据（HA recorder 可能未记录功率实体）'
-                  : '配置功率实体后显示 24h/7d 趋势')
+                (extraOf(card).energy?.energyEntityId
+                  ? '暂无每日电量数据（HA recorder 可能未记录电量实体）'
+                  : extraOf(card).energy?.powerEntityId
+                    ? '暂无历史数据（HA recorder 可能未记录功率实体）'
+                    : '在设置里填电量实体后按日显示用电量')
               }}
             </p>
           </div>
@@ -547,14 +654,18 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
 }
 .service-grid {
   display: grid;
-  /* 卡宽走密度变量（宽松 320 / 标准 288 / 紧凑 256，原固定 320）；
-     align-items:start 让卡片按内容高，不再被同行最高的 HA/Emby 拉伸
-     出下载器底部大片空白 */
+  /* 卡宽走密度变量（宽松 320 / 标准 288 / 紧凑 256）；
+     同行等高按最高卡（Jackie 要求 Emby/下载器/HA 高度一致），
+     卡内弹性区（趋势图/海报/sparkline）吃掉差值，不留底部空白 */
   grid-template-columns: repeat(auto-fill, minmax(var(--density-service-min, 288px), 1fr));
   gap: var(--density-widget-gap);
-  align-items: start;
+  align-items: stretch;
 }
 .service-card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  box-sizing: border-box;
   padding: calc(var(--density-card-pad-y) + 2px) calc(var(--density-card-pad-x) + 2px);
   transition: transform 0.15s ease, background 0.15s ease, opacity 0.15s ease;
 }
@@ -688,6 +799,8 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
   max-width: 100%;
 }
 .spark-wrap {
+  flex: 1;
+  display: flex;
   margin-top: 8px;
   padding: 6px 8px;
   border: 1px solid var(--border);
@@ -696,7 +809,9 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
 }
 .spark {
   width: 100%;
-  height: 36px;
+  height: auto;
+  min-height: 36px;
+  flex: 1;
   display: block;
 }
 .spark-baseline {
@@ -767,6 +882,10 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
 }
 .energy,
 .latest {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   margin-top: 10px;
   padding-top: 10px;
   border-top: 1px solid var(--border);
@@ -837,6 +956,9 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
   margin-left: 3px;
 }
 .energy-chart-wrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
   padding: 8px 10px 6px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -844,7 +966,9 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
 }
 .energy-chart {
   width: 100%;
-  height: 72px;
+  height: auto;
+  min-height: 72px;
+  flex: 1;
   display: block;
 }
 .energy-grid {
@@ -885,8 +1009,81 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
 .energy-note {
   margin: 0;
 }
-.latest-strip {
+/* 每日电量柱状图：7 天带数值，30 天细柱+悬停看数值，今天高亮，缺数为空槽 */
+.daily-bars {
   display: flex;
+  align-items: stretch;
+  gap: 4px;
+  flex: 1;
+  min-height: 96px;
+}
+.daily-col {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+.daily-value {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.daily-track {
+  flex: 1;
+  width: 100%;
+  max-width: 34px;
+  display: flex;
+  align-items: flex-end;
+  border-bottom: 1px solid var(--border-strong);
+}
+.daily-bar {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  border-radius: 4px 4px 0 0;
+  background: rgba(3, 169, 244, 0.45);
+}
+.daily-bar.today {
+  background: #03a9f4;
+}
+.daily-bar.empty {
+  height: 3px !important;
+  background: repeating-linear-gradient(
+    45deg,
+    var(--border-strong) 0 3px,
+    transparent 3px 6px
+  );
+  opacity: 0.6;
+}
+.daily-label {
+  font-size: 11px;
+  color: var(--text-3, var(--text-2));
+  white-space: nowrap;
+  min-height: 14px;
+}
+.daily-label.today {
+  color: #03a9f4;
+  font-weight: 700;
+}
+.daily-summary {
+  justify-content: center;
+}
+@media (max-width: 760px) {
+.daily-bars {
+    min-height: 104px;
+  }
+  .daily-value {
+    font-size: 10.5px;
+  }
+}
+.latest-strip {
+  flex: 1;
+  display: flex;
+  align-items: stretch;
   gap: 10px;
   overflow-x: auto;
   padding-bottom: 4px;
@@ -906,7 +1103,8 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
 }
 .latest-poster {
   display: block;
-  aspect-ratio: 2 / 3;
+  flex: 1;
+  min-height: 102px; /* 68px 宽 × 3/2 起步，等高拉伸时海报长高裁切填充（不用 aspect-ratio 免得锁死高度） */
   border-radius: 8px;
   overflow: hidden;
   background: var(--chip-bg);
@@ -1009,8 +1207,8 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
     margin-top: 8px;
     padding: 7px 8px;
   }
-  .spark {
-    height: 40px;
+.spark {
+    min-height: 40px;
   }
   .stats {
     gap: 8px;
@@ -1066,8 +1264,8 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
   .energy-chart-wrap {
     padding: 9px 10px 7px;
   }
-  .energy-chart {
-    height: 80px;
+.energy-chart {
+    min-height: 80px;
   }
   .energy-axis {
     font-size: 12px;

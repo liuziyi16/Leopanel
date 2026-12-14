@@ -3,6 +3,7 @@ package api
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"os"
@@ -119,6 +120,8 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	title := s.siteTitle()
 	icon, style := s.siteLogo()
 	icons := []map[string]any{
+		{"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+		{"src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
 		{"src": "/icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"},
 	}
 	if logoIsImage(icon, style) {
@@ -136,7 +139,8 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/manifest+json")
 	w.Header().Set("Cache-Control", "no-cache")
-	writeJSON(w, http.StatusOK, map[string]any{
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(map[string]any{
 		"name":             title,
 		"short_name":       title,
 		"description":      "个人导航面板：服务入口、设备状态与小组件一页看完",
