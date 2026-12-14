@@ -75,6 +75,19 @@ function formatPower(w: number | null | undefined): string {
   if (w === null || w === undefined || !Number.isFinite(w)) return '—'
   return w >= 1000 ? `${(w / 1000).toFixed(2)} kW` : `${Math.round(w)} W`
 }
+/** 大格子用：数值与单位分开排版（单位小一号），无数据时只有 — */
+interface ValueParts { value: string; unit: string }
+function powerParts(w: number | null | undefined): ValueParts {
+  if (w === null || w === undefined || !Number.isFinite(w)) return { value: '—', unit: '' }
+  return w >= 1000
+    ? { value: (w / 1000).toFixed(2), unit: 'kW' }
+    : { value: String(Math.round(w)), unit: 'W' }
+}
+function kwhParts(kwh: number | null | undefined): ValueParts {
+  if (kwh === null || kwh === undefined || !Number.isFinite(kwh)) return { value: '—', unit: '' }
+  // 三位数以上少留一位小数，紧凑档窄格子里也不挤
+  return { value: kwh >= 100 ? kwh.toFixed(1) : kwh.toFixed(2), unit: 'kWh' }
+}
 /** 用电折线点（viewBox 300×64，面积填充另算） */
 function energyLine(card: ServiceStatusCard): string {
   const list = energySeries(card)
@@ -96,6 +109,29 @@ function energyPeak(card: ServiceStatusCard): string {
   const list = energySeries(card)
   if (!list.length) return ''
   return formatPower(Math.max(...list.map((pt) => pt.v)))
+}
+/** 峰值点坐标（viewBox 300×64，与 energyLine 同一缩放），图上打点标注 */
+function energyPeakPoint(card: ServiceStatusCard): { x: number; y: number } | null {
+  const list = energySeries(card)
+  if (list.length < 2) return null
+  const max = Math.max(...list.map((pt) => pt.v), 1) * 1.15
+  let idx = 0
+  list.forEach((pt, i) => {
+    if (pt.v > list[idx].v) idx = i
+  })
+  return {
+    x: (idx / (list.length - 1)) * 300,
+    y: 60 - (list[idx].v / max) * 54,
+  }
+}
+/** 趋势图横轴两端标签：24h 显示时刻，7d 显示日期，右端固定「现在」 */
+function energyAxisStart(card: ServiceStatusCard): string {
+  const list = energySeries(card)
+  if (!list.length) return ''
+  const d = new Date(list[0].t)
+  if (!Number.isFinite(d.getTime())) return ''
+  if (rangeOf(card) === '7d') return `${d.getMonth() + 1}/${d.getDate()}`
+  return `${String(d.getHours()).padStart(2, '0')}:00`
 }
 
 function posterUrl(card: ServiceStatusCard, item: LatestItem): string {
@@ -369,35 +405,68 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
                 <button :class="{ active: rangeOf(card) === '7d' }" @click="setRange(card, '7d')">7d</button>
               </div>
             </div>
-            <div class="energy-nums">
-              <span class="energy-num">
-                <strong>{{ formatPower(extraOf(card).energy?.powerW) }}</strong>
-                <span class="faint small">当前功率</span>
-              </span>
-              <span class="energy-num">
-                <strong>
-                  {{ extraOf(card).energy?.todayKwh != null ? `${extraOf(card).energy?.todayKwh?.toFixed(2)} kWh` : '—' }}
-                </strong>
-                <span class="faint small">
-                  今日用电{{ extraOf(card).energy?.todayEstimated ? '（估算）' : '' }}
+            <!-- 两个用电量并排大格子（与下载器指标格同一语言），数值单位完整不折行 -->
+            <div class="energy-tiles">
+              <div class="energy-tile">
+                <span class="energy-tile-label">当前功率</span>
+                <span class="energy-tile-value">
+                  {{ powerParts(extraOf(card).energy?.powerW).value
+                  }}<span v-if="powerParts(extraOf(card).energy?.powerW).unit" class="energy-unit">
+                    {{ powerParts(extraOf(card).energy?.powerW).unit }}</span
+                  >
                 </span>
-              </span>
-              <span v-if="energyPeak(card)" class="energy-num">
-                <strong>{{ energyPeak(card) }}</strong>
-                <span class="faint small">{{ rangeOf(card) }} 峰值</span>
-              </span>
+              </div>
+              <div class="energy-tile">
+                <span class="energy-tile-label">
+                  今日用电<span
+                    v-if="extraOf(card).energy?.todayEstimated"
+                    class="energy-est"
+                    title="无电量实体，按功率历史积分估算"
+                    >估算</span
+                  >
+                </span>
+                <span class="energy-tile-value">
+                  {{ kwhParts(extraOf(card).energy?.todayKwh).value
+                  }}<span v-if="kwhParts(extraOf(card).energy?.todayKwh).unit" class="energy-unit">
+                    {{ kwhParts(extraOf(card).energy?.todayKwh).unit }}</span
+                  >
+                </span>
+              </div>
             </div>
-            <svg
-              v-if="energyLine(card)"
-              class="energy-chart"
-              viewBox="0 0 300 64"
-              preserveAspectRatio="none"
-              role="img"
-              :aria-label="`近 ${rangeOf(card)} 用电功率趋势`"
-            >
-              <polygon :points="energyArea(card)" class="energy-area" />
-              <polyline :points="energyLine(card)" class="energy-line" />
-            </svg>
+            <div v-if="energyLine(card)" class="energy-chart-wrap">
+              <svg
+                class="energy-chart"
+                viewBox="0 0 300 64"
+                preserveAspectRatio="none"
+                role="img"
+                :aria-label="`近 ${rangeOf(card)} 用电功率趋势，峰值 ${energyPeak(card)}`"
+              >
+                <defs>
+                  <linearGradient :id="`energy-fill-${card.id}`" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stop-color="#03a9f4" stop-opacity="0.32" />
+                    <stop offset="1" stop-color="#03a9f4" stop-opacity="0.02" />
+                  </linearGradient>
+                </defs>
+                <line x1="0" y1="21" x2="300" y2="21" class="energy-grid" />
+                <line x1="0" y1="42" x2="300" y2="42" class="energy-grid" />
+                <polygon :points="energyArea(card)" :fill="`url(#energy-fill-${card.id})`" />
+                <polyline :points="energyLine(card)" class="energy-line" />
+                <circle
+                  v-if="energyPeakPoint(card)"
+                  :cx="energyPeakPoint(card)?.x"
+                  :cy="energyPeakPoint(card)?.y"
+                  r="3.2"
+                  class="energy-peak-dot"
+                />
+              </svg>
+              <div class="energy-axis faint">
+                <span>{{ energyAxisStart(card) }}</span>
+                <span v-if="energyPeak(card)" class="energy-axis-peak">
+                  {{ rangeOf(card) }} 峰值 {{ energyPeak(card) }}
+                </span>
+                <span>现在</span>
+              </div>
+            </div>
             <p v-else class="faint small energy-note">
               {{
                 extraOf(card).energy?.error ||
@@ -578,16 +647,15 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
   font-size: 17px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* 长值（如实体状态带单位）换行完整显示，不再省略号截断 */
+  overflow-wrap: anywhere;
+  line-height: 1.3;
 }
 .stat-label {
   font-size: 12px;
   color: var(--text-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
 }
 .dl-tiles {
   display: grid;
@@ -716,32 +784,95 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
   color: var(--text-2);
 }
 .energy-range button {
-  min-height: 26px;
+  min-height: 28px;
+  min-width: 44px;
   padding: 2px 10px;
   font-size: 12px;
 }
-.energy-nums {
-  display: flex;
-  gap: 18px;
-  flex-wrap: wrap;
-  margin-bottom: 6px;
+/* 两个用电量大格子：与下载器指标格同语言，数值+单位永不折行/截断 */
+.energy-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 8px;
 }
-.energy-num {
+.energy-tile {
   display: flex;
-  align-items: baseline;
-  gap: 6px;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 9px 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--chip-bg);
+  min-width: 0;
 }
-.energy-num strong {
-  font-size: 16px;
+.energy-tile-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.energy-est {
+  font-size: 10.5px;
+  line-height: 1.5;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(217, 119, 6, 0.14);
+  color: var(--amber);
+}
+.energy-tile-value {
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.2;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.energy-unit {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  margin-left: 3px;
+}
+.energy-chart-wrap {
+  padding: 8px 10px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--chip-bg);
 }
 .energy-chart {
   width: 100%;
-  height: 48px;
+  height: 72px;
   display: block;
 }
-.energy-area {
-  fill: rgba(3, 169, 244, 0.16);
+.energy-grid {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+  stroke-dasharray: 4 5;
+  opacity: 0.55;
+  vector-effect: non-scaling-stroke;
+}
+.energy-peak-dot {
+  fill: #03a9f4;
+  stroke: var(--surface-solid);
+  stroke-width: 1.6;
+  vector-effect: non-scaling-stroke;
+}
+.energy-axis {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 5px;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.energy-axis-peak {
+  color: var(--text-2);
+  font-weight: 600;
 }
 .energy-line {
   fill: none;
@@ -915,30 +1046,31 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
     padding: 4px 12px;
     font-size: 12.5px;
   }
-  /* HA 三个数：固定三列上下排（值上标签下），不再 flex 换行参差 */
-  .energy-nums {
-    display: grid;
-    /* auto-fit：无峰值时两列均分，有峰值时三列 */
-    grid-template-columns: repeat(auto-fit, minmax(78px, 1fr));
-    gap: 8px;
-    margin-bottom: 8px;
+  /* HA 两个用电量：手机整宽卡两格均分，数值放大完整显示 */
+  .energy-tiles {
+    gap: min(var(--density-widget-gap), 10px);
+    margin-bottom: 10px;
   }
-  .energy-num {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 1px;
-    min-width: 0;
+  .energy-tile {
+    padding: 11px 8px 10px;
   }
-  .energy-num strong {
-    font-size: clamp(14.5px, 4.3vw, 16px);
-    white-space: nowrap;
+  .energy-tile-label {
+    font-size: 12.5px;
   }
-  .energy-num .small {
-    font-size: 11.5px;
-    line-height: 1.35;
+  .energy-tile-value {
+    font-size: clamp(20px, 6vw, 24px);
+  }
+  .energy-unit {
+    font-size: 13px;
+  }
+  .energy-chart-wrap {
+    padding: 9px 10px 7px;
   }
   .energy-chart {
-    height: 64px;
+    height: 80px;
+  }
+  .energy-axis {
+    font-size: 12px;
   }
   /* Emby 海报条：出血到卡片边缘横滑，下一张露头提示可滑；
      contain 防横滑带跑页面，隐藏滚动条，snap 对齐 */
