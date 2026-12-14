@@ -17,7 +17,7 @@ import type { CalendarWidgetData, WidgetInstance } from '../../widget-api'
 import WidgetShell from './WidgetShell.vue'
 
 /**
- * 日历小组件：月历网格 + 农历小字 + 待办截止点 + 重要日期点（紫色，nextDate 当天）。
+ * 日历小组件：月历网格 + 农历小字 + 待办截止点 + 重要日期整格紫色底（nextDate 当天）。
  * weekStart/showLunar 以后端 data 为准，缺失时回落全局设置/默认；
  * 待办走 todo-api（计划内 + 我的一天合并去重），点日期看当天待办并可快速添加。
  */
@@ -94,6 +94,7 @@ interface Cell {
   todoCount: number
   hasOverdue: boolean
   importantCount: number
+  importantTitles: string
 }
 
 const todos = ref<Todo[]>([])
@@ -223,6 +224,9 @@ const cells = computed<Cell[]>(() => {
       todoCount: dayTodos.length,
       hasOverdue: dayTodos.some((t) => t.dueAt && dueDateStr(t.dueAt) === key && key < todayKey),
       importantCount: importantByDate.value.get(key)?.length ?? 0,
+      importantTitles: (importantByDate.value.get(key) ?? [])
+        .map((i) => importantDateDisplayTitle(i))
+        .join('、'),
     })
   }
   return out
@@ -236,6 +240,10 @@ const monthTodoCount = computed(() => {
   }
   return ids.size
 })
+
+const todayImportant = computed(
+  () => importantByDate.value.get(todayStr(today.value)) ?? [],
+)
 
 const monthImportantCount = computed(() => {
   const prefix = `${viewYear.value}-${String(viewMonth.value + 1).padStart(2, '0')}-`
@@ -293,7 +301,7 @@ function onRefresh() {
   <WidgetShell :title="title" :loading="loading" :error="error" @refresh="onRefresh">
     <!-- 1x1 降级：只显示今天 -->
     <div v-if="size === '1x1'" class="mini">
-      <div class="mini-day">{{ today.getDate() }}</div>
+      <div class="mini-day" :class="{ important: todayImportant.length }" :title="todayImportant.map((i) => importantDateDisplayTitle(i)).join('、') || undefined">{{ today.getDate() }}</div>
       <div class="mini-sub">
         {{ today.getMonth() + 1 }}月 · 周{{ '日一二三四五六'[today.getDay()] }}
       </div>
@@ -332,24 +340,21 @@ function onRefresh() {
           :class="{
             'other-month': !cell.inMonth,
             today: cell.isToday,
+            important: cell.importantCount > 0,
             selected: selected === cell.key,
           }"
-          :aria-label="`${cell.key}${cell.todoCount ? `，${cell.todoCount} 项待办` : ''}${cell.importantCount ? `，${cell.importantCount} 个重要日期` : ''}`"
+          :title="cell.importantTitles || undefined"
+          :aria-label="`${cell.key}${cell.todoCount ? `，${cell.todoCount} 项待办` : ''}${cell.importantTitles ? `，重要日期：${cell.importantTitles}` : ''}`"
           @click="onCellClick(cell)"
         >
           <span class="cell-day">{{ cell.date.getDate() }}</span>
           <span v-if="cell.lunarLabel" class="cell-lunar">{{ cell.lunarLabel }}</span>
-          <span
-            v-if="cell.todoCount || cell.importantCount"
-            class="cell-dots"
-            aria-hidden="true"
-          >
+          <span v-if="cell.todoCount" class="cell-dots" aria-hidden="true">
             <i
               v-for="i in Math.min(cell.todoCount, 3)"
               :key="`todo-${i}`"
               :class="{ overdue: cell.hasOverdue }"
             />
-            <i v-if="cell.importantCount" class="important" />
           </span>
         </button>
       </div>
@@ -406,6 +411,8 @@ function onRefresh() {
 }
 .mini-day {
   font-size: 38px;
+  padding: 2px 14px;
+  border-radius: 14px;
   font-weight: 750;
   line-height: 1.05;
   font-variant-numeric: tabular-nums;
@@ -479,6 +486,22 @@ function onRefresh() {
 .cell:hover {
   background: var(--chip-bg);
 }
+/* 重要日期：整格紫色底 + 紫色描边，一眼可辨（与待办点/逾期点区分） */
+.cell.important {
+  background: rgba(147, 51, 234, 0.2);
+  box-shadow: inset 0 0 0 1px rgba(147, 51, 234, 0.55);
+  font-weight: 650;
+}
+.cell.important:hover {
+  background: rgba(147, 51, 234, 0.3);
+}
+.cell.important .cell-lunar {
+  color: #a855f7;
+}
+.mini-day.important {
+  background: rgba(147, 51, 234, 0.2);
+  box-shadow: inset 0 0 0 1.5px rgba(147, 51, 234, 0.55);
+}
 .cell.other-month {
   color: var(--text-3);
   opacity: 0.55;
@@ -487,6 +510,14 @@ function onRefresh() {
   background: var(--accent);
   color: #fff;
   font-weight: 700;
+}
+/* 今天 + 重要日期：橙→紫渐变 + 紫环，两重身份都读得出 */
+.cell.today.important {
+  background: linear-gradient(135deg, var(--accent) 45%, #9333ea);
+  box-shadow: inset 0 0 0 1.5px #c084fc;
+}
+.cell.today.important .cell-lunar {
+  color: rgba(255, 255, 255, 0.9);
 }
 .cell.today .cell-lunar {
   color: rgba(255, 255, 255, 0.85);
@@ -521,13 +552,6 @@ function onRefresh() {
 }
 .cell-dots i.overdue {
   background: var(--red);
-}
-/* 重要日期点：紫色，与待办点（强调色）/逾期点（红）区分 */
-.cell-dots i.important {
-  background: #9333ea;
-}
-.cell.today .cell-dots i.important {
-  background: #e9d5ff;
 }
 .cal-grid.compact .cell-day {
   font-size: 12px;

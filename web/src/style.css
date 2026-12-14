@@ -19,6 +19,8 @@
   --density-widget-gap: 14px;
   --density-chip-gap: 8px;
   --density-font-size: 15px;
+  --density-widget-row: 128px;
+  --density-service-min: 288px;
 }
 
 :root[data-density='loose'] {
@@ -29,6 +31,8 @@
   --density-widget-gap: 20px;
   --density-chip-gap: 12px;
   --density-font-size: 15.5px;
+  --density-widget-row: 148px;
+  --density-service-min: 320px;
 }
 
 :root[data-density='compact'] {
@@ -39,6 +43,8 @@
   --density-widget-gap: 9px;
   --density-chip-gap: 6px;
   --density-font-size: 14px;
+  --density-widget-row: 112px;
+  --density-service-min: 256px;
 }
 
 :root[data-theme='light'] {
@@ -614,12 +620,15 @@ input[type='range']:focus {
 }
 
 @media (max-width: 720px) {
+  :root { --density-widget-row: 136px; }
   :root[data-density='loose'] {
+    --density-widget-row: 148px;
     --density-card-gap: 14px;
     --density-group-gap: 32px;
     --density-widget-gap: 14px;
   }
   :root[data-density='compact'] {
+    --density-widget-row: 124px;
     --density-card-gap: 8px;
     --density-group-gap: 18px;
     --density-widget-gap: 8px;
@@ -635,15 +644,15 @@ input[type='range']:focus {
 :root {
   --page-max: 1600px;
   --page-pad-x: clamp(16px, 2.4vw, 40px);
-  --density-card-min: 118px;
+  --density-card-min: 104px;
 }
 :root[data-density='loose'] {
   --page-pad-x: clamp(20px, 3vw, 52px);
-  --density-card-min: 134px;
+  --density-card-min: 118px;
 }
 :root[data-density='compact'] {
   --page-pad-x: clamp(12px, 1.8vw, 28px);
-  --density-card-min: 104px;
+  --density-card-min: 92px;
 }
 #app .topbar-inner {
   max-width: var(--page-max);

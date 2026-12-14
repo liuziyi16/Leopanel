@@ -630,10 +630,14 @@ function widgetName(inst: WidgetInstance): string {
 }
 .widget-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  grid-auto-rows: 148px;
+  /* 1x1 更小：标准 5 列（1600 宽约 305px/格，原 4 列约 385px），
+     行高走密度变量（宽松 148 / 标准 128 / 紧凑 112） */
+  grid-template-columns: repeat(5, 1fr);
+  grid-auto-rows: var(--density-widget-row, 128px);
   gap: var(--density-widget-gap);
 }
+:root[data-density='loose'] .widget-grid { grid-template-columns: repeat(4, 1fr); }
+:root[data-density='compact'] .widget-grid { grid-template-columns: repeat(6, 1fr); }
 .widget-cell {
   position: relative;
   min-width: 0;
@@ -718,9 +722,9 @@ function widgetName(inst: WidgetInstance): string {
   font-size: 14.5px;
 }
 @media (max-width: 1100px) {
-  .widget-grid {
-    grid-template-columns: repeat(3, 1fr);
-  }
+  .widget-grid { grid-template-columns: repeat(4, 1fr); }
+  :root[data-density='loose'] .widget-grid { grid-template-columns: repeat(3, 1fr); }
+  :root[data-density='compact'] .widget-grid { grid-template-columns: repeat(5, 1fr); }
 }
 @media (max-width: 760px) {
   .widget-section {
@@ -768,7 +772,13 @@ function widgetName(inst: WidgetInstance): string {
   /* 1x1 约半屏宽、近方形；2x1 全宽，2x2 全宽双高 */
   .widget-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-auto-rows: 152px;
+    /* 手机行高走密度变量（宽松 148 / 标准 136 / 紧凑 124，原 152）；
+       仍 2 列保触控与可读，1x1 约 159x136 */
+    grid-auto-rows: var(--density-widget-row, 136px);
+  }
+  :root[data-density='loose'] .widget-grid,
+  :root[data-density='compact'] .widget-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .widget-cell {
     min-height: 0;

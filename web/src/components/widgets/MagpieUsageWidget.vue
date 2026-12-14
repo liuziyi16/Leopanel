@@ -21,8 +21,9 @@ const emit = defineEmits<{ refresh: [] }>()
  * magpie_cache 的 'usage' 条目是控制台用量接口的整包快照
  * {usage:{today:{...},'7d':{...},'30d':{...},all:{...}}}。
  * 四个时间窗做成横向可滑的迷你卡片（今日/7d/30d/全部，均从本地
- * 午夜起算、非滚动窗口），每卡：窗标签 + Σ 总计 token 大字（中文
- * 计量，含缓存读/写，与 magpie AllTokens 口径一致）+ 明细小字。
+ * 午夜起算、非滚动窗口），每卡：头部窗标签、右侧 Σ 汇总用量
+ * （中文计量，含缓存读/写，与 magpie AllTokens 口径一致），
+ * 下方明细拆输入/输出/缓存读/缓存写。
  * 形状对不上时回落到通用渲染。
  */
 const WINDOW_BADGES: Record<string, string> = {
@@ -40,7 +41,8 @@ interface TokenCard {
   exact: string
   input: string
   output: string
-  cached: string
+  cacheRead: string
+  cacheWrite: string
   hasData: boolean
 }
 
@@ -63,7 +65,8 @@ const tokenCards = computed<TokenCard[]>(() => {
         : '',
       input: t ? formatTokensCn(t.input) : '—',
       output: t ? formatTokensCn(t.output) : '—',
-      cached: t && t.cached > 0 ? formatTokensCn(t.cached) : '',
+      cacheRead: t && t.cacheRead > 0 ? formatTokensCn(t.cacheRead) : '',
+      cacheWrite: t && t.cacheWrite > 0 ? formatTokensCn(t.cacheWrite) : '',
       hasData: !!t,
     }
   })
@@ -219,10 +222,10 @@ onBeforeUnmount(endDrag)
               <header class="mini-head">
                 <span class="badge">{{ card.badge }}</span>
                 <span class="mini-label">{{ card.label }}</span>
+                <span class="mini-total" :class="{ faint: !card.hasData }">
+                  <span v-if="card.hasData" class="sigma" aria-hidden="true">Σ</span>{{ card.total }}<span v-if="card.hasData" class="unit">token</span>
+                </span>
               </header>
-              <div class="mini-total" :class="{ faint: !card.hasData }">
-                {{ card.total }}<span v-if="card.hasData" class="unit">token</span>
-              </div>
               <dl class="mini-io">
                 <div>
                   <dt>输入</dt>
@@ -232,9 +235,13 @@ onBeforeUnmount(endDrag)
                   <dt>输出</dt>
                   <dd>{{ card.output }}</dd>
                 </div>
-                <div v-if="card.cached">
-                  <dt>缓存</dt>
-                  <dd>{{ card.cached }}</dd>
+                <div v-if="card.cacheRead">
+                  <dt>缓存读</dt>
+                  <dd>{{ card.cacheRead }}</dd>
+                </div>
+                <div v-if="card.cacheWrite">
+                  <dt>缓存写</dt>
+                  <dd>{{ card.cacheWrite }}</dd>
                 </div>
               </dl>
             </article>
@@ -331,6 +338,7 @@ onBeforeUnmount(endDrag)
   display: flex;
   align-items: center;
   gap: 7px;
+  min-width: 0;
 }
 .badge {
   font-size: 11px;
@@ -346,22 +354,31 @@ onBeforeUnmount(endDrag)
   font-size: 12px;
   color: var(--text-3);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
+/* Σ 汇总：头部右侧，卡内最醒目的数字 */
 .mini-total {
-  font-size: 25px;
+  margin-left: auto;
+  flex: none;
+  font-size: 21px;
   font-weight: 800;
   line-height: 1.12;
   letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+.mini-total .sigma {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent);
+  margin-right: 3px;
 }
 .strip.size-1x1 .mini-total {
-  font-size: 22px;
+  font-size: 18px;
 }
 .strip.size-2x2 .mini-total {
-  font-size: 32px;
+  font-size: 26px;
 }
 .mini-total .unit {
   font-size: 11.5px;
@@ -371,14 +388,18 @@ onBeforeUnmount(endDrag)
   letter-spacing: 0.03em;
 }
 .mini-io {
-  display: flex;
-  gap: 14px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px 14px;
   margin: 0;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
   font-variant-numeric: tabular-nums;
 }
 .mini-io > div {
   display: flex;
   align-items: baseline;
+  justify-content: space-between;
   gap: 5px;
   min-width: 0;
 }
@@ -492,37 +513,29 @@ onBeforeUnmount(endDrag)
     text-overflow: ellipsis;
   }
   .mini-total {
-    font-size: 23px;
+    font-size: 19px;
   }
   .strip.size-1x1 .mini-total {
-    font-size: 20px;
+    font-size: 17px;
   }
-  /* 1x1 迷你卡内宽约 90px：「19.76亿 token」放不下，藏单位（标题已说明用量） */
+  /* 1x1 迷你卡内宽约 90px：藏窗标签与单位，留徽标 + Σ 汇总 */
+  .strip.size-1x1 .mini-label,
   .strip.size-1x1 .mini-total .unit {
     display: none;
   }
   .strip.size-2x2 .mini-total {
-    font-size: 28px;
+    font-size: 23px;
   }
-  /* 输入/输出/缓存三列横排在手机迷你卡里必溢出：改标签在上、数值在下 */
+  /* 明细两列网格：标签左、数值右，手机上也不溢出 */
   .mini-io {
-    gap: 10px;
-  }
-  .mini-io > div {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0;
-    flex: 1;
+    gap: 2px 10px;
+    padding-top: 5px;
   }
   .mini-io dd {
     font-size: 12px;
     max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-  /* 1x1 只留输入/输出，缓存列藏起（总计仍含缓存，悬停有明细） */
-  .strip.size-1x1 .mini-io > div:nth-child(3) {
-    display: none;
   }
   .strip-nav {
     margin-top: 2px;

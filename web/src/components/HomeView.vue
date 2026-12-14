@@ -1370,7 +1370,7 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
 .card-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(var(--density-card-min, 118px), 1fr));
-  grid-auto-rows: minmax(80px, auto);
+  grid-auto-rows: minmax(72px, auto);
   grid-auto-flow: dense;
   gap: var(--density-card-gap);
 }
@@ -1483,9 +1483,8 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
   /* 移动端 2 单元列：1x1 两张一行，1x2/2x2 占满整行（NavCard 内 span 2） */
   .card-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    /* 86px 行高：2x2（两行+gap=182px）容纳 名称+2行备注+CPU/RAM+状态行，
-       原 78px 行高在 360px 下会裁掉状态行 */
-    grid-auto-rows: minmax(86px, auto);
+    /* 82px 行高（原 86）：2x2 两行+gap 约 174px，仍容纳名称+备注+指标+状态行 */
+    grid-auto-rows: minmax(82px, auto);
     gap: min(var(--density-card-gap), 12px);
   }
   .group-empty {

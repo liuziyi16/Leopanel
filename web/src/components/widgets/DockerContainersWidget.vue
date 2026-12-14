@@ -293,7 +293,7 @@ function barClass(percent: number | null): string {
   min-height: 0;
   overflow-y: auto;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
   gap: 10px;
   align-content: start;
   padding-right: 2px;

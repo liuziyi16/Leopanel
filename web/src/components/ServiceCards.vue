@@ -478,11 +478,15 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
 }
 .service-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: 14px;
+  /* 卡宽走密度变量（宽松 320 / 标准 288 / 紧凑 256，原固定 320）；
+     align-items:start 让卡片按内容高，不再被同行最高的 HA/Emby 拉伸
+     出下载器底部大片空白 */
+  grid-template-columns: repeat(auto-fill, minmax(var(--density-service-min, 288px), 1fr));
+  gap: var(--density-widget-gap);
+  align-items: start;
 }
 .service-card {
-  padding: 16px 18px;
+  padding: calc(var(--density-card-pad-y) + 2px) calc(var(--density-card-pad-x) + 2px);
   transition: transform 0.15s ease, background 0.15s ease, opacity 0.15s ease;
 }
 .service-card.clickable {
@@ -500,7 +504,7 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
   display: flex;
   align-items: center;
   gap: 11px;
-  margin-bottom: 14px;
+  margin-bottom: 10px;
 }
 .type-tile {
   flex: none;
@@ -563,7 +567,7 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
 .stats {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px 8px;
+  gap: 8px;
 }
 .stat {
   display: flex;
@@ -588,14 +592,14 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
 .dl-tiles {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: 8px;
 }
 .dl-tile {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
-  padding: 11px 8px;
+  gap: 2px;
+  padding: 8px 6px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--chip-bg);
@@ -616,15 +620,15 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
   max-width: 100%;
 }
 .spark-wrap {
-  margin-top: 10px;
-  padding: 8px 10px;
+  margin-top: 8px;
+  padding: 6px 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--chip-bg);
 }
 .spark {
   width: 100%;
-  height: 46px;
+  height: 36px;
   display: block;
 }
 .spark-baseline {
@@ -652,8 +656,8 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
   margin: 0;
 }
 .now-playing {
-  margin-top: 14px;
-  padding-top: 12px;
+  margin-top: 10px;
+  padding-top: 10px;
   border-top: 1px solid var(--border);
   display: flex;
   flex-direction: column;
@@ -695,8 +699,8 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
 }
 .energy,
 .latest {
-  margin-top: 14px;
-  padding-top: 12px;
+  margin-top: 10px;
+  padding-top: 10px;
   border-top: 1px solid var(--border);
 }
 .energy-head {
@@ -733,7 +737,7 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
 }
 .energy-chart {
   width: 100%;
-  height: 56px;
+  height: 48px;
   display: block;
 }
 .energy-area {
@@ -758,7 +762,7 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
 }
 .latest-card {
   flex: none;
-  width: 76px;
+  width: 68px;
   display: flex;
   flex-direction: column;
   gap: 3px;
