@@ -191,13 +191,13 @@ func TestFetchMagpie(t *testing.T) {
 		}
 		switch {
 		case r.URL.Path == "/v1/magpie/usage" && r.URL.Query().Get("period") == "today":
-			fmt.Fprint(w, `{"totalTokens":100,"sessionCount":2}`)
+			fmt.Fprint(w, `{"period":"today","calls":3,"input":1070000,"output":90000,"cache_read":8090000,"cache_write":0,"reasoning":0,"cost":1.5,"sessionCount":2}`)
 		case r.URL.Path == "/v1/magpie/usage" && r.URL.Query().Get("period") == "7d":
-			fmt.Fprint(w, `{"totalTokens":700}`)
+			fmt.Fprint(w, `{"period":"7d","input":18740000,"output":2750000,"cache_read":182000000,"cache_write":0}`)
 		case r.URL.Path == "/v1/magpie/usage" && r.URL.Query().Get("period") == "30d":
-			fmt.Fprint(w, `{"inputTokens":3000000,"outputTokens":200000}`)
+			fmt.Fprint(w, `{"period":"30d","input":107000000,"output":19000000,"cache_read":1320000000,"cache_write":0}`)
 		case r.URL.Path == "/v1/magpie/usage" && r.URL.Query().Get("period") == "all":
-			fmt.Fprint(w, `{"totalTokens":120000000}`)
+			fmt.Fprint(w, `{"period":"all","input":140000000,"output":26000000,"cache_read":1810000000,"cache_write":0}`)
 		case r.URL.Path == "/v1/magpie/quotas/cards":
 			fmt.Fprint(w, `[{"plan":"claude","remaining":0.5}]`)
 		default:
@@ -210,13 +210,13 @@ func TestFetchMagpie(t *testing.T) {
 	if !usage.OK || usage.Error != "" {
 		t.Fatalf("usage = %+v", usage)
 	}
-	if string(usage.Usage["today"]) != `{"totalTokens":100,"sessionCount":2}` {
+	if string(usage.Usage["today"]) != `{"period":"today","calls":3,"input":1070000,"output":90000,"cache_read":8090000,"cache_write":0,"reasoning":0,"cost":1.5,"sessionCount":2}` {
 		t.Errorf("today = %s", usage.Usage["today"])
 	}
 	if string(usage.Quotas) != `[{"plan":"claude","remaining":0.5}]` {
 		t.Errorf("quotas = %s", usage.Quotas)
 	}
-	if string(usage.Usage["30d"]) != `{"inputTokens":3000000,"outputTokens":200000}` {
+	if string(usage.Usage["30d"]) != `{"period":"30d","input":107000000,"output":19000000,"cache_read":1320000000,"cache_write":0}` {
 		t.Errorf("30d = %s", usage.Usage["30d"])
 	}
 	if hits.Load() != 5 {

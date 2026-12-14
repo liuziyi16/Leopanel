@@ -209,7 +209,7 @@ func TestMagpieConfigAndUsage(t *testing.T) {
 		if r.URL.Path == "/v1/magpie/quotas/cards" {
 			fmt.Fprint(w, `[{"plan":"claude"}]`)
 		} else {
-			fmt.Fprint(w, `{"totalTokens":42}`)
+			fmt.Fprint(w, `{"period":"today","input":42,"output":1,"cache_read":100,"cache_write":0}`)
 		}
 	}))
 	defer magpie.Close()

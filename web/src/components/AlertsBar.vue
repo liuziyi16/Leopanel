@@ -1,7 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api, ApiError } from '../api'
+import {
+  importantDateDisplayTitle,
+  importantDateTypeIcon,
+  normalizeImportantDates,
+  sortImportantDates,
+  type ImportantDate,
+} from '../important-dates-api'
 import type { Alerts } from '../types'
+import ImportantDatesModal from './ImportantDatesModal.vue'
 
 const emit = defineEmits<{ navigate: [tab: 'certs' | 'github'] }>()
 const alerts = ref<Alerts | null>(null)
@@ -36,10 +44,28 @@ onUnmounted(() => {
   if (timer) window.clearInterval(timer)
 })
 
+/** 提醒窗口内的重要日期（老后端无此字段时为空） */
+const importantDates = computed<ImportantDate[]>(() =>
+  sortImportantDates(normalizeImportantDates(alerts.value?.importantDates ?? [])),
+)
+const importantDatesOpen = ref(false)
+
+function importantDateText(item: ImportantDate): string {
+  const title = importantDateDisplayTitle(item)
+  const base = item.isToday
+    ? `${title} 就是今天`
+    : item.daysRemaining > 0
+      ? `${title} 还有 ${item.daysRemaining} 天`
+      : `${title} ${-item.daysRemaining} 天前`
+  return item.tip ? `${base} · ${item.tip}` : base
+}
+
 const hasAlerts = computed(
   () =>
     !!alerts.value &&
-    (alerts.value.certExpiring.length > 0 || alerts.value.githubNew.length > 0),
+    (alerts.value.certExpiring.length > 0 ||
+      alerts.value.githubNew.length > 0 ||
+      importantDates.value.length > 0),
 )
 </script>
 
@@ -68,7 +94,24 @@ const hasAlerts = computed(
       <span class="dot" aria-hidden="true" />
       <span>{{ g.fullName }} 发布了 {{ g.latestTag }}</span>
     </button>
+    <button
+      v-for="d in importantDates"
+      :key="`date-${d.id}`"
+      class="alert-item"
+      :class="d.isToday ? 'important-today' : 'warn'"
+      title="打开重要日期管理"
+      @click="importantDatesOpen = true"
+    >
+      <span aria-hidden="true">{{ importantDateTypeIcon(d.type) }}</span>
+      <span>{{ importantDateText(d) }}</span>
+    </button>
   </div>
+
+  <ImportantDatesModal
+    v-if="importantDatesOpen"
+    @close="importantDatesOpen = false"
+    @changed="load"
+  />
 </template>
 
 <style scoped>
@@ -102,6 +145,12 @@ const hasAlerts = computed(
 .alert-item.warn {
   border-color: rgba(217, 119, 6, 0.45);
   color: var(--amber);
+}
+.alert-item.important-today {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 650;
 }
 .alert-item .dot {
   width: 8px;

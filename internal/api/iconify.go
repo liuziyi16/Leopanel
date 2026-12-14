@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -185,11 +187,18 @@ func (s *Server) handleIconifyIcon(w http.ResponseWriter, r *http.Request) {
 			_ = werr
 		}
 	}
+	sum := sha256.Sum256(body)
+	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
 	w.Header().Set("Content-Type", "image/svg+xml")
-	w.Header().Set("Cache-Control", "private, max-age=604800")
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Cache-Control", "private, max-age=604800, stale-while-revalidate=604800")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	// Upstream SVG must never run script in the panel origin.
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	if etagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
 }

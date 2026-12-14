@@ -30,6 +30,98 @@ const MAX_SAMPLES = 40
 
 const detailCard = ref<ServiceStatusCard | null>(null)
 
+/* HA 用电趋势 / Emby 最近入库（extra 扩展字段，本地类型） */
+interface EnergyPoint { t: string; v: number }
+interface EnergyData {
+  configured: boolean
+  powerEntityId?: string
+  powerW: number | null
+  todayKwh: number | null
+  todayEstimated: boolean
+  series24h: EnergyPoint[]
+  series7d: EnergyPoint[]
+  error?: string
+}
+interface LatestItem {
+  id: string
+  title: string
+  type: string
+  year?: number
+  dateCreated: string
+  hasPoster: boolean
+}
+type CardExtra = NonNullable<ServiceStatusCard['extra']> & {
+  energy?: EnergyData
+  latest?: LatestItem[]
+  latestError?: string
+}
+function extraOf(card: ServiceStatusCard): CardExtra {
+  return (card.extra ?? {}) as CardExtra
+}
+
+const energyRange = ref<Record<number, '24h' | '7d'>>({})
+function rangeOf(card: ServiceStatusCard): '24h' | '7d' {
+  return energyRange.value[card.id] ?? '24h'
+}
+function setRange(card: ServiceStatusCard, range: '24h' | '7d') {
+  energyRange.value = { ...energyRange.value, [card.id]: range }
+}
+function energySeries(card: ServiceStatusCard): EnergyPoint[] {
+  const e = extraOf(card).energy
+  if (!e) return []
+  return rangeOf(card) === '24h' ? e.series24h ?? [] : e.series7d ?? []
+}
+function formatPower(w: number | null | undefined): string {
+  if (w === null || w === undefined || !Number.isFinite(w)) return '—'
+  return w >= 1000 ? `${(w / 1000).toFixed(2)} kW` : `${Math.round(w)} W`
+}
+/** 用电折线点（viewBox 300×64，面积填充另算） */
+function energyLine(card: ServiceStatusCard): string {
+  const list = energySeries(card)
+  if (list.length < 2) return ''
+  const max = Math.max(...list.map((pt) => pt.v), 1) * 1.15
+  return list
+    .map((pt, i) => {
+      const x = (i / (list.length - 1)) * 300
+      const y = 60 - (pt.v / max) * 54
+      return `${x.toFixed(1)},${y.toFixed(1)}`
+    })
+    .join(' ')
+}
+function energyArea(card: ServiceStatusCard): string {
+  const line = energyLine(card)
+  return line ? `0,64 ${line} 300,64` : ''
+}
+function energyPeak(card: ServiceStatusCard): string {
+  const list = energySeries(card)
+  if (!list.length) return ''
+  return formatPower(Math.max(...list.map((pt) => pt.v)))
+}
+
+function posterUrl(card: ServiceStatusCard, item: LatestItem): string {
+  return `/api/services/${card.id}/emby/poster/${encodeURIComponent(item.id)}`
+}
+function openLatest(card: ServiceStatusCard, item: LatestItem) {
+  const base = normalizeUrl(card.openUrl || '')
+  if (!base) return
+  window.open(
+    `${base.replace(/\/$/, '')}/web/index.html#!/item?id=${encodeURIComponent(item.id)}`,
+    '_blank',
+    'noopener',
+  )
+}
+function addedLabel(iso: string): string {
+  const t = Date.parse(iso)
+  if (!Number.isFinite(t)) return ''
+  const days = Math.floor((Date.now() - t) / 86400000)
+  if (days <= 0) return '今天入库'
+  if (days === 1) return '昨天入库'
+  if (days < 30) return `${days} 天前入库`
+  const d = new Date(t)
+  return `${d.getMonth() + 1}/${d.getDate()} 入库`
+}
+const TYPE_LABEL: Record<string, string> = { Movie: '电影', Series: '剧集', Episode: '单集' }
+
 const hasDownloader = computed(() => cards.value.some((c) => isDownloaderType(c.type)))
 
 async function load() {
@@ -261,9 +353,83 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
               <span class="stat-label" :title="stat.label">{{ stat.label }}</span>
             </div>
           </div>
-          <p v-else class="no-stats faint small">
+          <p
+            v-else-if="!extraOf(card).energy && !extraOf(card).latest?.length"
+            class="no-stats faint small"
+          >
             {{ card.online ? '暂无数据' : '服务不可达' }}
           </p>
+
+          <!-- HA 用电趋势：当前功率 / 今日用电 / 24h·7d 折线 -->
+          <div v-if="card.type === 'ha' && extraOf(card).energy" class="energy" @click.stop>
+            <div class="energy-head">
+              <span class="energy-title">用电趋势</span>
+              <div class="segmented energy-range" role="group" aria-label="用电趋势范围">
+                <button :class="{ active: rangeOf(card) === '24h' }" @click="setRange(card, '24h')">24h</button>
+                <button :class="{ active: rangeOf(card) === '7d' }" @click="setRange(card, '7d')">7d</button>
+              </div>
+            </div>
+            <div class="energy-nums">
+              <span class="energy-num">
+                <strong>{{ formatPower(extraOf(card).energy?.powerW) }}</strong>
+                <span class="faint small">当前功率</span>
+              </span>
+              <span class="energy-num">
+                <strong>
+                  {{ extraOf(card).energy?.todayKwh != null ? `${extraOf(card).energy?.todayKwh?.toFixed(2)} kWh` : '—' }}
+                </strong>
+                <span class="faint small">
+                  今日用电{{ extraOf(card).energy?.todayEstimated ? '（估算）' : '' }}
+                </span>
+              </span>
+              <span v-if="energyPeak(card)" class="energy-num">
+                <strong>{{ energyPeak(card) }}</strong>
+                <span class="faint small">{{ rangeOf(card) }} 峰值</span>
+              </span>
+            </div>
+            <svg
+              v-if="energyLine(card)"
+              class="energy-chart"
+              viewBox="0 0 300 64"
+              preserveAspectRatio="none"
+              role="img"
+              :aria-label="`近 ${rangeOf(card)} 用电功率趋势`"
+            >
+              <polygon :points="energyArea(card)" class="energy-area" />
+              <polyline :points="energyLine(card)" class="energy-line" />
+            </svg>
+            <p v-else class="faint small energy-note">
+              {{
+                extraOf(card).energy?.error ||
+                (extraOf(card).energy?.powerEntityId
+                  ? '暂无历史数据（HA recorder 可能未记录功率实体）'
+                  : '配置功率实体后显示 24h/7d 趋势')
+              }}
+            </p>
+          </div>
+
+          <!-- Emby 最近入库：海报条，点击打开条目 -->
+          <div v-if="card.type === 'emby' && extraOf(card).latest?.length" class="latest" @click.stop>
+            <div class="energy-head"><span class="energy-title">最近入库</span></div>
+            <div class="latest-strip">
+              <button
+                v-for="item in extraOf(card).latest"
+                :key="item.id"
+                class="latest-card"
+                :title="`${item.title} · ${addedLabel(item.dateCreated)}`"
+                @click="openLatest(card, item)"
+              >
+                <span class="latest-poster">
+                  <img v-if="item.hasPoster" :src="posterUrl(card, item)" :alt="item.title" loading="lazy" />
+                  <span v-else class="latest-fallback">{{ item.title.slice(0, 1) }}</span>
+                </span>
+                <span class="latest-title">{{ item.title }}</span>
+                <span class="latest-meta faint">
+                  {{ TYPE_LABEL[item.type] ?? item.type }}{{ item.year ? ` · ${item.year}` : '' }} · {{ addedLabel(item.dateCreated) }}
+                </span>
+              </button>
+            </div>
+          </div>
 
           <div v-if="card.extra?.nowPlaying?.length" class="now-playing">
             <div
@@ -526,6 +692,119 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
   border-radius: 999px;
   background: #52b54b;
   transition: width 0.4s ease;
+}
+.energy,
+.latest {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.energy-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.energy-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text-2);
+}
+.energy-range button {
+  min-height: 26px;
+  padding: 2px 10px;
+  font-size: 12px;
+}
+.energy-nums {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.energy-num {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.energy-num strong {
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.energy-chart {
+  width: 100%;
+  height: 56px;
+  display: block;
+}
+.energy-area {
+  fill: rgba(3, 169, 244, 0.16);
+}
+.energy-line {
+  fill: none;
+  stroke: #03a9f4;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.energy-note {
+  margin: 0;
+}
+.latest-strip {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+.latest-card {
+  flex: none;
+  width: 76px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.latest-poster {
+  display: block;
+  aspect-ratio: 2 / 3;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
+}
+.latest-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.latest-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text-3);
+}
+.latest-title {
+  font-size: 12px;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.latest-meta {
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .card-error {
   margin: 12px 0 0;

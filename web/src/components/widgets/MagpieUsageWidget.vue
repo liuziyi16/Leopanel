@@ -20,12 +20,13 @@ const emit = defineEmits<{ refresh: [] }>()
 /**
  * magpie_cache 的 'usage' 条目是控制台用量接口的整包快照
  * {usage:{today:{...},'7d':{...},'30d':{...},all:{...}}}。
- * 四个时间窗做成横向可滑的迷你卡片（24h/7d/30d/全部），
- * 每卡：窗标签 + 总计 token 大字（中文计量）+ 输入/输出小字。
+ * 四个时间窗做成横向可滑的迷你卡片（今日/7d/30d/全部，均从本地
+ * 午夜起算、非滚动窗口），每卡：窗标签 + Σ 总计 token 大字（中文
+ * 计量，含缓存读/写，与 magpie AllTokens 口径一致）+ 明细小字。
  * 形状对不上时回落到通用渲染。
  */
 const WINDOW_BADGES: Record<string, string> = {
-  today: '24h',
+  today: '今日',
   '7d': '7d',
   '30d': '30d',
   all: '全部',
@@ -57,10 +58,12 @@ const tokenCards = computed<TokenCard[]>(() => {
       badge: WINDOW_BADGES[w.key] ?? w.label,
       label: w.label,
       total: t ? formatTokensCn(t.total) : '—',
-      exact: t ? `${Math.round(t.total).toLocaleString('zh-CN')} token` : '',
-      input: t?.input != null ? formatTokensCn(t.input) : '—',
-      output: t?.output != null ? formatTokensCn(t.output) : '—',
-      cached: t?.cached != null ? formatTokensCn(t.cached) : '',
+      exact: t
+        ? `Σ ${Math.round(t.total).toLocaleString('zh-CN')} token（输入 ${t.input.toLocaleString('zh-CN')} + 输出 ${t.output.toLocaleString('zh-CN')} + 缓存读 ${t.cacheRead.toLocaleString('zh-CN')} + 缓存写 ${t.cacheWrite.toLocaleString('zh-CN')}）`
+        : '',
+      input: t ? formatTokensCn(t.input) : '—',
+      output: t ? formatTokensCn(t.output) : '—',
+      cached: t && t.cached > 0 ? formatTokensCn(t.cached) : '',
       hasData: !!t,
     }
   })

@@ -26,9 +26,8 @@ export function applyWallpaper(settings: Settings, force = false) {
   if (!force && key === appliedKey && root.dataset.wallpaper === 'on') return
   appliedKey = key
 
-  // 每次打开/保存设置都带版本参数；后端按刷新频率决定是否真的重抓，
-  // 浏览器侧 no-cache 语义由响应头控制，这里只避免旧图黏住。
-  const src = `/api/wallpaper?v=${Date.now()}`
+  // 稳定 URL 命中浏览器缓存（后端 max-age+swr）；仅 force（保存设置）时破缓存。
+  const src = force ? `/api/wallpaper?v=${Date.now()}` : '/api/wallpaper'
   const img = new Image()
   img.onload = () => {
     if (appliedKey !== key) return

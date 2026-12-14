@@ -16,7 +16,7 @@ func TestDaysLeft(t *testing.T) {
 		{now.Add(15 * 24 * time.Hour), 15},
 		{now.Add(23 * time.Hour), 1}, // ceil: <1 day left is 1, not 0
 		{now, 0},
-		{now.Add(-time.Hour), 0}, // ceil
+		{now.Add(-time.Hour), 0},       // ceil
 		{now.Add(-25 * time.Hour), -1}, // ceil
 	}
 	for _, c := range cases {

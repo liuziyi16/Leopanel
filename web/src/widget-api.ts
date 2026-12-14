@@ -1,4 +1,7 @@
 import { request } from './api'
+import type { ImportantDate } from './important-dates-api'
+
+export type { ImportantDate }
 
 /** 小组件系统 API 契约（与后端 internal/widgets + internal/api/widgets.go 对应） */
 
@@ -151,6 +154,10 @@ export interface CalendarWidgetData {
   today: string
   weekStart: 'monday' | 'sunday'
   showLunar: boolean
+}
+
+export interface ImportantDatesData {
+  items: ImportantDate[]
 }
 
 export interface MagpieUsageData {

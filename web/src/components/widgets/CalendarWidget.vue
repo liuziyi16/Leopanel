@@ -4,13 +4,20 @@ import { ApiError } from '../../api'
 import { panelSettings } from '../../composables/useSettings'
 import { isImeComposing } from '../../utils'
 import { errorText, toast } from '../../composables/useToast'
+import {
+  countdownLabel,
+  importantDateDisplayTitle,
+  importantDateTypeIcon,
+  importantDatesApi,
+  type ImportantDate,
+} from '../../important-dates-api'
 import { toLunar } from '../../lunar'
 import { dueDateStr, todayStr, todoApi, type Todo } from '../../todo-api'
 import type { CalendarWidgetData, WidgetInstance } from '../../widget-api'
 import WidgetShell from './WidgetShell.vue'
 
 /**
- * 日历小组件：月历网格 + 农历小字 + 待办截止点。
+ * 日历小组件：月历网格 + 农历小字 + 待办截止点 + 重要日期点（紫色，nextDate 当天）。
  * weekStart/showLunar 以后端 data 为准，缺失时回落全局设置/默认；
  * 待办走 todo-api（计划内 + 我的一天合并去重），点日期看当天待办并可快速添加。
  */
@@ -86,6 +93,7 @@ interface Cell {
   lunarLabel: string
   todoCount: number
   hasOverdue: boolean
+  importantCount: number
 }
 
 const todos = ref<Todo[]>([])
@@ -126,21 +134,45 @@ async function loadTodos() {
     if (!disposed) todosLoaded.value = true
   }
 }
+/* ---------- 重要日期圆点：按 nextDate 标记，接口缺失时静默无点 ---------- */
+const importantDates = ref<ImportantDate[]>([])
+let importantInFlight = false
+async function loadImportantDates() {
+  if (disposed || importantInFlight) return
+  importantInFlight = true
+  try {
+    const list = await importantDatesApi.list()
+    if (!disposed) importantDates.value = list
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) disposed = true
+    // 拉不到保留旧圆点；首次失败则无重要日期点照常显示日历
+  } finally {
+    importantInFlight = false
+  }
+}
+
 let refreshTimer: number | undefined
 onMounted(() => {
   void loadTodos()
+  void loadImportantDates()
   refreshTimer = window.setInterval(() => {
-    if (!document.hidden) void loadTodos()
+    if (!document.hidden) {
+      void loadTodos()
+      void loadImportantDates()
+    }
   }, 60_000)
 })
 onUnmounted(() => {
   disposed = true
   if (refreshTimer) window.clearInterval(refreshTimer)
 })
-// 小组件数据轮询 tick（data 信封变化）时同步刷新待办圆点
+// 小组件数据轮询 tick（data 信封变化）时同步刷新待办/重要日期圆点
 watch(
   () => props.data,
-  () => void loadTodos(),
+  () => {
+    void loadTodos()
+    void loadImportantDates()
+  },
 )
 
 const todosByDate = computed(() => {
@@ -155,6 +187,17 @@ const todosByDate = computed(() => {
       list.push(t)
       map.set(d, list)
     }
+  }
+  return map
+})
+
+const importantByDate = computed(() => {
+  const map = new Map<string, ImportantDate[]>()
+  for (const item of importantDates.value) {
+    if (!item.nextDate) continue
+    const list = map.get(item.nextDate) ?? []
+    list.push(item)
+    map.set(item.nextDate, list)
   }
   return map
 })
@@ -179,6 +222,7 @@ const cells = computed<Cell[]>(() => {
       lunarLabel: showLunar.value ? (toLunar(date)?.label ?? '') : '',
       todoCount: dayTodos.length,
       hasOverdue: dayTodos.some((t) => t.dueAt && dueDateStr(t.dueAt) === key && key < todayKey),
+      importantCount: importantByDate.value.get(key)?.length ?? 0,
     })
   }
   return out
@@ -193,10 +237,18 @@ const monthTodoCount = computed(() => {
   return ids.size
 })
 
+const monthImportantCount = computed(() => {
+  const prefix = `${viewYear.value}-${String(viewMonth.value + 1).padStart(2, '0')}-`
+  return importantDates.value.filter((i) => i.nextDate.startsWith(prefix)).length
+})
+
 /* ---------- 点选日期：当天待办 + 快速添加 ---------- */
 const selected = ref<string | null>(null)
 const selectedTodos = computed(() =>
   selected.value ? (todosByDate.value.get(selected.value) ?? []) : [],
+)
+const selectedImportant = computed(() =>
+  selected.value ? (importantByDate.value.get(selected.value) ?? []) : [],
 )
 const selectedLabel = computed(() => {
   if (!selected.value) return ''
@@ -233,6 +285,7 @@ async function quickAdd() {
 function onRefresh() {
   emit('refresh')
   void loadTodos()
+  void loadImportantDates()
 }
 </script>
 
@@ -247,6 +300,9 @@ function onRefresh() {
       <div v-if="todayLunar" class="mini-lunar">{{ todayLunar.full }}</div>
       <div v-if="todosLoaded" class="mini-todos faint small">
         本月 {{ monthTodoCount }} 项待办
+        <template v-if="monthImportantCount">
+          · {{ monthImportantCount }} 个重要日期
+        </template>
       </div>
     </div>
 
@@ -278,17 +334,22 @@ function onRefresh() {
             today: cell.isToday,
             selected: selected === cell.key,
           }"
-          :aria-label="`${cell.key}${cell.todoCount ? `，${cell.todoCount} 项待办` : ''}`"
+          :aria-label="`${cell.key}${cell.todoCount ? `，${cell.todoCount} 项待办` : ''}${cell.importantCount ? `，${cell.importantCount} 个重要日期` : ''}`"
           @click="onCellClick(cell)"
         >
           <span class="cell-day">{{ cell.date.getDate() }}</span>
           <span v-if="cell.lunarLabel" class="cell-lunar">{{ cell.lunarLabel }}</span>
-          <span v-if="cell.todoCount" class="cell-dots" aria-hidden="true">
+          <span
+            v-if="cell.todoCount || cell.importantCount"
+            class="cell-dots"
+            aria-hidden="true"
+          >
             <i
               v-for="i in Math.min(cell.todoCount, 3)"
-              :key="i"
+              :key="`todo-${i}`"
               :class="{ overdue: cell.hasOverdue }"
             />
+            <i v-if="cell.importantCount" class="important" />
           </span>
         </button>
       </div>
@@ -300,11 +361,21 @@ function onRefresh() {
           <button class="icon-btn" aria-label="关闭" @click="selected = null">✕</button>
         </div>
         <div class="day-todos">
+          <div v-for="d in selectedImportant" :key="`date-${d.id}`" class="day-todo">
+            <span aria-hidden="true">{{ importantDateTypeIcon(d.type) }}</span>
+            <span class="day-todo-title" :title="d.tip || undefined">
+              {{ importantDateDisplayTitle(d) }}
+              <template v-if="d.tip"> · 💡{{ d.tip }}</template>
+            </span>
+            <span class="chip" :class="{ amber: d.isToday }">{{ countdownLabel(d) }}</span>
+          </div>
           <div v-for="t in selectedTodos" :key="t.id" class="day-todo">
             <span v-if="t.important" class="star" aria-label="重要">★</span>
             <span class="day-todo-title">{{ t.title }}</span>
           </div>
-          <div v-if="!selectedTodos.length" class="faint small">这一天没有待办</div>
+          <div v-if="!selectedTodos.length && !selectedImportant.length" class="faint small">
+            这一天没有待办
+          </div>
         </div>
         <form class="quick-add" @submit.prevent="quickAdd" @keydown.enter="isImeComposing($event) && $event.preventDefault()">
           <input
@@ -450,6 +521,13 @@ function onRefresh() {
 }
 .cell-dots i.overdue {
   background: var(--red);
+}
+/* 重要日期点：紫色，与待办点（强调色）/逾期点（红）区分 */
+.cell-dots i.important {
+  background: #9333ea;
+}
+.cell.today .cell-dots i.important {
+  background: #e9d5ff;
 }
 .cal-grid.compact .cell-day {
   font-size: 12px;

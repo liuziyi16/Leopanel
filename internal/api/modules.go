@@ -414,6 +414,10 @@ type githubAlert struct {
 type alertsView struct {
 	CertExpiring []certAlert   `json:"certExpiring"`
 	GithubNew    []githubAlert `json:"githubNew"`
+	// ImportantDates holds full important-date items whose next
+	// occurrence is today or within their remindDaysBefore window
+	// (0 <= daysRemaining <= remindDaysBefore), soonest first.
+	ImportantDates []store.ImportantDate `json:"importantDates"`
 }
 
 // alertsOf builds the homepage alert summary (shared by REST + MCP).
@@ -446,7 +450,21 @@ func (s *Server) alertsOf() (alertsView, error) {
 			})
 		}
 	}
-	return alertsView{CertExpiring: certExpiring, GithubNew: githubNew}, nil
+	dates, err := s.st.ListImportantDates(s.now())
+	if err != nil {
+		return alertsView{}, err
+	}
+	importantDates := []store.ImportantDate{}
+	for _, d := range dates {
+		if d.DaysRemaining != nil && *d.DaysRemaining >= 0 &&
+			(*d.DaysRemaining <= d.RemindDaysBefore || d.IsToday) {
+			importantDates = append(importantDates, d)
+		}
+	}
+	return alertsView{
+		CertExpiring: certExpiring, GithubNew: githubNew,
+		ImportantDates: importantDates,
+	}, nil
 }
 
 func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {

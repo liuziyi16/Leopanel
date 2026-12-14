@@ -1,4 +1,5 @@
 // 类型与 /tmp/leopanel-contract.md 的 API 契约一一对应
+import type { ImportantDate } from './important-dates-api'
 export type NetworkMode = 'lan' | 'wan'
 export type ThemeMode = 'light' | 'dark' | 'system'
 export type WeatherProvider = 'openmeteo' | 'gaode' | 'qweather'
@@ -305,6 +306,8 @@ export interface PortsData {
 export interface Alerts {
   certExpiring: { domain: string; label: string; daysLeft: number }[]
   githubNew: { fullName: string; latestTag: string }[]
+  /** 提醒窗口内的重要日期（老后端缺失时为 undefined，前端按空处理） */
+  importantDates?: ImportantDate[]
 }
 
 export type TokenScope = 'read' | 'write'

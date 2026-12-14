@@ -5,9 +5,12 @@ import CountdownWidget from './CountdownWidget.vue'
 import DeviceOnlineWidget from './DeviceOnlineWidget.vue'
 import DockerContainersWidget from './DockerContainersWidget.vue'
 import HealthCheckWidget from './HealthCheckWidget.vue'
+import ImportantDatesWidget from './ImportantDatesWidget.vue'
 import MagpieUsageWidget from './MagpieUsageWidget.vue'
+import MediaRecommendationsWidget from './MediaRecommendationsWidget.vue'
 import NasStatusWidget from './NasStatusWidget.vue'
 import TodoSummaryWidget from './TodoSummaryWidget.vue'
+import WeatherWidget from './WeatherWidget.vue'
 
 /**
  * widgetId → 卡片组件。每个组件 props 统一为
@@ -24,4 +27,7 @@ export const widgetComponents: Record<string, Component> = {
   'todo-summary': TodoSummaryWidget,
   'magpie-usage': MagpieUsageWidget,
   calendar: CalendarWidget,
+  'media-recommendations': MediaRecommendationsWidget,
+  weather: WeatherWidget,
+  'important-dates': ImportantDatesWidget,
 }

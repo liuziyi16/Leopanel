@@ -3,13 +3,12 @@
  * - 静态资源（/assets、图标、manifest）：stale-while-revalidate
  * - /api、/mcp：网络直通，绝不缓存（面板数据与凭据相关响应不落盘）
  */
-const CACHE = 'leopanel-shell-v1'
+const CACHE = 'leopanel-shell-v2'
 const SHELL = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
-  '/icons/icon-192.png',
-  '/icons/icon-512.png',
+  '/icons/icon.svg',
 ]
 
 self.addEventListener('install', (event) => {

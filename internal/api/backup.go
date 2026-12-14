@@ -26,6 +26,7 @@ const (
 	maxBackupGroups    = 500
 	maxBackupCards     = 5000
 	maxBackupWidgets   = 500
+	maxBackupDates     = 1000
 	backupAppSignature = "leopanel"
 )
 
@@ -62,7 +63,11 @@ type backupFile struct {
 	Groups     []store.Group          `json:"groups"`
 	Cards      []store.Card           `json:"cards"`
 	Widgets    []store.WidgetInstance `json:"widgets"`
-	Settings   backupSettings         `json:"settings"`
+	// ImportantDates has no omitempty: an exported empty array is
+	// authoritative on replace-import, while a missing field (old
+	// backups, nil slice) leaves existing entries untouched.
+	ImportantDates []store.ImportantDate `json:"importantDates"`
+	Settings       backupSettings        `json:"settings"`
 }
 
 func strPtr(v string) *string { return &v }
@@ -74,18 +79,19 @@ func (s *Server) buildBackup() (backupFile, error) {
 	}
 	// One read transaction: the export is a consistent snapshot even
 	// if the panel is edited while it is being built.
-	groups, cards, instances, err := s.st.BackupSnapshot()
+	groups, cards, instances, dates, err := s.st.BackupSnapshot()
 	if err != nil {
 		return backupFile{}, err
 	}
 	view := s.settingsViewOf()
 	return backupFile{
-		App:        backupAppSignature,
-		Version:    backupVersion,
-		ExportedAt: s.now().UTC().Format(time.RFC3339),
-		Groups:     groups,
-		Cards:      cards,
-		Widgets:    instances,
+		App:            backupAppSignature,
+		Version:        backupVersion,
+		ExportedAt:     s.now().UTC().Format(time.RFC3339),
+		Groups:         groups,
+		Cards:          cards,
+		Widgets:        instances,
+		ImportantDates: dates,
 		Settings: backupSettings{
 			WeatherCity:       strPtr(view.WeatherCity),
 			WeatherProvider:   strPtr(view.WeatherProvider),
@@ -179,6 +185,7 @@ func (s *Server) handleBackupImport(w http.ResponseWriter, r *http.Request) {
 		"groups":            result.Groups,
 		"cards":             result.Cards,
 		"widgets":           result.Widgets,
+		"importantDates":    result.ImportantDates,
 		"skippedWidgets":    skippedWidgets,
 		"skippedDuplicates": result.SkippedDuplicates,
 	})
@@ -197,9 +204,9 @@ func (s *Server) validateBackup(file backupFile) (store.BackupData, int, error) 
 			file.Version, backupVersion)
 	}
 	if len(file.Groups) > maxBackupGroups || len(file.Cards) > maxBackupCards ||
-		len(file.Widgets) > maxBackupWidgets {
-		return out, 0, fmt.Errorf("备份内容过多（分组 ≤%d、卡片 ≤%d、小组件 ≤%d）",
-			maxBackupGroups, maxBackupCards, maxBackupWidgets)
+		len(file.Widgets) > maxBackupWidgets || len(file.ImportantDates) > maxBackupDates {
+		return out, 0, fmt.Errorf("备份内容过多（分组 ≤%d、卡片 ≤%d、小组件 ≤%d、重要日期 ≤%d）",
+			maxBackupGroups, maxBackupCards, maxBackupWidgets, maxBackupDates)
 	}
 
 	groupIDs := map[int64]bool{}
@@ -268,6 +275,27 @@ func (s *Server) validateBackup(file backupFile) (store.BackupData, int, error) 
 		inst.Params = params
 		inst.Size = size
 		out.Widgets = append(out.Widgets, inst)
+	}
+
+	if file.ImportantDates != nil {
+		out.ImportantDates = []store.ImportantDate{}
+		for _, d := range file.ImportantDates {
+			in, err := store.ValidateImportantDateInput(existingInput(d))
+			if err != nil {
+				return out, 0, fmt.Errorf("重要日期「%s」无效：%w", d.Title, err)
+			}
+			// Keep the file's timestamps; id and computed
+			// nextDate/daysRemaining/isToday are not imported.
+			out.ImportantDates = append(out.ImportantDates, store.ImportantDate{
+				Title: in.Title, Who: in.Who, Type: in.Type, Kind: in.Kind,
+				Recurrence: in.Recurrence, Year: in.Year, Month: in.Month,
+				Day: in.Day, LunarMonth: in.LunarMonth, LunarDay: in.LunarDay,
+				LunarLeap: in.LunarLeap, Weekday: in.Weekday, Nth: in.Nth,
+				JieqiName: in.JieqiName, Note: in.Note, Tip: in.Tip,
+				RemindDaysBefore: in.RemindDaysBefore,
+				CreatedAt:        d.CreatedAt, UpdatedAt: d.UpdatedAt,
+			})
+		}
 	}
 
 	settings, err := validateBackupSettings(file.Settings)

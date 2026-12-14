@@ -87,6 +87,10 @@ func (s *Server) registerServiceRoutes(mux *http.ServeMux) {
 	mux.Handle("PUT /api/services/{id}", s.requireAuth(s.handleUpdateService))
 	mux.Handle("DELETE /api/services/{id}", s.requireAuth(s.handleDeleteService))
 
+	mux.Handle("GET /api/services/{id}/emby/poster/{itemId}", s.requireAuth(s.handleEmbyPoster))
+	mux.Handle("GET /api/media/tmdb/config", s.requireAuth(s.handleGetTMDBConfig))
+	mux.Handle("PUT /api/media/tmdb/config", s.requireAuth(s.handlePutTMDBConfig))
+
 	mux.Handle("GET /api/magpie/config", s.requireAuth(s.handleGetMagpieConfig))
 	mux.Handle("PUT /api/magpie/config", s.requireAuth(s.handlePutMagpieConfig))
 	mux.Handle("GET /api/magpie/usage", s.requireAuth(s.handleMagpieUsage))
@@ -560,6 +564,12 @@ func cardsFor(in store.Integration, result services.Result) []serviceCard {
 		card.Key = fmt.Sprintf("%d-%d", in.ID, card.Chunk)
 		card.Stats = result.Stats[i:end]
 		card.Extra = map[string]any{"chunk": i / 4}
+		if i == 0 {
+			// The energy trend block lives on the first chunk only.
+			if energy, ok := result.Extra["energy"]; ok {
+				card.Extra["energy"] = energy
+			}
+		}
 		if i > 0 {
 			card.Name = fmt.Sprintf("%s · %d", in.Name, i/4+1)
 		}

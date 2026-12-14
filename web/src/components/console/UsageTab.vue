@@ -153,9 +153,38 @@ function formatNumber(n: number): string {
   return n.toFixed(Math.abs(n) < 1 ? 4 : 2).replace(/\.?0+$/, '')
 }
 
-/** 把汇总对象拍平成「上值下标签」格子：标量直出，嵌套对象展开一层，数组只报条数 */
+/**
+ * 汇总格子：官方 Summary 形状（input/output/cache_read/…）只挑
+ * 有意义的几项，避免 series/agents/models 数组条数与 token 明细
+ * 重复刷屏；形状不符时回落到通用拍平，保证信息不丢。
+ */
 function summaryStats(summary: MagpieUsageSummary | null | undefined): SummaryStat[] {
   if (!summary || typeof summary !== 'object') return []
+  const obj = summary as Record<string, unknown>
+  if (typeof obj.input === 'number' && typeof obj.output === 'number') {
+    const out: SummaryStat[] = []
+    const num = (k: string) =>
+      typeof obj[k] === 'number' ? (obj[k] as number) : null
+    const calls = num('calls')
+    if (calls !== null) out.push({ label: '请求数', value: formatNumber(calls) })
+    const errors = num('errors')
+    if (errors !== null) out.push({ label: '错误数', value: formatNumber(errors) })
+    const reasoning = num('reasoning')
+    if (reasoning) {
+      out.push({ label: '推理 Token（含在输出内）', value: formatTokensCn(reasoning) })
+    }
+    const cost = num('cost')
+    if (cost !== null) {
+      out.push({ label: '估算费用 (USD)', value: formatNumber(cost) })
+    }
+    const unpriced = num('unpriced')
+    if (unpriced) out.push({ label: '未计价调用', value: formatNumber(unpriced) })
+    const sessions = num('sessionCount')
+    if (sessions !== null) {
+      out.push({ label: '会话数', value: formatNumber(sessions) })
+    }
+    return out
+  }
   const out: SummaryStat[] = []
   const push = (key: string, value: unknown, prefix = '') => {
     const norm = key.toLowerCase()
@@ -204,11 +233,13 @@ const windows = computed<UsageWindow[]>(() =>
 const hasWindows = computed(() => windows.value.length > 0)
 
 function tokenDetail(t: TokenTotals): string {
-  const parts: string[] = []
-  if (t.input !== null) parts.push(`输入 ${formatTokensCn(t.input)}`)
-  if (t.output !== null) parts.push(`输出 ${formatTokensCn(t.output)}`)
-  if (t.cached !== null) parts.push(`缓存 ${formatTokensCn(t.cached)}`)
-  return parts.join(' · ')
+  // Σ = 输入 + 输出 + 缓存读 + 缓存写（四项互斥，input 不含缓存）
+  return [
+    `输入 ${formatTokensCn(t.input)}`,
+    `输出 ${formatTokensCn(t.output)}`,
+    `缓存读 ${formatTokensCn(t.cacheRead)}`,
+    `缓存写 ${formatTokensCn(t.cacheWrite)}`,
+  ].join(' · ')
 }
 
 /* ---------- 配额卡防御性解析 ---------- */
@@ -434,7 +465,7 @@ function barColor(pct: number | null, knownUsed: boolean): string {
             >
               {{ formatTokensCn(w.tokens.total) }}
             </span>
-            <span class="token-total-label">总计 token</span>
+            <span class="token-total-label">Σ 总计 token（含缓存）</span>
             <span v-if="tokenDetail(w.tokens)" class="token-total-detail muted small">
               {{ tokenDetail(w.tokens) }}
             </span>

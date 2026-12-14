@@ -1,12 +1,38 @@
 // magpie 用量 token 总计提取 + 中文计量单位格式化。
-// magpie 各时间窗汇总字段不完全固定，这里防御性识别常见字段名：
-// 优先 total 类字段，没有则输入+输出相加（缓存单独附明细，不重复计入）。
+//
+// 字段口径已按 yetone/magpie 官方源码核对（internal/usage 的
+// Summary/Totals，GET /v1/magpie/usage?period=today|7d|30d|all）：
+// 响应顶层就是汇总本身（Totals 内嵌展开），没有 total 类字段：
+//   { period, since, calls, errors, input, output,
+//     cache_read, cache_write, cache_write_1h?, reasoning, cost,
+//     unpriced, bucket, series[], agents[], models[], sessions[], … }
+// 四个 token 字段互斥：input 是未命中缓存的输入，cache_read /
+// cache_write 是提示词里走缓存的部分（prompt = input + cache_read
+// + cache_write），reasoning 已含在 output 内、不另加。
+// magpie 自己的两个总计口径：
+//   Tokens()    = input + output            （不含缓存流量）
+//   AllTokens() = input + output + cache_read + cache_write（Σ）
+// Usage 页 Requests/Σ 展示用后者；旧版这里只算 input+output 且
+// cache_read 字段名没匹配上（缓存恒为空），与 magpie 页面对不上，
+// 这正是「数字不对」的来源。现在 total = AllTokens()，明细拆
+// 输入/输出/缓存读/缓存写，inOut 保留 Tokens() 口径供对照。
+// 窗口语义：today/7d/30d 均从本地午夜起算（不是滚动 24h/168h），
+// all 为全部历史；且只统计经 magpie 网关的调用，不含 agent 会话
+// 文件里的直连调用（那是 /v1/magpie/usage/requests 的口径）。
 
 export interface TokenTotals {
+  /** Σ 总计 = input + output + cacheRead + cacheWrite（AllTokens） */
   total: number
-  input: number | null
-  output: number | null
-  cached: number | null
+  /** input + output（magpie Tokens() 口径，不含缓存） */
+  inOut: number
+  input: number
+  output: number
+  cacheRead: number
+  cacheWrite: number
+  /** cacheRead + cacheWrite，兼容旧明细展示 */
+  cached: number
+  calls: number | null
+  cost: number | null
 }
 
 /**
@@ -31,88 +57,36 @@ export function formatTokensCn(n: number): string {
   return Math.round(n).toLocaleString('zh-CN')
 }
 
-function asNumber(v: unknown): number | null {
-  if (typeof v === 'number' && Number.isFinite(v)) return v
-  if (typeof v === 'string' && v.trim() && Number.isFinite(Number(v))) return Number(v)
-  return null
-}
-
-const norm = (key: string) => key.toLowerCase().replace(/[_\-\s]/g, '')
-
-const TOTAL_KEYS = [
-  'totaltokens',
-  'total_tokens',
-  'tokens',
-  'tokencount',
-  'totaltokencount',
-  'alltokens',
-  'usagetokens',
-]
-const INPUT_KEYS = [
-  'inputtokens',
-  'prompttokens',
-  'inputtokencount',
-  'prompttokencount',
-  'input',
-  'prompt',
-]
-const OUTPUT_KEYS = [
-  'outputtokens',
-  'completiontokens',
-  'outputtokencount',
-  'completiontokencount',
-  'output',
-  'completion',
-]
-const CACHED_KEYS = [
-  'cachedtokens',
-  'cachetokens',
-  'cachedinputtokens',
-  'cachereadtokens',
-  'cachecreationtokens',
-]
-
-/** 在一层对象里按归一化 key 找第一个数值字段 */
-function pickNum(obj: Record<string, unknown>, keys: string[]): number | null {
-  const wanted = new Set(keys.map(norm))
-  for (const [key, value] of Object.entries(obj)) {
-    if (wanted.has(norm(key))) {
-      const n = asNumber(value)
-      if (n !== null) return n
-    }
-  }
-  return null
-}
-
-function extractFrom(obj: Record<string, unknown>): TokenTotals | null {
-  const total = pickNum(obj, TOTAL_KEYS)
-  const input = pickNum(obj, INPUT_KEYS)
-  const output = pickNum(obj, OUTPUT_KEYS)
-  const cached = pickNum(obj, CACHED_KEYS)
-  if (total !== null) return { total, input, output, cached }
-  if (input !== null || output !== null) {
-    return { total: (input ?? 0) + (output ?? 0), input, output, cached }
-  }
-  return null
+function num(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) ? v : null
 }
 
 /**
- * 从一个时间窗汇总对象提取 token 总计：先看顶层，
- * 再看一层嵌套对象（如 usage/tokens/summary 子对象），
- * 不深入数组（避免把按模型拆分重复相加）。
+ * 从一个时间窗汇总对象提取 token 总计。只认 magpie 官方字段名，
+ * 不做防御性猜测：input/output 缺失即判定形状不符返回 null
+ * （调用方回落到通用渲染），绝不拿嵌套的 per-model/per-agent
+ * 拆分冒充总计。cache_read/cache_write 在官方响应里恒存在，
+ * 缺失按 0 计（旧版本兼容）。
  */
 export function extractTokenTotals(summary: unknown): TokenTotals | null {
   if (!summary || typeof summary !== 'object' || Array.isArray(summary)) return null
   const obj = summary as Record<string, unknown>
-  const direct = extractFrom(obj)
-  if (direct) return direct
-  for (const value of Object.values(obj)) {
-    if (value && typeof value === 'object' && !Array.isArray(value)) {
-      const nested = extractFrom(value as Record<string, unknown>)
-      if (nested) return nested
-    }
+  const input = num(obj.input)
+  const output = num(obj.output)
+  if (input === null || output === null) return null
+  const cacheRead = num(obj.cache_read) ?? 0
+  const cacheWrite = num(obj.cache_write) ?? 0
+  return {
+    total: input + output + cacheRead + cacheWrite,
+    inOut: input + output,
+    input,
+    output,
+    cacheRead,
+    cacheWrite,
+    cached: cacheRead + cacheWrite,
+    calls: num(obj.calls),
+    cost: num(obj.cost),
   }
-  return null
 }
 
 export const MAGPIE_WINDOWS = [

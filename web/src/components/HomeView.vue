@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { api, ApiError } from '../api'
+import { api, ApiError, peekSnapshot } from '../api'
 import { useNetwork } from '../composables/useNetwork'
 import { panelSettings, setPanelSettings, settingsToInput } from '../composables/useSettings'
 import { errorText, toast } from '../composables/useToast'
@@ -25,6 +25,7 @@ import CardEditor from './CardEditor.vue'
 import CardWindowModal from './CardWindowModal.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
 import GroupSection from './GroupSection.vue'
+import ImportantDatesModal from './ImportantDatesModal.vue'
 import IconPicker from './IconPicker.vue'
 import Modal from './Modal.vue'
 import NavCard from './NavCard.vue'
@@ -46,6 +47,16 @@ const { effective: networkMode, detected, isManual, setNetworkMode } = useNetwor
 const groups = ref<Group[]>([])
 const cards = ref<Card[]>([])
 const loading = ref(true)
+// SWR 快照首绘：有上次数据先画出来，load() 的网络响应随后覆盖。
+{
+  const snapGroups = peekSnapshot<Group[]>('/api/groups')
+  const snapCards = peekSnapshot<Card[]>('/api/cards')
+  if (Array.isArray(snapGroups) && Array.isArray(snapCards)) {
+    groups.value = [...snapGroups].sort((a, b) => a.sort - b.sort)
+    cards.value = snapCards
+    loading.value = false
+  }
+}
 const loadError = ref('')
 const search = ref('')
 const editMode = ref(false)
@@ -407,6 +418,7 @@ function onSearchEnter(e?: KeyboardEvent) {
 
 /* ---------- Ctrl/Cmd+K 快速启动器 ---------- */
 const launcherOpen = ref(false)
+const importantDatesOpen = ref(false)
 const launcherActions = computed<LauncherAction[]>(() => [
   { key: 'new-card', label: '新建卡片', keywords: 'add card 添加' },
   { key: 'new-group', label: '新建分组', keywords: 'add group 添加' },
@@ -421,6 +433,11 @@ const launcherActions = computed<LauncherAction[]>(() => [
     keywords: 'lan wan 内网 外网 网络',
   },
   { key: 'todos', label: '打开待办', keywords: 'todo 待办 任务' },
+  {
+    key: 'important-dates',
+    label: '重要日期提醒',
+    keywords: 'birthday anniversary 生日 纪念日 忌日 农历 倒数日 提醒',
+  },
   { key: 'console-certs', label: '控制台 · 证书监控', keywords: 'cert ssl 证书' },
   { key: 'console-github', label: '控制台 · GitHub 发布', keywords: 'github release' },
   { key: 'settings', label: '打开设置', keywords: 'settings 设置 外观 主题' },
@@ -444,6 +461,9 @@ function onLauncherAction(key: string) {
       break
     case 'todos':
       emit('openTodos')
+      break
+    case 'important-dates':
+      importantDatesOpen.value = true
       break
     case 'console-certs':
       emit('navigateConsole', 'certs')
@@ -868,7 +888,8 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
 
     <AlertsBar @navigate="emit('navigateConsole', $event)" />
 
-    <div class="toolbar">
+    <!-- 顶部控制条：搜索/内外网/快速打开/编辑集中于此，桌面端吸顶 -->
+    <div class="toolbar control-bar">
       <div class="search-box">
         <select
           class="search-engine"
@@ -1201,6 +1222,11 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
       @close="cardWindow = null"
     />
 
+    <ImportantDatesModal
+      v-if="importantDatesOpen"
+      @close="importantDatesOpen = false"
+    />
+
     <QuickLauncher
       v-if="launcherOpen"
       :cards="cards"
@@ -1221,24 +1247,43 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
 </template>
 
 <style scoped>
+/* 顶部区：左时钟日期，右常驻宽版天气面板，充分利用宽屏 */
 .hero {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 20px;
-  margin-top: 10px;
+  display: grid;
+  grid-template-columns: minmax(290px, 380px) minmax(0, 1fr);
+  align-items: stretch;
+  gap: var(--density-widget-gap);
+  margin-top: 6px;
 }
+/* 控制条：玻璃底 + 桌面吸顶（贴在 App 顶栏下方），滚动时控制常驻可见 */
 .toolbar {
   display: flex;
   align-items: center;
-  gap: 14px;
-  margin-top: 22px;
+  gap: 12px;
+  margin-top: 18px;
   flex-wrap: wrap;
+}
+.control-bar {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface);
+  backdrop-filter: blur(16px) saturate(1.4);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  box-shadow: var(--shadow);
+}
+@media (min-width: 721px) {
+  .control-bar {
+    position: sticky;
+    /* App 顶栏高约 57px（10+28+10+边框），留 8px 间隙 */
+    top: 65px;
+    z-index: 40;
+  }
 }
 .search-box {
   flex: 1;
   min-width: 240px;
-  max-width: 460px;
+  max-width: 640px;
   position: relative;
   display: flex;
   align-items: center;
@@ -1324,7 +1369,7 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
 /* 单元网格：1 列 ≈ 半张 1x2 卡；1x1 占 1x1、1x2 占 2x1、2x2 占 2x2，dense 填空 */
 .card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(var(--density-card-min, 118px), 1fr));
   grid-auto-rows: minmax(80px, auto);
   grid-auto-flow: dense;
   gap: var(--density-card-gap);
@@ -1346,17 +1391,27 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
   gap: 10px;
   margin-top: 34px;
 }
+@media (max-width: 1100px) {
+  /* 中屏：时钟收窄，天气面板仍占满剩余宽度 */
+  .hero {
+    grid-template-columns: minmax(250px, 320px) minmax(0, 1fr);
+  }
+}
 @media (max-width: 720px) {
   .hero {
-    flex-wrap: wrap;
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
-    margin-top: 4px;
+    margin-top: 2px;
   }
   .toolbar {
     flex-direction: column;
     align-items: stretch;
     gap: 10px;
-    margin-top: 18px;
+    margin-top: 14px;
+  }
+  .control-bar {
+    padding: 10px;
+    border-radius: 16px;
   }
   .search-box {
     min-width: 0;

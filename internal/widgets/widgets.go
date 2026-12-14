@@ -42,7 +42,15 @@ type Widget struct {
 	DefaultSize  string        `json:"defaultSize"` // 1x1 | 2x1 | 2x2
 
 	Fetch func(ctx context.Context, deps *Deps, params map[string]any) (any, error) `json:"-"`
+	// ErrorCacheSec, when >0, caps how long a fetch *error* is cached
+	// (daily widgets must not pin a transient failure for a day).
+	ErrorCacheSec int `json:"-"`
 }
+
+// cacheTTLer lets a widget's data shorten its own cache entry (e.g.
+// media-recommendations unconfigured/stale states retry in a minute,
+// while a good daily payload stays cached for the day).
+type cacheTTLer interface{ CacheTTLSeconds() int }
 
 // Deps carries everything fetch functions may need. Zero fields get sane
 // defaults in NewEngine; tests inject fakes through here.
@@ -55,6 +63,13 @@ type Deps struct {
 	ProcRoot     string // default /proc
 	SysRoot      string // default /sys
 	DiskPath     string // default: $LEOPANEL_DATA_DIR or /
+	// TMDBKey resolves the user-configured TMDB credential for the
+	// media-recommendations widget ("" = not configured). The api
+	// layer decrypts it from settings; widgets never see storage.
+	TMDBKey        func() (string, error)
+	Weather        func(ctx context.Context) (any, error) // nil = 前端自取 /api/weather
+	TMDBBaseURL    string                                 // test hook; default api.themoviedb.org/3
+	TMDBHTTPClient *http.Client                           // test hook; default 8s timeout, TLS verified
 }
 
 func (d *Deps) now() time.Time {
@@ -138,6 +153,9 @@ func DefaultRegistry() *Registry {
 		todoSummaryWidget(),
 		magpieUsageWidget(),
 		calendarWidget(),
+		mediaRecommendationsWidget(),
+		weatherWidget(),
+		importantDatesWidget(),
 	)
 }
 
@@ -381,15 +399,31 @@ func (e *Engine) runFetch(flight *widgetFlight, key string, w *Widget, params ma
 	// Errors are cached too (same TTL): a dead upstream should not be
 	// hammered by every homepage poll, and recovery shows within one
 	// refresh interval. A cancelled fetch is not a verdict: skip.
+	// Widget-declared refresh may be long (media-recommendations is
+	// daily); a per-instance refreshSec param stays capped at 300s
+	// so one instance cannot pin stale data for a day.
 	ttl := w.RefreshSec
 	if v := paramInt(params, "refreshSec", 0); v > 0 {
 		ttl = v
+		if ttl > 300 {
+			ttl = 300
+		}
 	}
 	if ttl < 5 {
 		ttl = 5
 	}
-	if ttl > 300 {
-		ttl = 300
+	if ttl > 86400 {
+		ttl = 86400
+	}
+	if fetchErr != nil && w.ErrorCacheSec > 0 && ttl > w.ErrorCacheSec {
+		ttl = w.ErrorCacheSec
+	}
+	if fetchErr == nil {
+		if ct, ok := data.(cacheTTLer); ok {
+			if v := ct.CacheTTLSeconds(); v > 0 && v < ttl {
+				ttl = v
+			}
+		}
 	}
 	e.mu.Lock()
 	if !cancelled {

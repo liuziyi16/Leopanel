@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"strconv"
@@ -27,6 +28,10 @@ func (s *Server) registerWidgetRoutes(mux *http.ServeMux) {
 		engine: widgets.NewEngine(&widgets.Deps{
 			DockerSocket: s.dockerSocket,
 			Store:        s.st,
+			TMDBKey:      s.tmdbKey,
+			Weather: func(ctx context.Context) (any, error) {
+				return s.weather.Get(ctx, s.weatherConfig())
+			},
 		}),
 	}
 

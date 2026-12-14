@@ -762,7 +762,7 @@ func (s *Server) mcpTools() []mcpTool {
 			},
 		},
 		{
-			Name: "get_alerts", Description: "首页提醒汇总：15 天内到期证书 + 有新版的 GitHub 仓库",
+			Name: "get_alerts", Description: "首页提醒汇总：15 天内到期证书 + 有新版的 GitHub 仓库 + 已进入提醒窗口的重要日期（importantDates）",
 			Schema: objSchema(map[string]any{}),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
 				return s.alertsOf()

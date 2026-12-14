@@ -36,8 +36,16 @@ const (
 	healthCacheTTL     = 60 * time.Second
 	healthProbeTimeout = 3 * time.Second
 	healthBatchBudget  = 10 * time.Second
-	healthConcurrency  = 8
-	maxSiteMetaBytes   = 256 << 10
+	// healthWaitBudget caps how long one request waits for fresh
+	// probes. The homepage fires this on first paint alongside a
+	// dozen other requests over HTTP/1.1's ~6 connections: waiting
+	// the full batch budget for a few down/slow cards would queue
+	// card icons behind it. Probes keep running detached and land
+	// in the cache; unfinished cards report their previous/unknown
+	// value and turn fresh on the next 60s poll.
+	healthWaitBudget  = 1200 * time.Millisecond
+	healthConcurrency = 8
+	maxSiteMetaBytes  = 256 << 10
 )
 
 type cardHealth struct {
@@ -234,11 +242,14 @@ func (s *Server) handleCardsHealth(w http.ResponseWriter, r *http.Request) {
 			}(j)
 		}
 		go func() { wg.Wait(); cancel(); close(done) }()
+		wait := time.NewTimer(healthWaitBudget)
 		select {
 		case <-done:
 		case <-r.Context().Done():
 		case <-probeCtx.Done():
+		case <-wait.C:
 		}
+		wait.Stop()
 		// Re-read: probes that finished within the budget are fresh.
 		s.healthMu.Lock()
 		for _, j := range stale {

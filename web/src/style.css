@@ -616,3 +616,41 @@ input[type='range']:focus {
     --density-widget-gap: 8px;
   }
 }
+
+/* ---------- 页面宽度 / 布局密度（2026-12-14 宽版布局） ----------
+   主体放宽：max-width 1180 → 1600，两侧边距随视口收窄，
+   密度档位同时控制页边距与卡片最小宽（宽松更疏、紧凑更密）。
+   .topbar-inner/.content 的基础样式在 App.vue scoped 里，
+   这里用 #app 前缀提高优先级覆盖（布局归 style.css 管；
+   主流程如愿意可把数值折回 App.vue 并删本段覆盖）。 */
+:root {
+  --page-max: 1600px;
+  --page-pad-x: clamp(16px, 2.4vw, 40px);
+  --density-card-min: 118px;
+}
+:root[data-density='loose'] {
+  --page-pad-x: clamp(20px, 3vw, 52px);
+  --density-card-min: 134px;
+}
+:root[data-density='compact'] {
+  --page-pad-x: clamp(12px, 1.8vw, 28px);
+  --density-card-min: 104px;
+}
+#app .topbar-inner {
+  max-width: var(--page-max);
+  padding-left: var(--page-pad-x);
+  padding-right: var(--page-pad-x);
+}
+#app .content {
+  max-width: var(--page-max);
+  padding: 22px var(--page-pad-x) 72px;
+}
+@media (max-width: 720px) {
+  /* 与 App.vue 移动端规则对齐（安全区），仅边距略收窄 */
+  #app .topbar-inner {
+    padding: calc(8px + env(safe-area-inset-top)) 14px 8px;
+  }
+  #app .content {
+    padding: 16px 14px calc(56px + env(safe-area-inset-bottom));
+  }
+}

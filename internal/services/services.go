@@ -146,8 +146,11 @@ type EntityConfig struct {
 // Config is the non-secret per-integration configuration.
 type Config struct {
 	Entities       []EntityConfig `json:"entities,omitempty"`       // HA
+	PowerEntityID  string         `json:"powerEntityId,omitempty"`  // HA current-power sensor (W/kW)
+	EnergyEntityID string         `json:"energyEntityId,omitempty"` // HA today-energy sensor (kWh, daily)
 	SkipTLSVerify  bool           `json:"skipTlsVerify,omitempty"`  // qB (self-signed)
 	ShowNowPlaying *bool          `json:"showNowPlaying,omitempty"` // Emby, default true
+	ShowLatest     *bool          `json:"showLatest,omitempty"`     // Emby latest-added, default true
 }
 
 // Stat is one cell of a service card (value above, label below).
@@ -379,6 +382,12 @@ func ValidateConfig(typ string, cfg Config) error {
 		for _, e := range cfg.Entities {
 			if strings.TrimSpace(e.EntityID) == "" {
 				return fmt.Errorf("HA 实体 ID 不能为空")
+			}
+		}
+		for _, id := range []string{cfg.PowerEntityID, cfg.EnergyEntityID} {
+			id = strings.TrimSpace(id)
+			if id != "" && (len(id) > 255 || strings.ContainsAny(id, " \t\r\n/?#")) {
+				return fmt.Errorf("HA 功率/电量实体 ID 不合法")
 			}
 		}
 	}

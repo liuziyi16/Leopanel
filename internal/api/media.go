@@ -298,7 +298,7 @@ func serveCachedImage(w http.ResponseWriter, r *http.Request, dir string, meta m
 	if meta.Title != "" {
 		w.Header().Set("X-Wallpaper-Title", meta.Title)
 	}
-	if match := r.Header.Get("If-None-Match"); match == etag {
+	if etagMatches(r.Header.Get("If-None-Match"), etag) {
 		w.WriteHeader(http.StatusNotModified)
 		return true
 	}
@@ -430,7 +430,7 @@ func (s *Server) handleWallpaper(w http.ResponseWriter, r *http.Request) {
 	for {
 		meta, haveCache := readMediaMeta(metaPath)
 		if haveCache && !wallpaperStale(cfg, meta, s.now()) {
-			if serveCachedImage(w, r, dir, meta, "private, max-age=3600", false) {
+			if serveCachedImage(w, r, dir, meta, "private, max-age=3600, stale-while-revalidate=86400", false) {
 				return
 			}
 			haveCache = false
@@ -463,7 +463,7 @@ func (s *Server) handleWallpaper(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadGateway, "壁纸获取失败: "+err.Error())
 			return
 		}
-		cacheControl := "private, max-age=3600"
+		cacheControl := "private, max-age=3600, stale-while-revalidate=86400"
 		if cfg.Refresh == "open" {
 			cacheControl = "private, no-cache"
 		}
@@ -759,7 +759,7 @@ func (s *Server) handleSiteIcon(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "站点图标获取失败: "+err.Error())
 		return
 	}
-	if !serveCachedImage(w, r, s.iconsDir(), meta, "private, max-age=86400", stale) {
+	if !serveCachedImage(w, r, s.iconsDir(), meta, "private, max-age=86400, stale-while-revalidate=604800", stale) {
 		writeError(w, http.StatusNotFound, "站点图标缓存读取失败")
 	}
 }

@@ -97,6 +97,17 @@ func fetchEmby(ctx context.Context, base string, auth Auth, cfg Config) Result {
 			}
 		}
 	}
+	extra := map[string]any{"nowPlaying": nowPlaying}
+	if cfg.ShowLatest == nil || *cfg.ShowLatest {
+		// Latest-added is decorative: failure degrades to an empty
+		// strip + note, counts/now-playing still render.
+		if latest, lerr := FetchEmbyLatest(ctx, base, auth); lerr == nil {
+			extra["latest"] = latest
+		} else {
+			extra["latest"] = []LatestItem{}
+			extra["latestError"] = lerr.Error()
+		}
+	}
 	return Result{
 		Online: true,
 		Stats: []Stat{
@@ -105,6 +116,6 @@ func fetchEmby(ctx context.Context, base string, auth Auth, cfg Config) Result {
 			{Label: "剧集", Value: fmt.Sprintf("%d", counts.EpisodeCount)},
 			{Label: "歌曲", Value: fmt.Sprintf("%d", counts.SongCount)},
 		},
-		Extra: map[string]any{"nowPlaying": nowPlaying},
+		Extra: extra,
 	}
 }

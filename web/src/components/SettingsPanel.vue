@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { api, ApiError } from '../api'
+import { api, ApiError, request } from '../api'
 import BookmarkImportModal from './BookmarkImportModal.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
 import IconPicker from './IconPicker.vue'
@@ -122,6 +122,7 @@ onMounted(() => {
   load()
   loadTokens()
   loadServices()
+  loadTmdb()
 })
 
 /* ---------- 即时保存串行队列 ----------
@@ -430,8 +431,21 @@ interface ServiceForm {
   apiKey: string
   // config
   entities: HaEntity[]
+  powerEntityId: string
+  energyEntityId: string
   skipTlsVerify: boolean
   showNowPlaying: boolean
+  showLatest: boolean
+}
+
+/** 服务 config 扩展字段（service-api 类型未含，本地扩展） */
+interface ServiceConfigExt {
+  entities?: HaEntity[]
+  powerEntityId?: string
+  energyEntityId?: string
+  skipTlsVerify?: boolean
+  showNowPlaying?: boolean
+  showLatest?: boolean
 }
 
 const serviceEditor = ref<ServiceForm | null>(null)
@@ -477,12 +491,15 @@ function openServiceEditor(item: ServiceIntegration | null) {
       password: '',
       apiKey: '',
       entities: [{ entityId: '', label: '', unit: '' }],
+      powerEntityId: '',
+      energyEntityId: '',
       skipTlsVerify: false,
       showNowPlaying: true,
+      showLatest: true,
     }
     return
   }
-  const cfg = item.config ?? {}
+  const cfg = (item.config ?? {}) as ServiceConfigExt
   serviceEditor.value = {
     id: item.id,
     type: item.type,
@@ -499,8 +516,11 @@ function openServiceEditor(item: ServiceIntegration | null) {
     entities: cfg.entities?.length
       ? cfg.entities.map((e) => ({ entityId: e.entityId, label: e.label ?? '', unit: e.unit ?? '' }))
       : [{ entityId: '', label: '', unit: '' }],
+    powerEntityId: cfg.powerEntityId ?? '',
+    energyEntityId: cfg.energyEntityId ?? '',
     skipTlsVerify: !!cfg.skipTlsVerify,
     showNowPlaying: cfg.showNowPlaying !== false,
+    showLatest: cfg.showLatest !== false,
   }
 }
 
@@ -529,7 +549,7 @@ function buildServiceInput(form: ServiceForm): ServiceInput {
   }
   if (form.type === 'emby' && form.apiKey.trim()) auth.apiKey = form.apiKey.trim()
 
-  const config: ServiceInput['config'] =
+  const configExt: ServiceConfigExt =
     form.type === 'ha'
       ? {
           entities: form.entities
@@ -539,10 +559,17 @@ function buildServiceInput(form: ServiceForm): ServiceInput {
               label: e.label.trim(),
               unit: e.unit.trim(),
             })),
+          ...(form.powerEntityId.trim()
+            ? { powerEntityId: form.powerEntityId.trim() }
+            : {}),
+          ...(form.energyEntityId.trim()
+            ? { energyEntityId: form.energyEntityId.trim() }
+            : {}),
         }
       : form.type === 'qb' || form.type === 'transmission'
         ? { skipTlsVerify: form.skipTlsVerify }
-        : { showNowPlaying: form.showNowPlaying }
+        : { showNowPlaying: form.showNowPlaying, showLatest: form.showLatest }
+  const config = configExt as ServiceInput['config']
 
   return {
     type: form.type,
@@ -558,8 +585,13 @@ function buildServiceInput(form: ServiceForm): ServiceInput {
 function validateServiceForm(form: ServiceForm): string {
   if (!form.name.trim()) return '请填写名称'
   if (!form.url.trim()) return '请填写服务地址'
-  if (form.type === 'ha' && !form.entities.some((e) => e.entityId.trim()))
-    return '请至少填写一个 HA 实体 ID'
+  if (
+    form.type === 'ha' &&
+    !form.entities.some((e) => e.entityId.trim()) &&
+    !form.powerEntityId.trim() &&
+    !form.energyEntityId.trim()
+  )
+    return '请至少填写一个 HA 实体 ID（或功率/电量实体）'
   return ''
 }
 
@@ -668,6 +700,56 @@ function addEntity() {
 }
 
 const serviceTypes: ServiceType[] = ['ha', 'qb', 'transmission', 'emby']
+
+// --- 影视推荐 TMDB Key（加密存储、不回显，留空沿用）---
+const tmdbHasKey = ref(false)
+const tmdbKeyInput = ref('')
+const tmdbBusy = ref(false)
+async function loadTmdb() {
+  try {
+    const r = await request<{ hasKey: boolean }>('/api/media/tmdb/config')
+    tmdbHasKey.value = r.hasKey
+  } catch {
+    /* 设置页其他部分不受影响 */
+  }
+}
+async function saveTmdb() {
+  if (!tmdbKeyInput.value.trim()) return
+  tmdbBusy.value = true
+  try {
+    const r = await request<{ hasKey: boolean }>('/api/media/tmdb/config', {
+      method: 'PUT',
+      body: JSON.stringify({ key: tmdbKeyInput.value.trim() }),
+    })
+    tmdbHasKey.value = r.hasKey
+    tmdbKeyInput.value = ''
+    toast.success('TMDB API Key 已保存')
+  } catch (e) {
+    toast.error(
+      e instanceof ApiError && e.message === 'master_key_not_set'
+        ? '未设置 LEOPANEL_MASTER_KEY 环境变量，无法保存凭据'
+        : errorText(e),
+    )
+  } finally {
+    tmdbBusy.value = false
+  }
+}
+async function clearTmdb() {
+  tmdbBusy.value = true
+  try {
+    const r = await request<{ hasKey: boolean }>('/api/media/tmdb/config', {
+      method: 'PUT',
+      body: JSON.stringify({ clear: true }),
+    })
+    tmdbHasKey.value = r.hasKey
+    tmdbKeyInput.value = ''
+    toast.success('TMDB API Key 已清除')
+  } catch (e) {
+    toast.error(errorText(e))
+  } finally {
+    tmdbBusy.value = false
+  }
+}
 
 // --- 数据备份（导出 / 导入）---
 const backupBusy = ref(false)
@@ -1186,6 +1268,34 @@ const themes: { value: ThemeMode; label: string }[] = [
         <p v-if="integrations.length >= MAX_SERVICES" class="faint small" style="margin: 8px 0 0">
           已达 {{ MAX_SERVICES }} 个上限，删除一个后可再添加。
         </p>
+
+        <div class="tmdb-block">
+          <h3>影视推荐（TMDB）</h3>
+          <p class="faint small" style="margin: 0 0 10px">
+            首页「影视推荐」小组件的数据源：近期热门高分电影 / 电视剧 / 综艺，每日更新。
+            在 themoviedb.org 设置 → API 免费申请 API Key（v3 Key 或 v4 Read Access
+            Token 均可），加密存储、不回显。不填时小组件只显示配置提示。
+            {{ tmdbHasKey ? '当前已设置。' : '当前未设置。' }}
+          </p>
+          <div class="tmdb-row">
+            <input
+              v-model="tmdbKeyInput"
+              type="password"
+              autocomplete="off"
+              :placeholder="tmdbHasKey ? '已设置，留空沿用；填新值覆盖' : 'TMDB API Key / Read Access Token'"
+            />
+            <button
+              class="btn btn-primary"
+              :disabled="tmdbBusy || !tmdbKeyInput.trim()"
+              @click="saveTmdb"
+            >
+              保存
+            </button>
+            <button v-if="tmdbHasKey" class="btn" :disabled="tmdbBusy" @click="clearTmdb">
+              清除
+            </button>
+          </div>
+        </div>
       </section>
 
       <section class="glass panel">
@@ -1521,6 +1631,30 @@ const themes: { value: ThemeMode; label: string }[] = [
               ＋ 添加实体
             </button>
           </div>
+          <div class="form-row">
+            <label class="field">
+              <span>功率实体（可选，用电趋势）</span>
+              <input
+                v-model="serviceEditor.powerEntityId"
+                class="mono"
+                placeholder="如 sensor.home_power（W/kW）"
+                autocomplete="off"
+              />
+            </label>
+            <label class="field">
+              <span>今日电量实体（可选）</span>
+              <input
+                v-model="serviceEditor.energyEntityId"
+                class="mono"
+                placeholder="如 sensor.today_energy（kWh，当日累计）"
+                autocomplete="off"
+              />
+            </label>
+          </div>
+          <p class="field-hint" style="margin: -6px 0 14px">
+            填功率实体后 HA 卡显示当前功率与 24h/7d 用电趋势（读 HA history，需
+            recorder 记录该实体）；今日电量请填当日累计传感器，不填则按功率积分估算。
+          </p>
         </template>
 
         <!-- qBittorrent -->
@@ -1639,6 +1773,16 @@ const themes: { value: ThemeMode; label: string }[] = [
               :placeholder="serviceEditor.hasAuth ? '已设置，留空沿用' : 'Emby 设置 → API 密钥中创建'"
             />
           </label>
+          <div class="row" style="margin-bottom: 14px">
+            <span class="row-label">显示最近入库</span>
+            <button
+              type="button"
+              class="switch"
+              :class="{ on: serviceEditor.showLatest }"
+              aria-label="显示最近入库"
+              @click="serviceEditor.showLatest = !serviceEditor.showLatest"
+            />
+          </div>
           <div class="row" style="margin-bottom: 14px">
             <span class="row-label">显示正在播放</span>
             <button
@@ -1898,6 +2042,25 @@ kbd {
 /* 服务类型有四项，窄屏允许换行不挤压 */
 .segmented {
   flex-wrap: wrap;
+}
+.tmdb-block {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.tmdb-block h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.tmdb-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.tmdb-row input {
+  flex: 1;
+  min-width: 220px;
 }
 .service-list {
   display: flex;

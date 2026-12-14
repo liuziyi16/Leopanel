@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // BackupData is the validated payload of a config export/import
@@ -18,15 +19,24 @@ type BackupData struct {
 	Cards    []Card
 	Widgets  []WidgetInstance
 	Settings map[string]string
+	// ImportantDates is nil when the backup file has no
+	// importantDates field (backups from before the feature):
+	// import then leaves existing entries untouched in both modes.
+	// A non-nil (possibly empty) slice is authoritative: merge
+	// appends with dedupe, replace swaps the whole set.
+	ImportantDates []ImportantDate
 }
 
 // BackupSnapshot reads groups/cards/widget instances in a single
 // read transaction so an export cannot mix states from before and
 // after a concurrent edit (e.g. a card pointing at a group that is
 // not in the export).
-func (s *Store) BackupSnapshot() (groups []Group, cards []Card, widgets []WidgetInstance, err error) {
+func (s *Store) BackupSnapshot() (groups []Group, cards []Card, widgets []WidgetInstance, dates []ImportantDate, err error) {
 	if err := s.EnsureWidgetTables(); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
+	}
+	if err := s.EnsureImportantDateTables(); err != nil {
+		return nil, nil, nil, nil, err
 	}
 	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -34,7 +44,7 @@ func (s *Store) BackupSnapshot() (groups []Group, cards []Card, widgets []Widget
 		// which still gives one consistent snapshot in SQLite.
 		tx, err = s.db.Begin()
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
 	}
 	defer tx.Rollback()
@@ -42,60 +52,82 @@ func (s *Store) BackupSnapshot() (groups []Group, cards []Card, widgets []Widget
 	groups = []Group{}
 	rows, err := tx.Query(`SELECT ` + groupCols + ` FROM groups ORDER BY sort, id`)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	for rows.Next() {
 		g, err := scanGroup(rows.Scan)
 		if err != nil {
 			rows.Close()
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
 		groups = append(groups, g)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	rows.Close()
 
 	cards = []Card{}
 	rows, err = tx.Query(`SELECT ` + cardCols + ` FROM cards ORDER BY group_id, sort, id`)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	for rows.Next() {
 		c, err := scanCard(rows.Scan)
 		if err != nil {
 			rows.Close()
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
 		cards = append(cards, c)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	rows.Close()
 
 	widgets = []WidgetInstance{}
 	rows, err = tx.Query(`SELECT ` + widgetInstanceCols + ` FROM widget_instances ORDER BY sort, id`)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	for rows.Next() {
 		inst, err := scanWidgetInstance(rows)
 		if err != nil {
 			rows.Close()
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
 		widgets = append(widgets, inst)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	rows.Close()
-	return groups, cards, widgets, tx.Commit()
+
+	dates = []ImportantDate{}
+	rows, err = tx.Query(`SELECT ` + importantDateCols + ` FROM important_dates ORDER BY id`)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	for rows.Next() {
+		d, err := scanImportantDate(rows.Scan)
+		if err != nil {
+			rows.Close()
+			return nil, nil, nil, nil, err
+		}
+		// Computed fields are export-time decoration; import
+		// recomputes them and ignores the file's values.
+		d.computeNext(time.Now())
+		dates = append(dates, d)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, nil, nil, nil, err
+	}
+	rows.Close()
+	return groups, cards, widgets, dates, tx.Commit()
 }
 
 // BackupResult reports what an import actually wrote.
@@ -103,6 +135,7 @@ type BackupResult struct {
 	Groups            int
 	Cards             int
 	Widgets           int
+	ImportantDates    int
 	SkippedDuplicates int
 }
 
@@ -127,12 +160,17 @@ func backupCardKey(groupName string, c Card) string {
 // imported groups reuse a same-name existing group and cards that
 // duplicate an existing (or earlier-in-file) card — same group name +
 // container/URL — are skipped and counted instead of piling up on
-// every re-import. Settings are upserted in both modes. Card.GroupID
-// must reference an exported group id; anything else aborts the
-// whole import.
+// every re-import. Important dates follow the same idea (dedupe by
+// title+kind+rule); a nil ImportantDates (old backup) leaves the
+// existing entries untouched in both modes. Settings are upserted in
+// both modes. Card.GroupID must reference an exported group id;
+// anything else aborts the whole import.
 func (s *Store) ApplyBackup(data BackupData, replace bool) (BackupResult, error) {
 	var result BackupResult
 	if err := s.EnsureWidgetTables(); err != nil {
+		return result, err
+	}
+	if err := s.EnsureImportantDateTables(); err != nil {
 		return result, err
 	}
 	tx, err := s.db.Begin()
@@ -148,11 +186,17 @@ func (s *Store) ApplyBackup(data BackupData, replace bool) (BackupResult, error)
 	if replace {
 		// Cards cascade with groups, but delete explicitly so the
 		// intent survives any future FK change.
-		for _, stmt := range []string{
+		stmts := []string{
 			`DELETE FROM cards`,
 			`DELETE FROM groups`,
 			`DELETE FROM widget_instances`,
-		} {
+		}
+		if data.ImportantDates != nil {
+			// Only a backup that carries the field may wipe the
+			// existing entries; old backups leave them alone.
+			stmts = append(stmts, `DELETE FROM important_dates`)
+		}
+		for _, stmt := range stmts {
 			if _, err := tx.Exec(stmt); err != nil {
 				return result, err
 			}
@@ -295,6 +339,66 @@ func (s *Store) ApplyBackup(data BackupData, replace bool) (BackupResult, error)
 			return result, err
 		}
 		result.Widgets++
+	}
+
+	if data.ImportantDates != nil {
+		// Merge dedupe identity: title + kind + rule (same rule in
+		// replace mode for duplicates inside the file itself).
+		seen := map[string]bool{}
+		if !replace {
+			rows, err := tx.Query(`SELECT ` + importantDateCols + ` FROM important_dates`)
+			if err != nil {
+				return result, err
+			}
+			for rows.Next() {
+				d, err := scanImportantDate(rows.Scan)
+				if err != nil {
+					rows.Close()
+					return result, err
+				}
+				if in, verr := ValidateImportantDateInput(d.input()); verr == nil {
+					seen[importantDateRuleKey(in)] = true
+				}
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return result, err
+			}
+			rows.Close()
+		}
+		now := time.Now().UTC().Format(time.RFC3339)
+		for _, d := range data.ImportantDates {
+			in, err := ValidateImportantDateInput(d.input())
+			if err != nil {
+				return result, err
+			}
+			key := importantDateRuleKey(in)
+			if seen[key] {
+				result.SkippedDuplicates++
+				continue
+			}
+			seen[key] = true
+			createdAt, updatedAt := d.CreatedAt, d.UpdatedAt
+			if createdAt == "" {
+				createdAt = now
+			}
+			if updatedAt == "" {
+				updatedAt = createdAt
+			}
+			if _, err := tx.Exec(`INSERT INTO important_dates
+				(title, who, type, kind, recurrence, year, month, day,
+				 lunar_month, lunar_day, lunar_leap, weekday, nth, jieqi_name,
+				 note, tip, remind_days_before, created_at, updated_at)
+				VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				in.Title, in.Who, in.Type, in.Kind, in.Recurrence,
+				nullInt(in.Year), nullInt(in.Month), nullInt(in.Day),
+				nullInt(in.LunarMonth), nullInt(in.LunarDay), boolInt(in.LunarLeap),
+				nullInt(in.Weekday), nullInt(in.Nth), in.JieqiName,
+				in.Note, in.Tip, in.RemindDaysBefore, createdAt, updatedAt); err != nil {
+				return result, err
+			}
+			result.ImportantDates++
+		}
 	}
 
 	for key, value := range data.Settings {

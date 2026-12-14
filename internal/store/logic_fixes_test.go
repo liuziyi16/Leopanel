@@ -241,7 +241,7 @@ func TestBackupMergeDedupe(t *testing.T) {
 	if res.Cards != 0 || res.Groups != 0 || res.SkippedDuplicates != 3 {
 		t.Fatalf("re-import = %+v, want all skipped", res)
 	}
-	groups, cards, _, err := st.BackupSnapshot()
+	groups, cards, _, _, err := st.BackupSnapshot()
 	if err != nil {
 		t.Fatal(err)
 	}

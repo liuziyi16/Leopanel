@@ -51,7 +51,248 @@ export function notifyUnauthorized() {
   unauthorizedHandler?.()
 }
 
-export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+/* ---------- 首屏快照（stale-while-revalidate） ----------
+ * groups/cards/settings/widgets 的 GET 响应存一份 localStorage 快照：
+ * 1) 页面组件可用 peekSnapshot() 同步首绘，再等网络响应覆盖（SWR）；
+ * 2) 模块加载时若有快照（说明此前登录过），立即并行预取这几个接口，
+ *    与 auth/status 的串行门闩重叠，HomeView 挂载后直接 join 在途请求，
+ *    不再等「auth → settings/groups/cards」逐级往返。
+ * 正确性：快照只作首绘/预取提示，网络响应永远覆盖；mutation 成功后
+ * 同步更新或失效对应快照（见 applyMutationToSnapshots）；登出/401 清空；
+ * 预取在途期间发生 mutation 时，旧响应不回写快照（generation 守卫）。
+ * 快照不含凭据：settings 接口从不回显 Key（只有 has* 标记）。 */
+export const SNAPSHOT_PATHS = [
+  '/api/groups',
+  '/api/cards',
+  '/api/settings',
+  '/api/widgets/instances',
+  '/api/widgets/catalog',
+] as const
+export type SnapshotPath = (typeof SNAPSHOT_PATHS)[number]
+
+const SNAPSHOT_PREFIX = 'leopanel-swr-v1:'
+const SNAPSHOT_MAX_AGE_MS = 7 * 24 * 3600 * 1000
+const SNAPSHOT_MAX_BYTES = 512 * 1024
+
+interface SnapshotEntry {
+  t: number
+  data: unknown
+}
+
+function isSnapshotPath(path: string): path is SnapshotPath {
+  return (SNAPSHOT_PATHS as readonly string[]).includes(path)
+}
+
+function readSnapshot(path: SnapshotPath): SnapshotEntry | null {
+  try {
+    const raw = localStorage.getItem(SNAPSHOT_PREFIX + path)
+    if (!raw) return null
+    const entry = JSON.parse(raw) as SnapshotEntry
+    if (!entry || typeof entry.t !== 'number' || !('data' in entry)) return null
+    if (Date.now() - entry.t > SNAPSHOT_MAX_AGE_MS) return null
+    return entry
+  } catch {
+    return null
+  }
+}
+
+function writeSnapshot(path: SnapshotPath, data: unknown) {
+  try {
+    const raw = JSON.stringify({ t: Date.now(), data } satisfies SnapshotEntry)
+    if (raw.length > SNAPSHOT_MAX_BYTES) return
+    localStorage.setItem(SNAPSHOT_PREFIX + path, raw)
+  } catch {
+    // 配额满/隐私模式：快照只是加速，失败静默
+  }
+}
+
+function removeSnapshot(path: SnapshotPath) {
+  try {
+    localStorage.removeItem(SNAPSHOT_PREFIX + path)
+  } catch {
+    /* ignore */
+  }
+}
+
+/** 同步读快照供首绘；无快照或过期返回 null。调用方仍须发请求覆盖。 */
+export function peekSnapshot<T>(path: SnapshotPath): T | null {
+  const entry = readSnapshot(path)
+  return entry ? (entry.data as T) : null
+}
+
+export function clearSnapshots() {
+  for (const path of SNAPSHOT_PATHS) removeSnapshot(path)
+}
+
+/** 每路径 generation：mutation 时递增，作废在途 GET 的快照回写与 join */
+const snapshotGen = new Map<SnapshotPath, number>()
+const inflightGets = new Map<SnapshotPath, Promise<unknown>>()
+
+function bumpGen(path: SnapshotPath) {
+  snapshotGen.set(path, (snapshotGen.get(path) ?? 0) + 1)
+  inflightGets.delete(path)
+}
+
+type Row = { id?: unknown; sort?: unknown; groupId?: unknown }
+
+function upsertRow(path: SnapshotPath, row: unknown) {
+  const entry = readSnapshot(path)
+  if (!entry || !Array.isArray(entry.data)) return
+  const r = row as Row
+  if (!r || typeof r !== 'object' || r.id === undefined) {
+    removeSnapshot(path)
+    return
+  }
+  const list = [...(entry.data as Row[])]
+  const idx = list.findIndex((x) => x.id === r.id)
+  if (idx >= 0) list[idx] = { ...list[idx], ...(row as object) }
+  else list.push(row as Row)
+  writeSnapshot(path, list)
+}
+
+function removeRow(path: SnapshotPath, id: number) {
+  const entry = readSnapshot(path)
+  if (!entry || !Array.isArray(entry.data)) return
+  writeSnapshot(
+    path,
+    (entry.data as Row[]).filter((x) => x.id !== id),
+  )
+}
+
+/** 按 ids 顺序重排并回写 sort 字段（首绘排序与服务端一致） */
+function reorderRows(path: SnapshotPath, ids: number[]) {
+  const entry = readSnapshot(path)
+  if (!entry || !Array.isArray(entry.data)) return
+  const order = new Map(ids.map((id, i) => [id, i]))
+  const list = (entry.data as Row[]).map((x) =>
+    typeof x.id === 'number' && order.has(x.id)
+      ? { ...x, sort: order.get(x.id) }
+      : x,
+  )
+  writeSnapshot(path, list)
+}
+
+function parseBody(init?: RequestInit): Record<string, unknown> | null {
+  if (!init?.body || typeof init.body !== 'string') return null
+  try {
+    const v = JSON.parse(init.body) as unknown
+    return v && typeof v === 'object' ? (v as Record<string, unknown>) : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * mutation 成功后同步快照：能精确应用的（增/改/删/排序/settings 整体）
+ * 直接更新，其余相关变更失效对应快照，下次 GET 重新填充。
+ */
+function applyMutationToSnapshots(
+  method: string,
+  path: string,
+  init: RequestInit | undefined,
+  data: unknown,
+) {
+  const pathname = path.split('?')[0]
+  if (pathname === '/api/auth/logout') {
+    clearSnapshots()
+    for (const p of SNAPSHOT_PATHS) bumpGen(p)
+    return
+  }
+  const touch = (p: SnapshotPath, fn: () => void) => {
+    bumpGen(p)
+    fn()
+  }
+  const invalidate = (p: SnapshotPath) => touch(p, () => removeSnapshot(p))
+
+  if (pathname === '/api/settings' && method === 'PUT') {
+    touch('/api/settings', () => writeSnapshot('/api/settings', data))
+    return
+  }
+  // 批量导入/向导建卡/自动绑定：影响面大，直接失效
+  if (
+    pathname === '/api/backup/import' ||
+    pathname === '/api/bookmarks/import' ||
+    pathname === '/api/docker/wizard/create' ||
+    pathname === '/api/docker/autobind'
+  ) {
+    invalidate('/api/cards')
+    if (pathname === '/api/backup/import') {
+      invalidate('/api/groups')
+      invalidate('/api/widgets/instances')
+    }
+    return
+  }
+  const collections: [string, SnapshotPath][] = [
+    ['/api/groups', '/api/groups'],
+    ['/api/cards', '/api/cards'],
+    ['/api/widgets/instances', '/api/widgets/instances'],
+  ]
+  for (const [prefix, snap] of collections) {
+    if (pathname !== prefix && !pathname.startsWith(prefix + '/')) continue
+    const rest = pathname.slice(prefix.length)
+    if (rest === '/reorder') {
+      const ids = parseBody(init)?.ids
+      if (Array.isArray(ids)) {
+        touch(snap, () => reorderRows(snap, ids as number[]))
+      } else invalidate(snap)
+    } else if (method === 'DELETE' && /^\/\d+$/.test(rest)) {
+      touch(snap, () => removeRow(snap, Number(rest.slice(1))))
+    } else if (
+      (method === 'POST' && (rest === '' || /^\/\d+\/duplicate$/.test(rest))) ||
+      (method === 'PUT' && /^\/\d+$/.test(rest))
+    ) {
+      touch(snap, () => upsertRow(snap, data))
+    } else {
+      invalidate(snap)
+    }
+    return
+  }
+}
+
+interface RequestOpts {
+  /** 预取请求：401 时不跳登录页（auth/status 会给出正式结论） */
+  suppressUnauthorized?: boolean
+}
+
+export function request<T>(
+  path: string,
+  init?: RequestInit,
+  opts?: RequestOpts,
+): Promise<T> {
+  const method = (init?.method ?? 'GET').toUpperCase()
+  const pathname = path.split('?')[0]
+  // 同一快照接口的并发 GET 只发一次（预取与组件挂载 join 同一在途请求）
+  if (method === 'GET' && isSnapshotPath(pathname)) {
+    const existing = inflightGets.get(pathname)
+    if (existing) return existing as Promise<T>
+    const gen = snapshotGen.get(pathname) ?? 0
+    const promise = doRequest<T>(path, init, opts).then((data) => {
+      // 在途期间有 mutation 时不回写，避免旧数据覆盖新快照
+      if ((snapshotGen.get(pathname) ?? 0) === gen) {
+        writeSnapshot(pathname, data)
+      }
+      return data
+    })
+    inflightGets.set(pathname, promise as Promise<unknown>)
+    const done = () => {
+      if (inflightGets.get(pathname) === (promise as Promise<unknown>)) {
+        inflightGets.delete(pathname)
+      }
+    }
+    promise.then(done, done)
+    return promise
+  }
+  return doRequest<T>(path, init, opts).then((data) => {
+    if (method !== 'GET') applyMutationToSnapshots(method, path, init, data)
+    return data
+  })
+}
+
+async function doRequest<T>(
+  path: string,
+  init?: RequestInit,
+  opts?: RequestOpts,
+): Promise<T> {
   let res: Response
   try {
     res = await fetch(path, {
@@ -77,7 +318,9 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!res.ok) {
     if (res.status === 401 && !path.startsWith('/api/auth/')) {
-      notifyUnauthorized()
+      // 会话已失效：快照不再可信，清空避免下次首绘闪旧数据
+      clearSnapshots()
+      if (!opts?.suppressUnauthorized) notifyUnauthorized()
     }
     const msg =
       data && typeof data === 'object' && 'error' in data
@@ -87,6 +330,25 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   return data as T
 }
+
+/**
+ * 首屏预取：有快照（此前登录过）才发，避免登录页无谓 401。
+ * 与 auth/status 并行，组件挂载后 join 在途请求；失败静默，
+ * 正式请求会再走一遍并给出错误。
+ */
+export function prefetchHomeData() {
+  if (typeof window === 'undefined') return
+  if (!SNAPSHOT_PATHS.some((p) => readSnapshot(p))) return
+  for (const path of SNAPSHOT_PATHS) {
+    void request(path, undefined, { suppressUnauthorized: true }).catch(
+      () => {},
+    )
+  }
+}
+
+// 模块加载即预取：api.ts 被 App 引用，早于 onMounted 的 auth/status，
+// 两者并行而非串行。无快照（首次/已登出）时不发任何请求。
+prefetchHomeData()
 
 function post<T>(path: string, body?: unknown): Promise<T> {
   return request<T>(path, {

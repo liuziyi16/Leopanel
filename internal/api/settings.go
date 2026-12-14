@@ -316,8 +316,8 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 type settingsRequest struct {
 	WeatherCity     *string `json:"weatherCity"`
 	WeatherProvider *string `json:"weatherProvider"`
-	GaodeKey        string `json:"gaodeKey"`
-	QweatherKey     string `json:"qweatherKey"`
+	GaodeKey        string  `json:"gaodeKey"`
+	QweatherKey     string  `json:"qweatherKey"`
 	QweatherHost    *string `json:"qweatherHost"`
 	Theme           *string `json:"theme"`
 	LanCidrs        *string `json:"lanCidrs"`

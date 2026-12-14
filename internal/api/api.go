@@ -173,9 +173,13 @@ func (s *Server) Handler() http.Handler {
 	s.registerServiceRoutes(mux)
 	s.registerTodoRoutes(mux)
 	s.registerWidgetRoutes(mux)
+	s.registerImportantDateRoutes(mux)
 
 	mux.Handle("/", webui.Handler())
-	return securityHeaders(csrfProtect(mux))
+	// gzip outside, ETag/no-store inside: the validator is computed
+	// over the identity body and sent weak, so it stays valid for
+	// the gzipped variant too. See httpcache.go.
+	return securityHeaders(csrfProtect(gzipResponses(apiCacheHeaders(mux))))
 }
 
 // --- helpers ---
