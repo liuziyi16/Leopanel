@@ -23,6 +23,7 @@ import { errorText, toast } from '../composables/useToast'
 import type {
   Card,
   CardHealth,
+  CardUsage,
   CardIconStyle,
   CardInput,
   AutobindMatch,
@@ -39,6 +40,8 @@ import DockerWizardModal from './DockerWizardModal.vue'
 import CardEditor from './CardEditor.vue'
 import CardWindowModal from './CardWindowModal.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
+import FrequentBar, { type FrequentItem } from './FrequentBar.vue'
+import GroupDirectory from './GroupDirectory.vue'
 import GroupSection from './GroupSection.vue'
 import ImportantDatesModal from './ImportantDatesModal.vue'
 import IconPicker from './IconPicker.vue'
@@ -202,6 +205,65 @@ function pickSearchResult(result: SearchResult) {
   openCard(result.card)
 }
 
+/* ---------- 最近常用（点击统计，服务端持久化） ----------
+ * 打开卡片时 fire-and-forget 记录（openCardUrl/openCardInWindow 是
+ * 所有打开路径的汇合点：卡片点击、右键地址、搜索下拉、Ctrl+K）。
+ * 本地乐观更新，常用条即时出现/重排；失败静默，下次加载以服务端为准。 */
+const cardUsage = ref<CardUsage[]>([])
+async function fetchCardUsage() {
+  try {
+    cardUsage.value = await api.cardUsage()
+  } catch {
+    // 拉不到就不显示常用条，不打扰首页
+  }
+}
+onMounted(fetchCardUsage)
+const frequentItems = computed<FrequentItem[]>(() => {
+  const byId = new Map(cards.value.map((c) => [c.id, c]))
+  const items: FrequentItem[] = []
+  for (const u of cardUsage.value) {
+    const card = byId.get(u.cardId)
+    if (card) items.push({ card, clickCount: u.clickCount })
+    if (items.length >= 12) break
+  }
+  return items
+})
+function recordCardClick(card: Card) {
+  const now = new Date().toISOString()
+  const existing = cardUsage.value.find((u) => u.cardId === card.id)
+  if (existing) {
+    existing.clickCount += 1
+    existing.lastUsedAt = now
+  } else {
+    cardUsage.value.push({ cardId: card.id, clickCount: 1, lastUsedAt: now })
+  }
+  cardUsage.value = [...cardUsage.value].sort(
+    (a, b) => b.clickCount - a.clickCount || b.lastUsedAt.localeCompare(a.lastUsedAt),
+  )
+  void api.recordCardClick(card.id).catch(() => {})
+}
+async function removeFrequent(card: Card) {
+  cardUsage.value = cardUsage.value.filter((u) => u.cardId !== card.id)
+  try {
+    await api.removeCardUsage(card.id)
+    toast.success(`已把「${card.name}」移出常用`)
+  } catch (e) {
+    toast.error(`移出失败：${errorText(e)}`)
+    void fetchCardUsage()
+  }
+}
+const frequentResetOpen = ref(false)
+async function resetFrequent() {
+  try {
+    await api.resetCardUsage()
+    cardUsage.value = []
+    frequentResetOpen.value = false
+    toast.success('点击统计已清空')
+  } catch (e) {
+    toast.error(`清空失败：${errorText(e)}`)
+  }
+}
+
 function cardUrl(card: Card): string {
   const primary = networkMode.value === 'lan' ? card.lanUrl : card.wanUrl
   const fallback = networkMode.value === 'lan' ? card.wanUrl : card.lanUrl
@@ -247,6 +309,7 @@ function openCardUrl(card: Card, target: 'default' | 'lan' | 'wan' | 'custom') {
     toast.info(`「${card.name}」还没有填地址，开启编辑模式补一下`)
     return
   }
+  recordCardClick(card)
   openUrlByMode(card.name, url, resolveOpenMode(card))
 }
 
@@ -257,6 +320,7 @@ function openCardInWindow(card: Card) {
     toast.info(`「${card.name}」还没有填地址，开启编辑模式补一下`)
     return
   }
+  recordCardClick(card)
   cardWindow.value = { name: card.name, url }
 }
 
@@ -516,6 +580,34 @@ function gotoWidgets() {
     .getElementById('leo-widgets')
     ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
+
+/* ---------- 分组目录当前项（滚动侦测） ----------
+ * 取「顶部已越过顶栏下方参考线」的最后一个分组为当前项；
+ * rAF 节流的 scroll 监听即可，不必上 IntersectionObserver。 */
+const activeGroupId = ref<number | null>(null)
+let spyRaf = 0
+function updateActiveGroup() {
+  spyRaf = 0
+  const line = window.innerWidth <= 720 ? 150 : 110
+  let current: number | null = null
+  for (const group of visibleGroups.value) {
+    const el = document.getElementById(`leo-group-${group.id}`)
+    if (el && el.getBoundingClientRect().top <= line) current = group.id
+  }
+  activeGroupId.value = current ?? visibleGroups.value[0]?.id ?? null
+}
+function onScrollSpy() {
+  if (!spyRaf) spyRaf = requestAnimationFrame(updateActiveGroup)
+}
+onMounted(() => {
+  window.addEventListener('scroll', onScrollSpy, { passive: true })
+  updateActiveGroup()
+})
+onUnmounted(() => {
+  window.removeEventListener('scroll', onScrollSpy)
+  if (spyRaf) cancelAnimationFrame(spyRaf)
+})
+watch(visibleGroups, () => onScrollSpy())
 
 /* ---------- 键盘快捷键：/ 聚焦搜索，Esc 清空搜索（菜单/弹窗的 Esc 各自处理） ---------- */
 function isTypingTarget(e: KeyboardEvent): boolean {
@@ -907,6 +999,15 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
 
     <AlertsBar @navigate="emit('navigateConsole', $event)" />
 
+    <FrequentBar
+      v-if="frequentItems.length && !searching"
+      :items="frequentItems"
+      :edit-mode="editMode"
+      @open="openCard"
+      @remove="removeFrequent"
+      @reset="frequentResetOpen = true"
+    />
+
     <p v-if="editMode" class="edit-hint faint small">
       编辑模式：拖拽卡片排序（可跨组），拖分组标题旁的 ⠿ 排分组；触屏可用卡片/分组上的 ↑↓ 按钮排序；点击卡片编辑；分组标题旁 ☰/▦ 切换紧凑书签/普通卡片，页面底部可 Docker 一键建卡 / 导入浏览器书签。
     </p>
@@ -945,6 +1046,13 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
       <div v-if="searching && visibleGroups.length === 0" class="empty-state">
         没有匹配「{{ search }}」的卡片
       </div>
+
+      <GroupDirectory
+        v-if="visibleGroups.length >= 2 && !searching"
+        :groups="visibleGroups"
+        :active-id="activeGroupId"
+        @goto="gotoGroup"
+      />
 
       <GroupSection
         v-for="group in visibleGroups"
@@ -1168,6 +1276,15 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
     />
 
     <ConfirmDialog
+      v-if="frequentResetOpen"
+      title="清空点击统计"
+      message="将清空全部卡片的点击次数与最近使用记录，「常用」条会随之隐藏，之后重新按使用习惯积累。卡片本身不受影响。"
+      confirm-text="清空"
+      @confirm="resetFrequent"
+      @cancel="frequentResetOpen = false"
+    />
+
+    <ConfirmDialog
       v-if="autobindConfirmOpen"
       title="一键绑定同名容器"
       :message="`将把 ${autobindMatches.length} 张卡片绑定到同名容器（${autobindMatches.map((m) => m.cardName).join('、')}），绑定后卡片显示 CPU/内存占用与运行状态点，不再显示健康点。地址、图标等其他设置不变，可随时在卡片编辑器里解除绑定。`"
@@ -1258,6 +1375,10 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
 .edit-hint {
   margin: 10px 2px 0;
 }
+/* 目录跳转/启动器跳转时分组标题不被吸顶顶栏遮住 */
+.home :deep(.group-section) {
+  scroll-margin-top: 72px;
+}
 .widget-slot {
   /* MVP+ 服务集成四格卡 / 二期小组件区预留位 */
   display: none;
@@ -1317,6 +1438,10 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
   /* 触屏无键盘，快捷键提示只占行高 */
   .shortcut-hint {
     display: none;
+  }
+  /* 手机顶栏两行更高，跳转偏移相应加大 */
+  .home :deep(.group-section) {
+    scroll-margin-top: 124px;
   }
   /* 移动端 2 单元列：1x1/1x2 两张一行（含容器卡），2x2 占满整行（NavCard 内 span） */
   .card-grid {

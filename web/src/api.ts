@@ -15,6 +15,7 @@ import type {
   CreatedToken,
   Card,
   CardHealth,
+  CardUsage,
   CardIcon,
   CardInput,
   Cert,
@@ -222,6 +223,8 @@ function applyMutationToSnapshots(
     }
     return
   }
+  // 点击统计与卡片本体无关：不失效 cards 快照（每次点卡都失效会让首绘反复重拉）
+  if (/^\/api\/cards\/(\d+\/click|\d+\/usage|usage)$/.test(pathname)) return
   const collections: [string, SnapshotPath][] = [
     ['/api/groups', '/api/groups'],
     ['/api/cards', '/api/cards'],
@@ -404,6 +407,13 @@ export const api = {
   updateCard: (id: number, input: CardInput) => put<Card>(`/api/cards/${id}`, input),
   deleteCard: (id: number) => del<{ ok: boolean }>(`/api/cards/${id}`),
   duplicateCard: (id: number) => post<Card>(`/api/cards/${id}/duplicate`),
+  /** 最近常用统计（已排序）；记录点击 fire-and-forget，keepalive 保证
+   *  「当前页打开」跳转时请求也能发出 */
+  cardUsage: () => request<CardUsage[]>('/api/cards/usage'),
+  recordCardClick: (id: number) =>
+    request<CardUsage>(`/api/cards/${id}/click`, { method: 'POST', keepalive: true }),
+  resetCardUsage: () => del<{ ok: boolean }>('/api/cards/usage'),
+  removeCardUsage: (id: number) => del<{ ok: boolean }>(`/api/cards/${id}/usage`),
   /** 非容器卡片健康状态批量结果（后端缓存约 60s） */
   cardsHealth: () =>
     request<{ enabled: boolean; items: CardHealth[] }>('/api/cards/health'),

@@ -261,7 +261,10 @@ function onSearchKeydown(e: KeyboardEvent) {
           </div>
         </div>
 
-        <div class="home-actions">
+      </template>
+
+      <div class="topbar-right">
+        <div v-if="props.view === 'home'" class="home-actions">
           <div class="network-group">
             <div class="segmented network-segmented" role="group" aria-label="网络模式">
               <button
@@ -316,9 +319,8 @@ function onSearchKeydown(e: KeyboardEvent) {
             </button>
           </div>
         </div>
-      </template>
 
-      <nav class="main-nav" aria-label="主导航">
+        <nav class="main-nav" aria-label="主导航">
         <button
           v-for="item in navItems"
           :key="item.value"
@@ -331,7 +333,8 @@ function onSearchKeydown(e: KeyboardEvent) {
         >
           <span class="expand-label" :class="item.label.length >= 3 ? 'lbl-3' : 'lbl-2'">{{ item.label }}</span>
         </button>
-      </nav>
+        </nav>
+      </div>
     </div>
   </header>
 </template>
@@ -455,8 +458,10 @@ function onSearchKeydown(e: KeyboardEvent) {
 .search-box {
   flex: 0 1 340px;
   min-width: 190px;
-  /* 按钮区展开全称时搜索栏同步收缩让位（见下方动态展开） */
-  transition: flex-basis 0.28s ease;
+  /* 按钮区展开全称时搜索栏同步收缩让位（见下方动态展开）；
+     150ms 延迟只作用于收起方向（展开规则里清零），指针短暂
+     滑出边缘再回来不闪（B-lite 收起迟滞） */
+  transition: flex-basis 0.28s ease 0.15s, min-width 0.28s ease 0.15s;
   position: relative;
   display: flex;
   align-items: center;
@@ -474,7 +479,7 @@ function onSearchKeydown(e: KeyboardEvent) {
   font-size: 12.5px;
   padding: 0 6px;
   margin-right: 6px;
-  transition: width 0.28s ease;
+  transition: width 0.28s ease 0.15s;
 }
 .search-input-wrap {
   position: relative;
@@ -596,6 +601,23 @@ function onSearchKeydown(e: KeyboardEvent) {
   padding: 10px;
 }
 
+/* ---------- 右侧统一悬停区：内/外/快/编 + 页签 ----------
+   桌面 flex:1 与品牌块等宽弹性（三大块均布、搜索居中不变）；
+   home-actions 与页签之间的 12px 间隙成为容器内部，鼠标停在
+   「编/首」之间也算悬停——此前两区不相连，展开时按钮左移、
+   鼠标落入间隙触发收起、按钮移回再展开，来回闪动。
+   手机端 display:contents（见 ≤720px），两行 Grid 区域不变。 */
+.topbar-right {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.topbar-right .main-nav {
+  margin-left: auto;
+}
+
 /* ---------- 内/外（自）+ 快/编 ---------- */
 .home-actions {
   /* 与品牌块等宽弹性、内容靠右：内/外/自/快/编 与页签同在右侧成簇，
@@ -657,9 +679,9 @@ function onSearchKeydown(e: KeyboardEvent) {
 
 /* ---------- 动态利用顶栏空间：按钮区展开全称 ----------
    折叠时标签只露 1em（全称首字即单字：内/外/自/快/编/首/待/控/设）；
-   鼠标进入按钮区（内/外/快/编 + 页签）或键盘聚焦其中时，标签宽度
+   鼠标进入右侧统一悬停区（.topbar-right，含内/外/快/编、页签及两者间隙）或键盘聚焦其中时，标签宽度
    平滑展开到全称，搜索栏 flex-basis 同步收缩让位，品牌不动；
-   鼠标离开即收回。仅桌面（hover 设备且 >720px），触屏/手机保持单字。
+   鼠标离开后延迟 150ms 收回（迟滞防边缘闪动）。仅桌面（hover 设备且 >720px），触屏/手机保持单字。
    展开后全称已可见，按钮区 tooltip 关闭防重复（aria-label 保留）。 */
 .expand-label {
   display: inline-block;
@@ -668,47 +690,61 @@ function onSearchKeydown(e: KeyboardEvent) {
   white-space: nowrap;
   text-align: left;
   vertical-align: middle;
-  transition: width 0.28s ease;
+  /* 收起延迟 150ms（展开时清零，见下方），与搜索栏同步迟滞 */
+  transition: width 0.28s ease 0.15s;
 }
 @media (hover: hover) and (min-width: 721px) {
-  .topbar-inner:has(.home-actions:hover, .home-actions:focus-within, .main-nav:hover, .main-nav:focus-within)
+  .topbar-inner:has(.topbar-right:hover, .topbar-right:focus-within)
     .expand-label.lbl-2 {
     width: 2em;
   }
-  .topbar-inner:has(.home-actions:hover, .home-actions:focus-within, .main-nav:hover, .main-nav:focus-within)
+  .topbar-inner:has(.topbar-right:hover, .topbar-right:focus-within)
     .expand-label.lbl-3 {
     width: 3em;
   }
-  .topbar-inner:has(.home-actions:hover, .home-actions:focus-within, .main-nav:hover, .main-nav:focus-within)
+  .topbar-inner:has(.topbar-right:hover, .topbar-right:focus-within)
     .expand-label.lbl-4 {
     width: 4em;
   }
-  .topbar-inner:has(.home-actions:hover, .home-actions:focus-within, .main-nav:hover, .main-nav:focus-within)
+  .topbar-inner:has(.topbar-right:hover, .topbar-right:focus-within)
     .search-box {
     flex-basis: 200px;
     min-width: 150px;
   }
-  .topbar-inner:has(.home-actions:hover, .home-actions:focus-within, .main-nav:hover, .main-nav:focus-within)
+  .topbar-inner:has(.topbar-right:hover, .topbar-right:focus-within)
     :is(.home-actions, .main-nav)
     .tip::after {
     display: none;
+  }
+  /* 展开立即生效：清掉基础规则的 150ms 收起迟滞 */
+  .topbar-inner:has(.topbar-right:hover, .topbar-right:focus-within)
+    :is(.expand-label, .search-box, .search-engine) {
+    transition-delay: 0s;
   }
 }
 /* 中宽桌面：品牌名已先隐藏（≤1080px），展开时再压搜索下限与按钮内边距，
    保证 721px 起展开也不溢出、不挤掉控件 */
 @media (hover: hover) and (min-width: 721px) and (max-width: 920px) {
-  .topbar-inner:has(.home-actions:hover, .home-actions:focus-within, .main-nav:hover, .main-nav:focus-within)
+  :is(.topbar-single-btn, .main-nav button) {
+    transition:
+      background 0.15s ease,
+      color 0.15s ease,
+      padding-left 0.28s ease 0.15s,
+      padding-right 0.28s ease 0.15s;
+  }
+  .topbar-inner:has(.topbar-right:hover, .topbar-right:focus-within)
     .search-box {
     flex-basis: 150px;
     min-width: 110px;
   }
-  .topbar-inner:has(.home-actions:hover, .home-actions:focus-within, .main-nav:hover, .main-nav:focus-within)
+  .topbar-inner:has(.topbar-right:hover, .topbar-right:focus-within)
     :is(.topbar-single-btn, .main-nav button) {
     padding-left: 6px;
     padding-right: 6px;
+    transition-delay: 0s, 0s, 0s, 0s;
   }
   /* 引擎选择框同步收窄，把宽度留给输入框 */
-  .topbar-inner:has(.home-actions:hover, .home-actions:focus-within, .main-nav:hover, .main-nav:focus-within)
+  .topbar-inner:has(.topbar-right:hover, .topbar-right:focus-within)
     .search-engine {
     width: 72px;
   }
@@ -747,8 +783,15 @@ function onSearchKeydown(e: KeyboardEvent) {
     min-height: 44px;
     justify-content: center;
   }
+  /* 统一悬停容器在手机端拆开：home-actions 与页签仍按原
+     Grid 区域入格（quick/network/nav），两行布局零变化；
+     触屏无悬停，展开/迟滞规则本就只在 hover 设备生效 */
+  .topbar-right,
   .home-actions {
     display: contents;
+  }
+  .topbar-right .main-nav {
+    margin-left: 0;
   }
   .quick-group {
     grid-area: quick;

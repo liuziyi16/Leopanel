@@ -567,3 +567,81 @@ func (s *Store) BindCardsToContainers(bindings map[int64]string) ([]Card, error)
 	}
 	return out, nil
 }
+
+// --- card usage (最近常用置顶条) ---
+//
+// Usage lives in its own table, not on cards: it is local behavioral
+// data, so it stays out of the Card JSON, backup export/import and MCP
+// payloads. Rows cascade-delete with their card/group.
+
+type CardUsage struct {
+	CardID     int64  `json:"cardId"`
+	ClickCount int    `json:"clickCount"`
+	LastUsedAt string `json:"lastUsedAt"`
+}
+
+// RecordCardClick increments the card's click count and stamps
+// last_used_at. ErrNotFound when the card does not exist (the INSERT
+// ... SELECT matches no row), so stale ids cannot create orphans.
+func (s *Store) RecordCardClick(cardID int64, now string) (CardUsage, error) {
+	res, err := s.db.Exec(`INSERT INTO card_usage(card_id, click_count, last_used_at)
+		SELECT id, 1, ? FROM cards WHERE id=?
+		ON CONFLICT(card_id) DO UPDATE SET
+			click_count = click_count + 1,
+			last_used_at = excluded.last_used_at`, now, cardID)
+	if err != nil {
+		return CardUsage{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return CardUsage{}, ErrNotFound
+	}
+	var u CardUsage
+	err = s.db.QueryRow(`SELECT card_id, click_count, last_used_at
+		FROM card_usage WHERE card_id=?`, cardID).
+		Scan(&u.CardID, &u.ClickCount, &u.LastUsedAt)
+	return u, err
+}
+
+// ListCardUsage returns usage rows ranked for the frequent bar:
+// most-clicked first, ties broken by most recent use. limit <= 0
+// means no limit. Only cards that still exist appear (FK cascade
+// already guarantees this; the JOIN is belt-and-braces for databases
+// where foreign_keys was off when a card was deleted).
+func (s *Store) ListCardUsage(limit int) ([]CardUsage, error) {
+	q := `SELECT u.card_id, u.click_count, u.last_used_at
+		FROM card_usage u JOIN cards c ON c.id = u.card_id
+		WHERE u.click_count > 0
+		ORDER BY u.click_count DESC, u.last_used_at DESC, u.card_id`
+	args := []any{}
+	if limit > 0 {
+		q += ` LIMIT ?`
+		args = append(args, limit)
+	}
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []CardUsage{}
+	for rows.Next() {
+		var u CardUsage
+		if err := rows.Scan(&u.CardID, &u.ClickCount, &u.LastUsedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// ResetCardUsage clears all click statistics (frequent bar empties).
+func (s *Store) ResetCardUsage() error {
+	_, err := s.db.Exec(`DELETE FROM card_usage`)
+	return err
+}
+
+// RemoveCardUsage drops one card's statistics (edit-mode × on a
+// frequent chip) without touching the card itself.
+func (s *Store) RemoveCardUsage(cardID int64) error {
+	_, err := s.db.Exec(`DELETE FROM card_usage WHERE card_id=?`, cardID)
+	return err
+}

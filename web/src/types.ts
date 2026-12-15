@@ -67,6 +67,13 @@ export interface Card {
   healthCheckOff: boolean
 }
 
+/** 卡片点击统计（GET /api/cards/usage，已按常用度排序） */
+export interface CardUsage {
+  cardId: number
+  clickCount: number
+  lastUsedAt: string
+}
+
 export interface CardInput {
   groupId: number
   name: string

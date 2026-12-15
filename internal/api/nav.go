@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/liuziyi16/leopanel/internal/store"
 )
@@ -441,4 +442,57 @@ func (s *Server) handleDuplicateCard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, created)
+}
+
+// --- card usage （最近常用） ---
+
+// handleRecordCardClick: POST /api/cards/{id}/click — the panel calls
+// this fire-and-forget whenever a card is actually opened (default,
+// right-click address, in-page window, search/launcher pick all funnel
+// through HomeView's open helpers; edit-mode editor opens do not).
+func (s *Server) handleRecordCardClick(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	u, err := s.st.RecordCardClick(id, time.Now().UTC().Format(time.RFC3339))
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, u)
+}
+
+// handleListCardUsage: GET /api/cards/usage — ranked click statistics
+// for the frequent bar (most-clicked first, recent breaks ties).
+func (s *Server) handleListCardUsage(w http.ResponseWriter, r *http.Request) {
+	usage, err := s.st.ListCardUsage(48)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, usage)
+}
+
+// handleResetCardUsage: DELETE /api/cards/usage — clear all statistics.
+func (s *Server) handleResetCardUsage(w http.ResponseWriter, r *http.Request) {
+	if err := s.st.ResetCardUsage(); err != nil {
+		storeError(w, err)
+		return
+	}
+	writeOK(w)
+}
+
+// handleRemoveCardUsage: DELETE /api/cards/{id}/usage — drop one
+// card from the frequent bar (edit-mode x), card itself untouched.
+func (s *Server) handleRemoveCardUsage(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if err := s.st.RemoveCardUsage(id); err != nil {
+		storeError(w, err)
+		return
+	}
+	writeOK(w)
 }
