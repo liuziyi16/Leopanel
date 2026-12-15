@@ -92,7 +92,7 @@ func TestMediaRecommendationsDailyCacheAndTabs(t *testing.T) {
 	}
 	if md.Movies[0].Title != "热门电影" || md.Movies[0].Year != "2026" ||
 		md.Movies[0].Rating != 8.3 ||
-		md.Movies[0].PosterURL != "https://image.tmdb.org/t/p/w342/m.jpg" ||
+		md.Movies[0].PosterURL != "/api/media/poster?size=w342&path=%2Fm.jpg" ||
 		md.Movies[0].URL != "https://www.themoviedb.org/movie/101" {
 		t.Errorf("movie = %+v", md.Movies[0])
 	}

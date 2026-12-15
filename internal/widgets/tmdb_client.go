@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -15,13 +16,47 @@ import (
 // to clients (the api layer stores it encrypted and only reports
 // hasProxy + a redacted host).
 type TMDBConfig struct {
-	Key      string
-	BaseURL  string // normalized, includes the /3 path unless custom
-	ProxyURL string // "" = direct connection
+	Key          string
+	BaseURL      string // normalized, includes the /3 path unless custom
+	ImageBaseURL string // normalized poster base, includes /t/p unless custom
+	ProxyURL     string // "" = direct connection
 }
 
 // DefaultTMDBBaseURL is used when the user has not configured one.
 const DefaultTMDBBaseURL = defaultTMDBBaseURL
+
+// DefaultTMDBImageBaseURL is the poster CDN base (path /t/p included;
+// the size segment and poster path are appended by the proxy).
+const DefaultTMDBImageBaseURL = "https://image.tmdb.org/t/p"
+
+// tmdbPosterPathRe matches TMDB poster_path values exactly:
+// "/<alphanumeric_- name>.<image ext>". Anything else (traversal,
+// nested paths, query strings) is rejected so the poster proxy can
+// never be turned into an open fetch endpoint.
+var tmdbPosterPathRe = regexp.MustCompile(`^/[A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp)$`)
+
+// ValidTMDBPosterPath reports whether p is a well-formed TMDB
+// poster_path.
+func ValidTMDBPosterPath(p string) bool { return tmdbPosterPathRe.MatchString(p) }
+
+// ValidTMDBPosterSize reports whether size is a TMDB image size.
+func ValidTMDBPosterSize(size string) bool {
+	switch size {
+	case "w92", "w154", "w185", "w342", "w500", "w780", "original":
+		return true
+	}
+	return false
+}
+
+// NormalizeTMDBImageBaseURL validates a user-supplied poster base.
+// "" returns "" (caller applies the default). A bare host gets
+// https:// prepended; a missing path gets "/t/p" appended, so
+// "image.tmdb.org" and "https://image.tmdb.org/t/p" both work; a
+// custom path (self-hosted mirror/reverse proxy) is kept as-is.
+// Same admin-only trust level as NormalizeTMDBBaseURL.
+func NormalizeTMDBImageBaseURL(raw string) (string, error) {
+	return normalizeTMDBURL(raw, "/t/p", "图片地址")
+}
 
 // NormalizeTMDBBaseURL validates a user-supplied TMDB API base.
 // "" returns "" (caller applies the default). A bare host
@@ -32,12 +67,16 @@ const DefaultTMDBBaseURL = defaultTMDBBaseURL
 // (SSRF surface is the panel owner's own choice, same trust level as
 // service-integration URLs); it is never taken from card/widget data.
 func NormalizeTMDBBaseURL(raw string) (string, error) {
+	return normalizeTMDBURL(raw, "/3", "API 地址")
+}
+
+func normalizeTMDBURL(raw, defaultPath, label string) (string, error) {
 	v := strings.TrimSpace(raw)
 	if v == "" {
 		return "", nil
 	}
 	if len(v) > 2048 || strings.ContainsAny(v, " \t\r\n") {
-		return "", fmt.Errorf("TMDB API 地址格式不合法")
+		return "", fmt.Errorf("TMDB %s格式不合法", label)
 	}
 	if !strings.Contains(v, "://") {
 		v = "https://" + v
@@ -45,14 +84,14 @@ func NormalizeTMDBBaseURL(raw string) (string, error) {
 	u, err := url.Parse(v)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") ||
 		u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return "", fmt.Errorf("TMDB API 地址须为 http(s)://主机[:端口][/路径]，不含账号/查询串")
+		return "", fmt.Errorf("TMDB %s须为 http(s)://主机[:端口][/路径]，不含账号/查询串", label)
 	}
 	if err := validHostPort(u.Host); err != nil {
-		return "", fmt.Errorf("TMDB API 地址主机/端口不合法")
+		return "", fmt.Errorf("TMDB %s主机/端口不合法", label)
 	}
 	u.Path = strings.TrimSuffix(u.Path, "/")
 	if u.Path == "" {
-		u.Path = "/3"
+		u.Path = defaultPath
 	}
 	return u.String(), nil
 }

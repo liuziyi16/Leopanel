@@ -44,7 +44,6 @@ import (
 
 const (
 	defaultTMDBBaseURL = "https://api.themoviedb.org/3"
-	tmdbImageBase      = "https://image.tmdb.org/t/p/w342"
 	tmdbWebBase        = "https://www.themoviedb.org"
 )
 
@@ -158,7 +157,7 @@ func (f *mediaFetcher) fetch(ctx context.Context, deps *Deps, params map[string]
 	now := deps.now()
 	// Fingerprint covers key + base + proxy so changing any of them
 	// busts the daily cache immediately (proxy hashed, never logged).
-	sum := sha256.Sum256([]byte(cfg.Key + "|" + cfg.BaseURL + "|" + cfg.ProxyURL))
+	sum := sha256.Sum256([]byte(cfg.Key + "|" + cfg.BaseURL + "|" + cfg.ImageBaseURL + "|" + cfg.ProxyURL))
 	cacheKey := now.Format("2006-01-02") + "|" + language + "|" +
 		strconv.Itoa(limit) + "|" + hex.EncodeToString(sum[:6])
 
@@ -345,9 +344,13 @@ func tmdbDiscover(ctx context.Context, deps *Deps, cfg TMDBConfig, base, path st
 		if len(date) >= 4 {
 			year = date[:4]
 		}
+		// Posters go through the Leopanel server proxy (same TMDB
+		// proxy config), never browser-direct to image.tmdb.org:
+		// the CDN is unreachable from some networks even when the
+		// API works via api.tmdb.org/proxy.
 		poster := ""
-		if r.PosterPath != "" {
-			poster = tmdbImageBase + r.PosterPath
+		if ValidTMDBPosterPath(r.PosterPath) {
+			poster = "/api/media/poster?size=w342&path=" + url.QueryEscape(r.PosterPath)
 		}
 		items = append(items, mediaItem{
 			ID: r.ID, Title: title, Year: year,

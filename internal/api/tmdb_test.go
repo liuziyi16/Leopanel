@@ -191,3 +191,65 @@ func TestTMDBTestConnection(t *testing.T) {
 		t.Fatalf("test no key: %d %s", code, resp)
 	}
 }
+
+func TestTMDBPosterProxy(t *testing.T) {
+	_, h, cookie := newServiceTestServer(t, true)
+	var hits int
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		if r.URL.Path != "/t/p/w342/abc-123.jpg" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Write([]byte("\xff\xd8\xffposter-bytes"))
+	}))
+	defer upstream.Close()
+
+	// Point the image base at the mock CDN (path kept as-is).
+	code, resp := doServiceReq(t, h, cookie, "PUT", "/api/media/tmdb/config",
+		`{"imageBaseUrl":"`+upstream.URL+`/t/p"}`)
+	if code != 200 || !strings.Contains(resp, `"imageBaseUrl":"`+upstream.URL+`/t/p"`) {
+		t.Fatalf("put image base: %d %s", code, resp)
+	}
+	code, resp = doServiceReq(t, h, cookie, "GET",
+		"/api/media/poster?size=w342&path=%2Fabc-123.jpg", "")
+	if code != 200 || !strings.Contains(resp, "poster-bytes") {
+		t.Fatalf("poster: %d %q", code, resp)
+	}
+	// Second load is served from the in-memory cache.
+	code, _ = doServiceReq(t, h, cookie, "GET",
+		"/api/media/poster?size=w342&path=%2Fabc-123.jpg", "")
+	if code != 200 || hits != 1 {
+		t.Fatalf("cached poster: code=%d upstream hits=%d, want 200/1", code, hits)
+	}
+	// Whitelist: traversal / nested / bad size / missing path -> 400,
+	// never fetched upstream.
+	for _, bad := range []string{
+		"/api/media/poster?path=%2F..%2Fsecret.jpg",
+		"/api/media/poster?path=%2Fa%2Fb.jpg",
+		"/api/media/poster?path=abc.jpg",
+		"/api/media/poster?path=%2Fabc.jpg%3Fx%3D1",
+		"/api/media/poster?size=w9999&path=%2Fabc-123.jpg",
+		"/api/media/poster",
+	} {
+		if code, _ := doServiceReq(t, h, cookie, "GET", bad, ""); code != 400 {
+			t.Errorf("bad poster %s = %d, want 400", bad, code)
+		}
+	}
+	if hits != 1 {
+		t.Fatalf("bad requests reached upstream: hits=%d", hits)
+	}
+	// Unauthenticated is rejected.
+	req := httptest.NewRequest("GET", "/api/media/poster?path=%2Fabc-123.jpg", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code == 200 {
+		t.Errorf("unauthenticated poster = 200, want rejection")
+	}
+	// Invalid image base rejected without clobbering.
+	if code, _ := doServiceReq(t, h, cookie, "PUT", "/api/media/tmdb/config",
+		`{"imageBaseUrl":"ftp://image.tmdb.org"}`); code != 400 {
+		t.Errorf("bad image base = %d, want 400", code)
+	}
+}

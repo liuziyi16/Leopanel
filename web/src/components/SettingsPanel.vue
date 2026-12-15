@@ -715,6 +715,8 @@ interface TmdbConfigView {
   hasKey: boolean
   apiBaseUrl: string
   defaultBaseUrl: string
+  imageBaseUrl: string
+  defaultImageBaseUrl: string
   hasProxy: boolean
   proxyDisplay: string
 }
@@ -722,6 +724,8 @@ const tmdbHasKey = ref(false)
 const tmdbKeyInput = ref('')
 const tmdbApiBaseUrl = ref('')
 const tmdbDefaultBaseUrl = ref('https://api.themoviedb.org/3')
+const tmdbImageBaseUrl = ref('')
+const tmdbDefaultImageBaseUrl = ref('https://image.tmdb.org/t/p')
 const tmdbHasProxy = ref(false)
 const tmdbProxyDisplay = ref('')
 const tmdbProxyInput = ref('')
@@ -731,6 +735,8 @@ function applyTmdbConfig(r: TmdbConfigView) {
   tmdbHasKey.value = r.hasKey
   tmdbApiBaseUrl.value = r.apiBaseUrl || ''
   tmdbDefaultBaseUrl.value = r.defaultBaseUrl || tmdbDefaultBaseUrl.value
+  tmdbImageBaseUrl.value = r.imageBaseUrl || ''
+  tmdbDefaultImageBaseUrl.value = r.defaultImageBaseUrl || tmdbDefaultImageBaseUrl.value
   tmdbHasProxy.value = r.hasProxy
   tmdbProxyDisplay.value = r.proxyDisplay || ''
 }
@@ -745,6 +751,7 @@ function tmdbPayload() {
   return {
     key: tmdbKeyInput.value.trim(),
     apiBaseUrl: tmdbApiBaseUrl.value.trim(),
+    imageBaseUrl: tmdbImageBaseUrl.value.trim(),
     proxyUrl: tmdbProxyInput.value.trim(),
   }
 }
@@ -1390,6 +1397,20 @@ const themes: { value: ThemeMode; label: string }[] = [
             </span>
           </div>
           <div class="tmdb-field">
+            <label class="small muted">图片地址（留空用默认）</label>
+            <input
+              v-model="tmdbImageBaseUrl"
+              type="text"
+              autocomplete="off"
+              spellcheck="false"
+              :placeholder="tmdbDefaultImageBaseUrl"
+            />
+            <span class="faint small">
+              默认 {{ tmdbDefaultImageBaseUrl }}。海报经服务器（及上方代理）拉取；
+              图片域名连不通时可填镜像/反代地址（裸域名会自动补 /t/p）。
+            </span>
+          </div>
+          <div class="tmdb-field">
             <label class="small muted">代理服务器（可选，填了则经代理连接 TMDB）</label>
             <input
               v-model="tmdbProxyInput"
@@ -1404,7 +1425,7 @@ const themes: { value: ThemeMode; label: string }[] = [
             />
             <span class="faint small">
               支持 http / https / socks5 / socks5h，可带账号密码（加密存储、不回显）。
-              海报图片仍由浏览器直连 image.tmdb.org 加载。
+              海报由服务器经同一代理拉取后同源加载，不再浏览器直连图片域名。
             </span>
           </div>
           <div class="tmdb-row">

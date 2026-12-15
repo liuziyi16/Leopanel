@@ -180,8 +180,9 @@ type settingsView struct {
 	CalendarWeekStart string `json:"calendarWeekStart"` // monday | sunday
 	MasterKeySet      bool   `json:"masterKeySet"`
 	HasTmdbKey        bool   `json:"hasTmdbKey"`
-	TmdbApiBaseURL    string `json:"tmdbApiBaseUrl"` // "" = default api.themoviedb.org/3
-	HasTmdbProxy      bool   `json:"hasTmdbProxy"`   // proxy itself (may embed credentials) never echoed
+	TmdbApiBaseURL    string `json:"tmdbApiBaseUrl"`   // "" = default api.themoviedb.org/3
+	TmdbImageBaseURL  string `json:"tmdbImageBaseUrl"` // "" = default image.tmdb.org/t/p
+	HasTmdbProxy      bool   `json:"hasTmdbProxy"`     // proxy itself (may embed credentials) never echoed
 }
 
 func (s *Server) settingOr(key, fallback string) string {
@@ -268,6 +269,7 @@ func (s *Server) settingsViewOf() settingsView {
 	tmdbKeyEnc, _ := s.st.Setting(setTMDBKeyEnc)
 	tmdbProxyEnc, _ := s.st.Setting(setTMDBProxyEnc)
 	tmdbBase, _ := s.st.Setting(setTMDBApiBaseURL)
+	tmdbImageBase, _ := s.st.Setting(setTMDBImageBaseURL)
 	qweatherEnc, _ := s.st.Setting(setQweatherKeyEnc)
 	return settingsView{
 		WeatherCity:       s.settingOr(setWeatherCity, "北京"),
@@ -296,6 +298,7 @@ func (s *Server) settingsViewOf() settingsView {
 		MasterKeySet:      s.box != nil,
 		HasTmdbKey:        tmdbKeyEnc != "",
 		TmdbApiBaseURL:    tmdbBase,
+		TmdbImageBaseURL:  tmdbImageBase,
 		HasTmdbProxy:      tmdbProxyEnc != "",
 	}
 }

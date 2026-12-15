@@ -27,13 +27,17 @@ import (
 // credentials, only hasProxy + redacted host ever leave the server)
 // routes TMDB requests through http/https/socks5 proxies. Both are
 // admin-only settings; the fetch target is therefore owner-chosen
-// (same trust level as service-integration URLs). Poster images stay
-// on image.tmdb.org and load in the browser, not via the NAS/proxy.
+// (same trust level as service-integration URLs). Poster images are
+// proxied by the server (tmdb_poster.go) from the configurable
+// image base (tmdbImageBaseUrl, default image.tmdb.org/t/p) through
+// the same proxy — browser-direct CDN loads broke on networks where
+// only the API host/proxy path works.
 
 const (
-	setTMDBKeyEnc     = "tmdbKeyEnc"
-	setTMDBApiBaseURL = "tmdbApiBaseUrl"
-	setTMDBProxyEnc   = "tmdbProxyEnc"
+	setTMDBKeyEnc       = "tmdbKeyEnc"
+	setTMDBApiBaseURL   = "tmdbApiBaseUrl"
+	setTMDBImageBaseURL = "tmdbImageBaseUrl"
+	setTMDBProxyEnc     = "tmdbProxyEnc"
 )
 
 func (s *Server) decryptSetting(encKey, label string) (string, error) {
@@ -70,7 +74,10 @@ func (s *Server) tmdbConfig() (widgets.TMDBConfig, error) {
 		return widgets.TMDBConfig{}, err
 	}
 	base, _ := s.st.Setting(setTMDBApiBaseURL)
-	return widgets.TMDBConfig{Key: key, BaseURL: base, ProxyURL: proxy}, nil
+	imageBase, _ := s.st.Setting(setTMDBImageBaseURL)
+	return widgets.TMDBConfig{
+		Key: key, BaseURL: base, ImageBaseURL: imageBase, ProxyURL: proxy,
+	}, nil
 }
 
 func (s *Server) tmdbConfigView() map[string]any {
@@ -79,6 +86,10 @@ func (s *Server) tmdbConfigView() map[string]any {
 	base, _ := s.st.Setting(setTMDBApiBaseURL)
 	if normalized, err := widgets.NormalizeTMDBBaseURL(base); err == nil {
 		base = normalized
+	}
+	imageBase, _ := s.st.Setting(setTMDBImageBaseURL)
+	if normalized, err := widgets.NormalizeTMDBImageBaseURL(imageBase); err == nil {
+		imageBase = normalized
 	}
 	proxyDisplay := ""
 	if proxyEnc != "" {
@@ -89,11 +100,13 @@ func (s *Server) tmdbConfigView() map[string]any {
 		}
 	}
 	return map[string]any{
-		"hasKey":         keyEnc != "",
-		"apiBaseUrl":     base, // "" = default
-		"defaultBaseUrl": widgets.DefaultTMDBBaseURL,
-		"hasProxy":       proxyEnc != "",
-		"proxyDisplay":   proxyDisplay,
+		"hasKey":              keyEnc != "",
+		"apiBaseUrl":          base, // "" = default
+		"defaultBaseUrl":      widgets.DefaultTMDBBaseURL,
+		"imageBaseUrl":        imageBase, // "" = default
+		"defaultImageBaseUrl": widgets.DefaultTMDBImageBaseURL,
+		"hasProxy":            proxyEnc != "",
+		"proxyDisplay":        proxyDisplay,
 	}
 }
 
@@ -102,11 +115,12 @@ func (s *Server) handleGetTMDBConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 type tmdbConfigRequest struct {
-	Key        *string `json:"key"`
-	Clear      bool    `json:"clear"`
-	ApiBaseURL *string `json:"apiBaseUrl"`
-	ProxyURL   *string `json:"proxyUrl"`
-	ClearProxy bool    `json:"clearProxy"`
+	Key          *string `json:"key"`
+	Clear        bool    `json:"clear"`
+	ApiBaseURL   *string `json:"apiBaseUrl"`
+	ImageBaseURL *string `json:"imageBaseUrl"`
+	ProxyURL     *string `json:"proxyUrl"`
+	ClearProxy   bool    `json:"clearProxy"`
 }
 
 func (s *Server) handlePutTMDBConfig(w http.ResponseWriter, r *http.Request) {
@@ -123,6 +137,15 @@ func (s *Server) handlePutTMDBConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		base = &normalized
+	}
+	var imageBase *string
+	if req.ImageBaseURL != nil {
+		normalized, err := widgets.NormalizeTMDBImageBaseURL(*req.ImageBaseURL)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		imageBase = &normalized
 	}
 	var proxy *string
 	if req.ProxyURL != nil && strings.TrimSpace(*req.ProxyURL) != "" {
@@ -164,6 +187,12 @@ func (s *Server) handlePutTMDBConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	if base != nil {
 		if err := s.st.SetSetting(setTMDBApiBaseURL, *base); err != nil {
+			storeError(w, err)
+			return
+		}
+	}
+	if imageBase != nil {
+		if err := s.st.SetSetting(setTMDBImageBaseURL, *imageBase); err != nil {
 			storeError(w, err)
 			return
 		}

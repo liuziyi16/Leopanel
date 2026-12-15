@@ -108,3 +108,32 @@ func TestMediaFetchViaProxyAndCustomBase(t *testing.T) {
 		t.Error("proxy URL leaked into widget data")
 	}
 }
+
+func TestNormalizeTMDBImageBaseURLAndPosterWhitelist(t *testing.T) {
+	cases := map[string]string{
+		"":                            "",
+		"image.tmdb.org":              "https://image.tmdb.org/t/p",
+		"https://image.tmdb.org":      "https://image.tmdb.org/t/p",
+		"https://image.tmdb.org/t/p/": "https://image.tmdb.org/t/p",
+		"http://192.168.1.2:8080/img": "http://192.168.1.2:8080/img",
+	}
+	for in, want := range cases {
+		got, err := NormalizeTMDBImageBaseURL(in)
+		if err != nil || got != want {
+			t.Errorf("NormalizeTMDBImageBaseURL(%q) = %q err=%v, want %q", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"ftp://image.tmdb.org", "https://user:pass@image.tmdb.org"} {
+		if _, err := NormalizeTMDBImageBaseURL(bad); err == nil {
+			t.Errorf("NormalizeTMDBImageBaseURL(%q) should fail", bad)
+		}
+	}
+	if !ValidTMDBPosterPath("/9gk7adHYeDvHkCSEqAvQNLV5Uge.jpg") ||
+		ValidTMDBPosterPath("/../x.jpg") || ValidTMDBPosterPath("/a/b.jpg") ||
+		ValidTMDBPosterPath("x.jpg") || ValidTMDBPosterPath("/x.gif") {
+		t.Error("poster path whitelist wrong")
+	}
+	if !ValidTMDBPosterSize("w342") || ValidTMDBPosterSize("w9999") {
+		t.Error("poster size whitelist wrong")
+	}
+}

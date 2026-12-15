@@ -91,6 +91,7 @@ func (s *Server) registerServiceRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/media/tmdb/config", s.requireAuth(s.handleGetTMDBConfig))
 	mux.Handle("PUT /api/media/tmdb/config", s.requireAuth(s.handlePutTMDBConfig))
 	mux.Handle("POST /api/media/tmdb/test", s.requireAuth(s.handleTestTMDB))
+	mux.Handle("GET /api/media/poster", s.requireAuth(s.handleTMDBPoster))
 
 	mux.Handle("GET /api/magpie/config", s.requireAuth(s.handleGetMagpieConfig))
 	mux.Handle("PUT /api/magpie/config", s.requireAuth(s.handlePutMagpieConfig))

@@ -132,6 +132,7 @@ export interface Settings {
   /** TMDB 是否已设 Key / 代理（凭据永不回显）；apiBaseUrl '' = 默认 */
   hasTmdbKey: boolean
   tmdbApiBaseUrl: string
+  tmdbImageBaseUrl: string
   hasTmdbProxy: boolean
 }
 
