@@ -64,7 +64,7 @@ func TestAggregateDailyResetSensor(t *testing.T) {
 func TestAggregateCumulativeSensorWithResetAndGap(t *testing.T) {
 	now := time.Date(2026, 12, 14, 14, 49, 0, 0, shanghai)
 	points := []historyPoint{
-		pt("2026-12-11", 23, 50, 1000.00), // baseline for 12-12
+		pt("2026-12-11", 23, 50, 1000.00),                                  // baseline for 12-12
 		pt("2026-12-12", 8, 0, 1003.50), pt("2026-12-12", 23, 59, 1010.00), // +10
 		// 12-13: no readings at all, but spanned -> genuine 0? No:
 		// next reading is 12-14 morning already higher, so the +5

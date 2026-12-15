@@ -26,16 +26,16 @@ func mockTMDB(t *testing.T, hits *atomic.Int32, status int) *httptest.Server {
 			t.Errorf("language = %q", q.Get("language"))
 		}
 		switch {
-		case r.URL.Path == "/discover/movie":
+		case r.URL.Path == "/3/discover/movie":
 			if q.Get("vote_average.gte") == "" || q.Get("primary_release_date.gte") == "" {
 				t.Errorf("movie query missing recency/rating floor: %s", r.URL.RawQuery)
 			}
 			fmt.Fprint(w, `{"results":[{"id":101,"title":"热门电影","release_date":"2026-11-01",
 				"vote_average":8.26,"vote_count":900,"poster_path":"/m.jpg"}]}`)
-		case r.URL.Path == "/discover/tv" && strings.Contains(q.Get("with_genres"), "10764"):
+		case r.URL.Path == "/3/discover/tv" && strings.Contains(q.Get("with_genres"), "10764"):
 			fmt.Fprint(w, `{"results":[{"id":303,"name":"热门综艺","first_air_date":"2026-10-01",
 				"vote_average":7.5,"vote_count":120,"poster_path":"/v.jpg"}]}`)
-		case r.URL.Path == "/discover/tv":
+		case r.URL.Path == "/3/discover/tv":
 			if !strings.Contains(q.Get("without_genres"), "10764") {
 				t.Errorf("tv query should exclude variety genres: %s", r.URL.RawQuery)
 			}

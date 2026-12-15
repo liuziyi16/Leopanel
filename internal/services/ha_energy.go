@@ -43,8 +43,8 @@ type EnergyPoint struct {
 
 // DayEnergy is one calendar day's consumption (local timezone).
 type DayEnergy struct {
-	Date  string   `json:"date"`  // 2006-01-02, local
-	Kwh   *float64 `json:"kwh"`   // nil = no data that day (recorder gap/retention)
+	Date  string   `json:"date"` // 2006-01-02, local
+	Kwh   *float64 `json:"kwh"`  // nil = no data that day (recorder gap/retention)
 	Today bool     `json:"today,omitempty"`
 }
 

@@ -179,6 +179,9 @@ type settingsView struct {
 	LayoutDensity     string `json:"layoutDensity"`     // loose | standard | compact
 	CalendarWeekStart string `json:"calendarWeekStart"` // monday | sunday
 	MasterKeySet      bool   `json:"masterKeySet"`
+	HasTmdbKey        bool   `json:"hasTmdbKey"`
+	TmdbApiBaseURL    string `json:"tmdbApiBaseUrl"` // "" = default api.themoviedb.org/3
+	HasTmdbProxy      bool   `json:"hasTmdbProxy"`   // proxy itself (may embed credentials) never echoed
 }
 
 func (s *Server) settingOr(key, fallback string) string {
@@ -262,6 +265,9 @@ func (s *Server) settingsViewOf() settingsView {
 	wp := s.wallpaperConfig()
 	siteLogo, siteLogoStyle := s.siteLogo()
 	gaodeEnc, _ := s.st.Setting(setGaodeKeyEnc)
+	tmdbKeyEnc, _ := s.st.Setting(setTMDBKeyEnc)
+	tmdbProxyEnc, _ := s.st.Setting(setTMDBProxyEnc)
+	tmdbBase, _ := s.st.Setting(setTMDBApiBaseURL)
 	qweatherEnc, _ := s.st.Setting(setQweatherKeyEnc)
 	return settingsView{
 		WeatherCity:       s.settingOr(setWeatherCity, "北京"),
@@ -288,6 +294,9 @@ func (s *Server) settingsViewOf() settingsView {
 		LayoutDensity:     s.layoutDensity(),
 		CalendarWeekStart: s.calendarWeekStart(),
 		MasterKeySet:      s.box != nil,
+		HasTmdbKey:        tmdbKeyEnc != "",
+		TmdbApiBaseURL:    tmdbBase,
+		HasTmdbProxy:      tmdbProxyEnc != "",
 	}
 }
 

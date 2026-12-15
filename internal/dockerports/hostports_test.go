@@ -89,10 +89,10 @@ func TestParseProcNetLine(t *testing.T) {
 		{" 0: 00000000:1F90 00000000:0000 0A 0 0 0 0 0 4242", "tcp", 8080, true},
 		{" 0: 00000000000000000000000000000000:01BB 00000000000000000000000000000000:0000 0A 0 0 0 0 0 4242", "tcp6", 443, true},
 		{" 0: 00000000:0035 00000000:0000 07 0 0 0 0 0 4242", "udp", 53, true},
-		{" 0: 00000000:0035 00000000:0000 01 0 0 0 0 0 4242", "udp", 0, false},  // connected
-		{" 0: 00000000:1F90 00000000:0000 01 0 0 0 0 0 4242", "tcp", 0, false},  // established
-		{" 0: 00000000:0000 00000000:0000 0A 0 0 0 0 0 4242", "tcp", 0, false},  // port 0
-		{" 0: 00000000:1F90 00000000:0000 0A 0 0 0 0 0 0", "tcp", 0, false},     // inode 0
+		{" 0: 00000000:0035 00000000:0000 01 0 0 0 0 0 4242", "udp", 0, false}, // connected
+		{" 0: 00000000:1F90 00000000:0000 01 0 0 0 0 0 4242", "tcp", 0, false}, // established
+		{" 0: 00000000:0000 00000000:0000 0A 0 0 0 0 0 4242", "tcp", 0, false}, // port 0
+		{" 0: 00000000:1F90 00000000:0000 0A 0 0 0 0 0 0", "tcp", 0, false},    // inode 0
 		{"  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode", "tcp", 0, false},
 		{"garbage", "tcp", 0, false},
 		{"", "udp6", 0, false},

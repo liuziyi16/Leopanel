@@ -114,3 +114,80 @@ func TestCardsForEnergyOnFirstChunkOnly(t *testing.T) {
 		t.Error("second chunk must not duplicate energy")
 	}
 }
+
+func TestTMDBConfigBaseURLAndProxy(t *testing.T) {
+	srv, h, cookie := newServiceTestServer(t, true)
+
+	// Custom base (bare host gets https + /3) and proxy with credentials.
+	code, resp := doServiceReq(t, h, cookie, "PUT", "/api/media/tmdb/config",
+		`{"key":"k1","apiBaseUrl":"api.tmdb.org","proxyUrl":"socks5://user:proxy-secret@127.0.0.1:1080"}`)
+	if code != 200 || !strings.Contains(resp, `"apiBaseUrl":"https://api.tmdb.org/3"`) ||
+		!strings.Contains(resp, `"hasProxy":true`) ||
+		!strings.Contains(resp, `"proxyDisplay":"socks5://127.0.0.1:1080"`) ||
+		strings.Contains(resp, "proxy-secret") || strings.Contains(resp, "user:") {
+		t.Fatalf("put base+proxy: %d %s", code, resp)
+	}
+	stored, _ := srv.st.Setting(setTMDBProxyEnc)
+	if stored == "" || strings.Contains(stored, "proxy-secret") {
+		t.Fatalf("stored proxy not encrypted: %q", stored)
+	}
+	cfg, err := srv.tmdbConfig()
+	if err != nil || cfg.BaseURL != "https://api.tmdb.org/3" ||
+		cfg.ProxyURL != "socks5://user:proxy-secret@127.0.0.1:1080" || cfg.Key != "k1" {
+		t.Fatalf("tmdbConfig = %+v err=%v", cfg, err)
+	}
+	// Settings view (MCP get_settings) exposes base + flags, no secrets.
+	view := srv.settingsViewOf()
+	if view.TmdbApiBaseURL != "https://api.tmdb.org/3" || !view.HasTmdbKey || !view.HasTmdbProxy {
+		t.Fatalf("settingsView tmdb fields: %+v", view)
+	}
+	// Blank proxy keeps; invalid values rejected without clobbering.
+	code, resp = doServiceReq(t, h, cookie, "PUT", "/api/media/tmdb/config", `{"proxyUrl":""}`)
+	if code != 200 || !strings.Contains(resp, `"hasProxy":true`) {
+		t.Fatalf("blank proxy keep: %d %s", code, resp)
+	}
+	for _, bad := range []string{
+		`{"apiBaseUrl":"ftp://api.tmdb.org"}`,
+		`{"proxyUrl":"ftp://127.0.0.1:21"}`,
+		`{"proxyUrl":"http://127.0.0.1:99999"}`,
+	} {
+		if code, resp := doServiceReq(t, h, cookie, "PUT", "/api/media/tmdb/config", bad); code != 400 {
+			t.Fatalf("bad %s: %d %s", bad, code, resp)
+		}
+	}
+	// Reset base to default + clear proxy.
+	code, resp = doServiceReq(t, h, cookie, "PUT", "/api/media/tmdb/config",
+		`{"apiBaseUrl":"","clearProxy":true}`)
+	if code != 200 || !strings.Contains(resp, `"apiBaseUrl":""`) ||
+		!strings.Contains(resp, `"hasProxy":false`) {
+		t.Fatalf("reset base/clear proxy: %d %s", code, resp)
+	}
+}
+
+func TestTMDBTestConnection(t *testing.T) {
+	_, h, cookie := newServiceTestServer(t, true)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/3/configuration" || r.URL.Query().Get("api_key") != "good-key" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		fmt.Fprint(w, `{"images":{}}`)
+	}))
+	defer upstream.Close()
+
+	// Unsaved overrides are probed as-is.
+	code, resp := doServiceReq(t, h, cookie, "POST", "/api/media/tmdb/test",
+		`{"key":"good-key","apiBaseUrl":"`+upstream.URL+`"}`)
+	if code != 200 || !strings.Contains(resp, `"ok":true`) || strings.Contains(resp, "good-key") {
+		t.Fatalf("test ok: %d %s", code, resp)
+	}
+	code, resp = doServiceReq(t, h, cookie, "POST", "/api/media/tmdb/test",
+		`{"key":"bad-key","apiBaseUrl":"`+upstream.URL+`"}`)
+	if code != 200 || !strings.Contains(resp, `"ok":false`) || !strings.Contains(resp, "API Key") {
+		t.Fatalf("test bad key: %d %s", code, resp)
+	}
+	code, resp = doServiceReq(t, h, cookie, "POST", "/api/media/tmdb/test", `{}`)
+	if code != 200 || !strings.Contains(resp, "未配置") {
+		t.Fatalf("test no key: %d %s", code, resp)
+	}
+}

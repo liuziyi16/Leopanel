@@ -129,6 +129,10 @@ export interface Settings {
   /** 日历一周起始（老数据缺失按 monday） */
   calendarWeekStart: CalendarWeekStart
   masterKeySet: boolean
+  /** TMDB 是否已设 Key / 代理（凭据永不回显）；apiBaseUrl '' = 默认 */
+  hasTmdbKey: boolean
+  tmdbApiBaseUrl: string
+  hasTmdbProxy: boolean
 }
 
 export interface SettingsInput {

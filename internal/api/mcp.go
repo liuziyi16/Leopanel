@@ -517,7 +517,7 @@ func (s *Server) mcpTools() []mcpTool {
 			},
 		},
 		{
-			Name: "get_settings", Description: "读取面板设置（站点标题 siteTitle/Logo siteLogo、强调色 accentColor、卡片健康检查 cardHealthCheck、天气城市/服务商、主题、内网网段、壁纸来源/刷新/模糊/遮罩；Key 只显示是否已设置，永不回显）",
+			Name: "get_settings", Description: "读取面板设置（站点标题 siteTitle/Logo siteLogo、强调色 accentColor、卡片健康检查 cardHealthCheck、天气城市/服务商、主题、内网网段、壁纸来源/刷新/模糊/遮罩、TMDB API 地址 tmdbApiBaseUrl 与是否已设 Key/代理 hasTmdbKey/hasTmdbProxy；Key 与代理凭据只显示是否已设置，永不回显）",
 			Schema: objSchema(map[string]any{}),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
 				return s.settingsViewOf(), nil

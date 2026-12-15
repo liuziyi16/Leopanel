@@ -120,24 +120,45 @@ func (f *mediaFetcher) fetch(ctx context.Context, deps *Deps, params map[string]
 	if limit > 20 {
 		limit = 20
 	}
-	key := ""
-	if deps.TMDBKey != nil {
+	cfg := TMDBConfig{BaseURL: deps.TMDBBaseURL}
+	if deps.TMDBConfig != nil {
+		c, err := deps.TMDBConfig()
+		if err != nil {
+			data := emptyMediaData()
+			data.Note = err.Error()
+			return data, nil
+		}
+		cfg = c
+	} else if deps.TMDBKey != nil {
 		k, err := deps.TMDBKey()
 		if err != nil {
 			data := emptyMediaData()
 			data.Note = err.Error()
 			return data, nil
 		}
-		key = strings.TrimSpace(k)
+		cfg.Key = k
 	}
-	if key == "" {
+	cfg.Key = strings.TrimSpace(cfg.Key)
+	if cfg.Key == "" {
 		data := emptyMediaData()
 		data.Note = "未配置 TMDB API Key：在「设置 → 服务集成 → 影视推荐」填写后显示近期热门高分影视（key 免费申请，加密存储不回显）。"
 		return data, nil
 	}
+	base, err := NormalizeTMDBBaseURL(cfg.BaseURL)
+	if err != nil {
+		data := emptyMediaData()
+		data.Note = err.Error() + "，请在「设置 → 服务集成 → 影视推荐」检查 API 地址。"
+		return data, nil
+	}
+	if base == "" {
+		base = defaultTMDBBaseURL
+	}
+	cfg.BaseURL = base
 
 	now := deps.now()
-	sum := sha256.Sum256([]byte(key))
+	// Fingerprint covers key + base + proxy so changing any of them
+	// busts the daily cache immediately (proxy hashed, never logged).
+	sum := sha256.Sum256([]byte(cfg.Key + "|" + cfg.BaseURL + "|" + cfg.ProxyURL))
 	cacheKey := now.Format("2006-01-02") + "|" + language + "|" +
 		strconv.Itoa(limit) + "|" + hex.EncodeToString(sum[:6])
 
@@ -150,7 +171,7 @@ func (f *mediaFetcher) fetch(ctx context.Context, deps *Deps, params map[string]
 	prev, hadPrev := f.data, f.hasData
 	f.mu.Unlock()
 
-	data, err := fetchTMDB(ctx, deps, key, language, limit, now)
+	data, err := fetchTMDB(ctx, deps, cfg, language, limit, now)
 	if err != nil {
 		if hadPrev && prev.Configured {
 			prev.Stale = true
@@ -179,8 +200,8 @@ type tmdbResult struct {
 	PosterPath   string  `json:"poster_path"`
 }
 
-func fetchTMDB(ctx context.Context, deps *Deps, key, language string, limit int, now time.Time) (mediaData, error) {
-	base := strings.TrimSuffix(deps.TMDBBaseURL, "/")
+func fetchTMDB(ctx context.Context, deps *Deps, cfg TMDBConfig, language string, limit int, now time.Time) (mediaData, error) {
+	base := strings.TrimSuffix(cfg.BaseURL, "/")
 	if base == "" {
 		base = defaultTMDBBaseURL
 	}
@@ -228,7 +249,7 @@ func fetchTMDB(ctx context.Context, deps *Deps, key, language string, limit int,
 		wg.Add(1)
 		go func(i int, j job) {
 			defer wg.Done()
-			items, err := tmdbDiscover(ctx, deps, base, key, j.path, j.query, j.kind, limit)
+			items, err := tmdbDiscover(ctx, deps, cfg, base, j.path, j.query, j.kind, limit)
 			results[i] = items
 			errs[i] = err
 		}(i, j)
@@ -256,8 +277,9 @@ func cloneValues(v url.Values) url.Values {
 	return out
 }
 
-func tmdbDiscover(ctx context.Context, deps *Deps, base, key, path string,
+func tmdbDiscover(ctx context.Context, deps *Deps, cfg TMDBConfig, base, path string,
 	query url.Values, kind string, limit int) ([]mediaItem, error) {
+	key := cfg.Key
 	q := cloneValues(query)
 	headers := map[string]string{"Accept": "application/json"}
 	if strings.Count(key, ".") == 2 {
@@ -277,12 +299,19 @@ func tmdbDiscover(ctx context.Context, deps *Deps, base, key, path string,
 	}
 	client := deps.TMDBHTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: 8 * time.Second}
+		c, err := NewTMDBHTTPClient(cfg.ProxyURL)
+		if err != nil {
+			return nil, err
+		}
+		client = c
 	}
 	resp, err := client.Do(req)
 	if err != nil {
 		// Never surface the URL: it may carry the api_key.
-		return nil, fmt.Errorf("TMDB 连接失败（网络不可达或超时）")
+		if cfg.ProxyURL != "" {
+			return nil, fmt.Errorf("TMDB 连接失败（经代理 %s 不可达或超时）", RedactedProxy(cfg.ProxyURL))
+		}
+		return nil, fmt.Errorf("TMDB 连接失败（网络不可达或超时；可在设置里换 API 地址或填代理）")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {

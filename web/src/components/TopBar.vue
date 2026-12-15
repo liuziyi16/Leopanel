@@ -722,18 +722,26 @@ function onSearchKeydown(e: KeyboardEvent) {
 
 @media (max-width: 720px) {
   .tip::after { display: none; }
-  /* 手机顶栏两行（Jackie 2026-12-14 截图反馈，原三行太占屏）：
-     第一行 品牌 | 快/编 | 首待控设（右）；第二行 搜索（引擎收窄）
-     + 内/外（自）紧凑成簇。home-actions 用 display:contents 拆开
-     两组分别排序。360px 验算：行1 40+8+86+8+172=314≤332；
-     行2 手动模式 搜索≥166+8+136=310≤332。触控目标保持 ≥40px 高。 */
+  /* 手机顶栏两行（Jackie 2026-12-14 截图反馈）：
+     第一行 品牌 | 快/编 | 首待控设（右）；第二行 搜索引擎+搜索框
+     + 内/外（自）。用 Grid 区域定死两行——此前 flex-wrap 下
+     搜索框 flex-basis:0 挤在第一行只被压缩、溢出右边缘不换行。
+     home-actions 用 display:contents 拆开两组分别入格。
+     360px 验算（内容宽 332）：行1 40+8+86+8+172=314≤332；
+     行2 手动模式 搜索 188（引擎 82+间距 6+输入 100）+8+网络 136
+     =332，完整显示不溢出；430px 更宽裕。触控目标保持 ≥40px 高。 */
   .topbar-inner {
     padding: calc(8px + env(safe-area-inset-top)) 14px 8px;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'brand quick nav'
+      'search search network';
     gap: 8px;
-    flex-wrap: wrap;
+    align-items: center;
   }
   .brand {
-    order: 1;
+    grid-area: brand;
     flex: none;
     min-width: 40px;
     min-height: 44px;
@@ -743,11 +751,12 @@ function onSearchKeydown(e: KeyboardEvent) {
     display: contents;
   }
   .quick-group {
-    order: 2;
-    margin-left: auto;
+    grid-area: quick;
+    justify-self: end;
   }
   .main-nav {
-    order: 3;
+    grid-area: nav;
+    justify-self: end;
   }
   .main-nav button {
     min-width: 40px;
@@ -755,14 +764,14 @@ function onSearchKeydown(e: KeyboardEvent) {
     font-size: 15px;
   }
   .search-box {
-    order: 4;
-    flex: 1 1 0;
+    grid-area: search;
     max-width: none;
     min-width: 0;
   }
   .network-group {
-    order: 5;
+    grid-area: network;
     flex: none;
+    justify-self: end;
   }
   .search-box input {
     height: 44px;
@@ -771,11 +780,12 @@ function onSearchKeydown(e: KeyboardEvent) {
   }
   .search-engine {
     height: 44px;
-    width: 70px;
-    max-width: 70px;
-    padding: 0 2px 0 6px;
+    /* 82px：13px 字号下「站内卡片」四字 + 原生下拉箭头完整显示 */
+    width: 82px;
+    max-width: 82px;
+    padding: 0 2px 0 8px;
     margin-right: 6px;
-    font-size: 13.5px;
+    font-size: 13px;
   }
   .search-clear {
     width: 36px;
@@ -807,10 +817,10 @@ function onSearchKeydown(e: KeyboardEvent) {
     font-size: 14.5px;
   }
 }
-/* 非首页无搜索/快编/网络：品牌 + 页签一行，页签靠右 */
+/* 非首页无搜索/快编/网络：品牌 + 页签一行，页签靠右，不留空第二行 */
 @media (max-width: 720px) {
-  .topbar-inner:not(:has(.search-box)) .main-nav {
-    margin-left: auto;
+  .topbar-inner:not(:has(.search-box)) {
+    grid-template-areas: 'brand . nav';
   }
 }
 </style>

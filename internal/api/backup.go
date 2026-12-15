@@ -54,6 +54,7 @@ type backupSettings struct {
 	CardHealthCheck   *bool   `json:"cardHealthCheck,omitempty"`
 	LayoutDensity     *string `json:"layoutDensity,omitempty"`
 	CalendarWeekStart *string `json:"calendarWeekStart,omitempty"`
+	TmdbApiBaseURL    *string `json:"tmdbApiBaseUrl,omitempty"`
 }
 
 type backupFile struct {
@@ -114,6 +115,7 @@ func (s *Server) buildBackup() (backupFile, error) {
 			CardHealthCheck:   &view.CardHealthCheck,
 			LayoutDensity:     strPtr(view.LayoutDensity),
 			CalendarWeekStart: strPtr(view.CalendarWeekStart),
+			TmdbApiBaseURL:    strPtr(view.TmdbApiBaseURL),
 		},
 	}, nil
 }
@@ -441,6 +443,13 @@ func validateBackupSettings(in backupSettings) (map[string]string, error) {
 	if err := setStr(setCalendarWeekStart, in.CalendarWeekStart,
 		oneOf("calendarWeekStart", "monday", "sunday")); err != nil {
 		return nil, err
+	}
+	if in.TmdbApiBaseURL != nil {
+		base, err := widgets.NormalizeTMDBBaseURL(*in.TmdbApiBaseURL)
+		if err != nil {
+			return nil, err
+		}
+		out[setTMDBApiBaseURL] = base
 	}
 	if in.CustomCSS != nil {
 		css := sanitizeCustomCSS(*in.CustomCSS)

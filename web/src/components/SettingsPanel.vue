@@ -710,29 +710,56 @@ function addEntity() {
 
 const serviceTypes: ServiceType[] = ['ha', 'qb', 'transmission', 'emby']
 
-// --- 影视推荐 TMDB Key（加密存储、不回显，留空沿用）---
+// --- 影视推荐 TMDB（Key/代理加密存储不回显，留空沿用；API 地址可自定义）---
+interface TmdbConfigView {
+  hasKey: boolean
+  apiBaseUrl: string
+  defaultBaseUrl: string
+  hasProxy: boolean
+  proxyDisplay: string
+}
 const tmdbHasKey = ref(false)
 const tmdbKeyInput = ref('')
+const tmdbApiBaseUrl = ref('')
+const tmdbDefaultBaseUrl = ref('https://api.themoviedb.org/3')
+const tmdbHasProxy = ref(false)
+const tmdbProxyDisplay = ref('')
+const tmdbProxyInput = ref('')
 const tmdbBusy = ref(false)
+const tmdbTestResult = ref('')
+function applyTmdbConfig(r: TmdbConfigView) {
+  tmdbHasKey.value = r.hasKey
+  tmdbApiBaseUrl.value = r.apiBaseUrl || ''
+  tmdbDefaultBaseUrl.value = r.defaultBaseUrl || tmdbDefaultBaseUrl.value
+  tmdbHasProxy.value = r.hasProxy
+  tmdbProxyDisplay.value = r.proxyDisplay || ''
+}
 async function loadTmdb() {
   try {
-    const r = await request<{ hasKey: boolean }>('/api/media/tmdb/config')
-    tmdbHasKey.value = r.hasKey
+    applyTmdbConfig(await request<TmdbConfigView>('/api/media/tmdb/config'))
   } catch {
     /* 设置页其他部分不受影响 */
   }
 }
+function tmdbPayload() {
+  return {
+    key: tmdbKeyInput.value.trim(),
+    apiBaseUrl: tmdbApiBaseUrl.value.trim(),
+    proxyUrl: tmdbProxyInput.value.trim(),
+  }
+}
 async function saveTmdb() {
-  if (!tmdbKeyInput.value.trim()) return
   tmdbBusy.value = true
   try {
-    const r = await request<{ hasKey: boolean }>('/api/media/tmdb/config', {
+    const r = await request<TmdbConfigView>('/api/media/tmdb/config', {
       method: 'PUT',
-      body: JSON.stringify({ key: tmdbKeyInput.value.trim() }),
+      body: JSON.stringify(tmdbPayload()),
     })
-    tmdbHasKey.value = r.hasKey
+    applyTmdbConfig(r)
     tmdbKeyInput.value = ''
-    toast.success('TMDB API Key 已保存')
+    tmdbProxyInput.value = ''
+    tmdbTestResult.value = ''
+    toast.success('影视推荐（TMDB）配置已保存')
   } catch (e) {
     toast.error(
       e instanceof ApiError && e.message === 'master_key_not_set'
@@ -746,15 +773,47 @@ async function saveTmdb() {
 async function clearTmdb() {
   tmdbBusy.value = true
   try {
-    const r = await request<{ hasKey: boolean }>('/api/media/tmdb/config', {
+    const r = await request<TmdbConfigView>('/api/media/tmdb/config', {
       method: 'PUT',
       body: JSON.stringify({ clear: true }),
     })
-    tmdbHasKey.value = r.hasKey
+    applyTmdbConfig(r)
     tmdbKeyInput.value = ''
     toast.success('TMDB API Key 已清除')
   } catch (e) {
     toast.error(errorText(e))
+  } finally {
+    tmdbBusy.value = false
+  }
+}
+async function clearTmdbProxy() {
+  tmdbBusy.value = true
+  try {
+    const r = await request<TmdbConfigView>('/api/media/tmdb/config', {
+      method: 'PUT',
+      body: JSON.stringify({ clearProxy: true }),
+    })
+    applyTmdbConfig(r)
+    tmdbProxyInput.value = ''
+    toast.success('TMDB 代理已清除，将直连')
+  } catch (e) {
+    toast.error(errorText(e))
+  } finally {
+    tmdbBusy.value = false
+  }
+}
+async function testTmdb() {
+  tmdbBusy.value = true
+  tmdbTestResult.value = '测试中…'
+  try {
+    const r = await request<{ ok: boolean; message: string; latencyMs?: number }>(
+      '/api/media/tmdb/test',
+      { method: 'POST', body: JSON.stringify(tmdbPayload()) },
+    )
+    tmdbTestResult.value =
+      (r.ok ? '✓ ' : '✗ ') + r.message + (r.latencyMs != null ? `（${r.latencyMs} ms）` : '')
+  } catch (e) {
+    tmdbTestResult.value = '✗ ' + errorText(e)
   } finally {
     tmdbBusy.value = false
   }
@@ -1304,26 +1363,60 @@ const themes: { value: ThemeMode; label: string }[] = [
           <p class="faint small" style="margin: 0 0 10px">
             首页「影视推荐」小组件的数据源：近期热门高分电影 / 电视剧 / 综艺，每日更新。
             在 themoviedb.org 设置 → API 免费申请 API Key（v3 Key 或 v4 Read Access
-            Token 均可），加密存储、不回显。不填时小组件只显示配置提示。
-            {{ tmdbHasKey ? '当前已设置。' : '当前未设置。' }}
+            Token 均可），加密存储、不回显。不填 Key 时小组件只显示配置提示。
+            {{ tmdbHasKey ? '当前已设置 Key。' : '当前未设置 Key。' }}
           </p>
-          <div class="tmdb-row">
+          <div class="tmdb-field">
+            <label class="small muted">API Key</label>
             <input
               v-model="tmdbKeyInput"
               type="password"
               autocomplete="off"
               :placeholder="tmdbHasKey ? '已设置，留空沿用；填新值覆盖' : 'TMDB API Key / Read Access Token'"
             />
-            <button
-              class="btn btn-primary"
-              :disabled="tmdbBusy || !tmdbKeyInput.trim()"
-              @click="saveTmdb"
-            >
-              保存
-            </button>
+          </div>
+          <div class="tmdb-field">
+            <label class="small muted">API 地址（留空用默认）</label>
+            <input
+              v-model="tmdbApiBaseUrl"
+              type="text"
+              autocomplete="off"
+              spellcheck="false"
+              :placeholder="tmdbDefaultBaseUrl"
+            />
+            <span class="faint small">
+              默认 {{ tmdbDefaultBaseUrl }}。默认域名连不通时可填
+              https://api.tmdb.org（会自动补 /3），也可填自建反代地址（带路径则原样使用）。
+            </span>
+          </div>
+          <div class="tmdb-field">
+            <label class="small muted">代理服务器（可选，填了则经代理连接 TMDB）</label>
+            <input
+              v-model="tmdbProxyInput"
+              type="password"
+              autocomplete="off"
+              spellcheck="false"
+              :placeholder="
+                tmdbHasProxy
+                  ? `已设置（${tmdbProxyDisplay}），留空沿用；填新值覆盖`
+                  : '如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080'
+              "
+            />
+            <span class="faint small">
+              支持 http / https / socks5 / socks5h，可带账号密码（加密存储、不回显）。
+              海报图片仍由浏览器直连 image.tmdb.org 加载。
+            </span>
+          </div>
+          <div class="tmdb-row">
+            <button class="btn btn-primary" :disabled="tmdbBusy" @click="saveTmdb">保存</button>
+            <button class="btn" :disabled="tmdbBusy" @click="testTmdb">测试连接</button>
             <button v-if="tmdbHasKey" class="btn" :disabled="tmdbBusy" @click="clearTmdb">
-              清除
+              清除 Key
             </button>
+            <button v-if="tmdbHasProxy" class="btn" :disabled="tmdbBusy" @click="clearTmdbProxy">
+              清除代理
+            </button>
+            <span v-if="tmdbTestResult" class="small muted">{{ tmdbTestResult }}</span>
           </div>
         </div>
       </section>
@@ -2090,9 +2183,19 @@ kbd {
   gap: 8px;
   flex-wrap: wrap;
 }
-.tmdb-row input {
-  flex: 1;
-  min-width: 220px;
+.tmdb-row {
+  align-items: center;
+  margin-top: 10px;
+}
+.tmdb-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.tmdb-field input {
+  width: 100%;
+  box-sizing: border-box;
 }
 .service-list {
   display: flex;

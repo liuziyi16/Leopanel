@@ -66,10 +66,13 @@ type Deps struct {
 	// TMDBKey resolves the user-configured TMDB credential for the
 	// media-recommendations widget ("" = not configured). The api
 	// layer decrypts it from settings; widgets never see storage.
-	TMDBKey        func() (string, error)
+	TMDBKey func() (string, error)
+	// TMDBConfig resolves key + custom API base + optional proxy.
+	// When set it wins over TMDBKey/TMDBBaseURL.
+	TMDBConfig     func() (TMDBConfig, error)
 	Weather        func(ctx context.Context) (any, error) // nil = 前端自取 /api/weather
 	TMDBBaseURL    string                                 // test hook; default api.themoviedb.org/3
-	TMDBHTTPClient *http.Client                           // test hook; default 8s timeout, TLS verified
+	TMDBHTTPClient *http.Client                           // test hook; default 10s timeout, TLS verified
 }
 
 func (d *Deps) now() time.Time {
