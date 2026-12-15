@@ -3,7 +3,7 @@
  * - 静态资源（/assets、图标、manifest）：stale-while-revalidate
  * - /api、/mcp：网络直通，绝不缓存（面板数据与凭据相关响应不落盘）
  */
-const CACHE = 'leopanel-shell-v2'
+const CACHE = 'leopanel-shell-v3'
 const SHELL = [
   '/',
   '/index.html',

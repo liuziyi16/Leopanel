@@ -161,3 +161,9 @@ func serveGeneratedIcon(w http.ResponseWriter, r *http.Request, clean string) bo
 	}
 	return true
 }
+
+// PawIconPNG / PawICO expose the built-in paw rendering for the api
+// package's dynamic branding icon endpoints (custom logo -> rendered
+// PNG uploaded by the browser; no custom logo -> paw fallback).
+func PawIconPNG(size int) []byte { return pawIconPNG(size) }
+func PawICO() []byte             { return pawICO() }

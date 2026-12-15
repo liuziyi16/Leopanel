@@ -12,19 +12,17 @@ import PanelIcon from './PanelIcon.vue'
  *   展开面板头部是拖动手柄，可拖到任意位置（贴边吸附、钳制在视口内，
  *   位置记 localStorage，头部有重置位置按钮）；靠近右/下边缘时面板向
  *   左/上展开，不溢出屏幕。细条本身也可拖（移动超过阈值算拖动不算点击）。
- * - 手机（≤720px）：分组区上方一行横向滚动胶囊，同款高亮，
- *   可收起为「目录」小钮（与桌面逻辑互不影响）。
+ * - 手机（≤720px）：左下角悬浮 ☰ 钮（顶栏已满，不再占流内空间），
+ *   点开悬浮目录面板，点分组跳转并收起，点面板外收起。
  * 点击分组由 HomeView 处理（展开折叠分组 + 平滑滚动）。
  */
 const props = defineProps<{ groups: Group[]; activeId: number | null }>()
 const emit = defineEmits<{ goto: [group: Group] }>()
 
-/* ---------- 手机端收起状态（沿用旧 key） ---------- */
-const COLLAPSE_KEY = 'leopanel-group-directory-collapsed'
-const collapsed = ref(storageGet(COLLAPSE_KEY) === '1')
-function toggleCollapsed() {
-  collapsed.value = !collapsed.value
-  storageSet(COLLAPSE_KEY, collapsed.value ? '1' : '0')
+/* ---------- 手机端悬浮目录开合 ---------- */
+const mobileOpen = ref(false)
+function toggleMobile() {
+  mobileOpen.value = !mobileOpen.value
 }
 function initialOf(group: Group): string {
   return (group.name.trim()[0] ?? '?').toUpperCase()
@@ -152,9 +150,10 @@ function onKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape' && expanded.value) collapseNow()
 }
 function onDocPointerDown(e: PointerEvent) {
-  // 触屏桌面（无悬停）：点面板外收起
-  if (expanded.value && rootEl.value && !rootEl.value.contains(e.target as Node)) {
-    collapseNow()
+  // 触屏桌面（无悬停）/ 手机悬浮面板：点面板外收起
+  if (rootEl.value && !rootEl.value.contains(e.target as Node)) {
+    if (expanded.value) collapseNow()
+    mobileOpen.value = false
   }
 }
 
@@ -202,6 +201,7 @@ function onStripClick() {
 }
 function onGoto(group: Group) {
   emit('goto', group)
+  mobileOpen.value = false
   if (window.matchMedia('(hover: none)').matches) collapseNow()
 }
 
@@ -227,7 +227,7 @@ onBeforeUnmount(() => {
   <nav
     ref="rootEl"
     class="group-directory"
-    :class="{ collapsed, expanded, dragging, 'flip-x': flipX, 'flip-y': flipY }"
+    :class="{ 'mobile-open': mobileOpen, expanded, dragging, 'flip-x': flipX, 'flip-y': flipY }"
     :style="rootStyle"
     aria-label="分组目录"
   >
@@ -250,7 +250,18 @@ onBeforeUnmount(() => {
       />
     </button>
 
-    <!-- 展开面板（桌面）/ 胶囊行（手机） -->
+    <!-- 手机端悬浮钮（桌面隐藏） -->
+    <button
+      class="dir-toggle glass"
+      :aria-expanded="mobileOpen"
+      title="分组目录"
+      aria-label="分组目录"
+      @click="toggleMobile"
+    >
+      <span aria-hidden="true">{{ mobileOpen ? '✕' : '☰' }}</span>
+    </button>
+
+    <!-- 展开面板（桌面细条展开 / 手机悬浮面板） -->
     <div ref="panelEl" class="dir-panel glass">
       <div class="dir-head" title="拖动移动目录位置" @pointerdown="onDragStart">
         <span class="dir-grip" aria-hidden="true">⠿</span>
@@ -268,17 +279,6 @@ onBeforeUnmount(() => {
           @click="collapseNow"
         >‹</button>
       </div>
-      <!-- 手机端收起/展开钮（桌面隐藏） -->
-      <button
-        class="dir-toggle"
-        :aria-expanded="!collapsed"
-        :title="collapsed ? '展开分组目录' : '收起分组目录'"
-        :aria-label="collapsed ? '展开分组目录' : '收起分组目录'"
-        @click="toggleCollapsed"
-      >
-        <span aria-hidden="true">{{ collapsed ? '☰' : '‹' }}</span>
-        <span class="dir-toggle-label">目录</span>
-      </button>
       <template>
         <button
           v-for="group in groups"
@@ -478,72 +478,57 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
 }
 
-/* ---------- 手机：分组区上方一行胶囊（不变） ---------- */
+/* ---------- 手机：左下角悬浮钮 + 悬浮目录面板（不占流内空间） ---------- */
 @media (max-width: 720px) {
   .group-directory {
-    position: static;
+    position: fixed;
+    left: 12px;
+    top: auto;
+    bottom: calc(16px + env(safe-area-inset-bottom));
     width: auto;
-    margin-top: 14px;
+    z-index: 56;
   }
   .dir-strip,
   .dir-head {
     display: none;
   }
-  .dir-panel {
-    position: static;
-    width: auto;
-    flex-direction: row;
+  .dir-toggle {
+    display: flex;
     align-items: center;
-    max-height: none;
-    padding: 4px;
-    border-radius: 999px;
-    overflow-x: auto;
-    overflow-y: hidden;
-    overscroll-behavior-x: contain;
-    -webkit-overflow-scrolling: touch;
+    justify-content: center;
+    width: 46px;
+    height: 46px;
+    border-radius: 50%;
+    font-size: 18px;
+    color: var(--text-2);
+    cursor: pointer;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  }
+  .dir-toggle:active {
+    color: var(--accent);
+  }
+  .dir-panel {
+    position: absolute;
+    left: 0;
+    bottom: calc(100% + 10px);
+    top: auto;
+    width: min(230px, calc(100vw - 24px));
+    max-height: min(62vh, 520px);
+    padding: 6px;
+    border-radius: 18px;
+    transform-origin: left bottom;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.22);
+  }
+  .group-directory.mobile-open .dir-panel {
     opacity: 1;
     visibility: visible;
     transform: none;
     pointer-events: auto;
-    transition: none;
   }
-  .dir-toggle,
   .dir-item {
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: 8px;
-    height: 32px;
-    padding: 0 10px;
-    border: none;
-    border-radius: 999px;
-    background: transparent;
-    color: var(--text-2);
-    font-size: 13px;
-    font-weight: 550;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-  .dir-toggle:hover,
-  .dir-item:hover {
-    background: var(--chip-bg);
-    color: var(--text);
-  }
-  .dir-item.active {
-    background: var(--chip-bg);
-    color: var(--accent);
-    font-weight: 700;
-  }
-  .dir-icon {
-    width: auto;
-    height: auto;
-    font-size: 12.5px;
-  }
-  .group-directory.collapsed {
-    width: fit-content;
-  }
-  .group-directory.collapsed .dir-item {
-    display: none;
+    height: 44px;
+    padding: 0 12px;
+    font-size: 14px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ApiError } from '../../api'
 import { errorText, toast } from '../../composables/useToast'
 import {
@@ -12,6 +12,9 @@ import {
 import ConfirmDialog from '../ConfirmDialog.vue'
 import Modal from '../Modal.vue'
 import WidgetShell from './WidgetShell.vue'
+import WidgetCollapseWrap from './WidgetCollapseWrap.vue'
+import { isWidgetCollapsed } from '../../composables/useWidgetCollapse'
+import { storageGet, storageSet } from '../../utils'
 import { widgetComponents } from './registry'
 
 /**
@@ -21,6 +24,20 @@ import { widgetComponents } from './registry'
 const props = defineProps<{ editMode?: boolean }>()
 const internalEdit = ref(false)
 const editMode = computed(() => props.editMode ?? internalEdit.value)
+
+/* 整区折叠（与服务区同款：标题 chevron + 持久化 + 折叠暂停轮询） */
+const SECTION_COLLAPSE_KEY = 'leopanel-widget-section-collapsed'
+const sectionCollapsed = ref(storageGet(SECTION_COLLAPSE_KEY) === '1')
+function toggleSection() {
+  sectionCollapsed.value = !sectionCollapsed.value
+  storageSet(SECTION_COLLAPSE_KEY, sectionCollapsed.value ? '1' : '0')
+  syncPolling()
+}
+/** 实例当前是否应轮询：启用 + 整区展开 + 自身未折叠（编辑模式忽略折叠） */
+function shouldPoll(inst: WidgetInstance): boolean {
+  if (!inst.enabled || sectionCollapsed.value) return false
+  return editMode.value || !isWidgetCollapsed(inst.id)
+}
 
 const catalog = ref<CatalogWidget[]>([])
 const instances = ref<WidgetInstance[]>([])
@@ -96,11 +113,13 @@ function schedule(inst: WidgetInstance) {
       schedule(inst)
       return
     }
+    const before = instances.value.find((i) => i.id === inst.id)
+    if (!before || !shouldPoll(before)) return // 已折叠/停用：暂停轮询
     await fetchData(inst)
     if (disposed) return
     // 实例可能已被删除/停用
     const current = instances.value.find((i) => i.id === inst.id)
-    if (current?.enabled) schedule(current)
+    if (current && shouldPoll(current)) schedule(current)
   }, refreshSecOf(inst) * 1000)
   timers.set(inst.id, timer)
 }
@@ -116,15 +135,23 @@ function clearTimer(id: number) {
 /** 让轮询集合与当前启用的实例保持一致；新实例立即取一次数 */
 function syncPolling() {
   if (disposed) return
-  const enabledIds = new Set(instances.value.filter((i) => i.enabled).map((i) => i.id))
+  const pollingIds = new Set(instances.value.filter(shouldPoll).map((i) => i.id))
   for (const id of [...timers.keys()]) {
-    if (!enabledIds.has(id)) clearTimer(id)
+    if (!pollingIds.has(id)) clearTimer(id)
   }
   for (const inst of instances.value) {
-    if (!inst.enabled) continue
+    if (!shouldPoll(inst)) continue
     if (!dataById.value[inst.id]) void fetchData(inst)
     if (!timers.has(inst.id)) schedule(inst)
   }
+}
+/* 进/出编辑模式时折叠语义变化，轮询集合跟着同步 */
+watch(editMode, () => syncPolling())
+/* 展开单个小组件：立即刷新一次并恢复轮询 */
+function onWidgetExpand(inst: WidgetInstance) {
+  if (!shouldPoll(inst)) return
+  void fetchData(inst, true)
+  schedule(inst)
 }
 
 onUnmounted(stopAllPolling)
@@ -236,7 +263,7 @@ async function saveEditor() {
     replaceInstance(updated)
     editor.value = null
     toast.success('已保存')
-    if (updated.enabled) {
+    if (shouldPoll(updated)) {
       await fetchData(updated, true)
       schedule(updated)
     } else {
@@ -279,7 +306,7 @@ async function toggleEnabled(inst: WidgetInstance) {
   try {
     const updated = await widgetApi.updateInstance(inst.id, { enabled: !inst.enabled })
     replaceInstance(updated)
-    if (updated.enabled) {
+    if (shouldPoll(updated)) {
       await fetchData(updated, true)
       schedule(updated)
     } else {
@@ -381,7 +408,16 @@ function widgetName(inst: WidgetInstance): string {
 <template>
   <section class="widget-section">
     <div class="section-head">
-      <h2>小组件</h2>
+      <button
+        class="section-title-btn"
+        :aria-expanded="!sectionCollapsed"
+        :aria-label="sectionCollapsed ? '展开小组件' : '折叠小组件'"
+        :title="sectionCollapsed ? '展开小组件' : '折叠小组件'"
+        @click="toggleSection"
+      >
+        <h2>小组件</h2>
+        <span class="chevron" :class="{ folded: sectionCollapsed }" aria-hidden="true">▾</span>
+      </button>
       <div class="head-actions">
         <template v-if="editMode">
           <label class="control-toggle small" title="开启后可在 Docker 容器卡片上启停容器">
@@ -418,7 +454,7 @@ function widgetName(inst: WidgetInstance): string {
       <template v-else>还没有启用的小组件，开启编辑模式添加。</template>
     </div>
 
-    <div v-else class="widget-grid">
+    <div v-else-if="!sectionCollapsed || editMode" class="widget-grid">
       <div
         v-for="inst in visibleInstances"
         :key="inst.id"
@@ -427,6 +463,7 @@ function widgetName(inst: WidgetInstance): string {
           `size-${inst.size.replace('x', '-')}`,
           `widget-${inst.widgetId}`,
           {
+            collapsed: !editMode && isWidgetCollapsed(inst.id),
             disabled: !inst.enabled,
             dragging: dragId === inst.id,
             'drop-before': dropTarget?.id === inst.id && dropTarget.pos === 'before',
@@ -440,16 +477,22 @@ function widgetName(inst: WidgetInstance): string {
         @dragend="clearDrag"
         @click.capture="onCellClickCapture"
       >
-        <component
-          :is="widgetComponents[inst.widgetId]"
+        <WidgetCollapseWrap
           v-if="inst.enabled && widgetComponents[inst.widgetId]"
-          :key="inst.widgetId === 'docker-containers' ? controlEpoch : 0"
-          :instance="inst"
-          :data="envelopeOf(inst)?.data ?? null"
-          :loading="!!fetchingIds[inst.id] && !envelopeOf(inst)"
-          :error="envelopeOf(inst) && !envelopeOf(inst)!.ok ? envelopeOf(inst)!.error ?? '' : ''"
-          @refresh="fetchData(inst, true)"
-        />
+          :instance-id="inst.id"
+          :edit-mode="editMode"
+          @expand="onWidgetExpand(inst)"
+        >
+          <component
+            :is="widgetComponents[inst.widgetId]"
+            :key="inst.widgetId === 'docker-containers' ? controlEpoch : 0"
+            :instance="inst"
+            :data="envelopeOf(inst)?.data ?? null"
+            :loading="!!fetchingIds[inst.id] && !envelopeOf(inst)"
+            :error="envelopeOf(inst) && !envelopeOf(inst)!.ok ? envelopeOf(inst)!.error ?? '' : ''"
+            @refresh="fetchData(inst, true)"
+          />
+        </WidgetCollapseWrap>
         <WidgetShell
           v-else
           :title="widgetName(inst)"
@@ -612,6 +655,25 @@ function widgetName(inst: WidgetInstance): string {
   gap: 12px;
   margin-bottom: 12px;
 }
+.section-title-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  margin: -4px -6px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.section-title-btn .chevron {
+  color: var(--text-3);
+  transition: transform 0.18s ease;
+}
+.section-title-btn .chevron.folded {
+  transform: rotate(-90deg);
+}
 .section-head h2 {
   margin: 0;
   font-size: 16px;
@@ -648,6 +710,12 @@ function widgetName(inst: WidgetInstance): string {
 .widget-cell.size-2-2 {
   grid-column: span 2;
   grid-row: span 2;
+}
+/* 折叠的小组件只占标题行高；dense 填充让后面的组件补位不留大洞 */
+.widget-grid { grid-auto-flow: row dense; }
+.widget-cell.collapsed {
+  grid-row: span 1;
+  align-self: start;
 }
 .widget-cell.disabled {
   opacity: 0.55;
@@ -805,6 +873,9 @@ function widgetName(inst: WidgetInstance): string {
   .widget-cell {
     min-width: 0;
     min-height: var(--density-widget-row, 136px);
+  }
+  .widget-cell.collapsed {
+    min-height: 0;
   }
   .widget-cell.size-2-2 {
     grid-row: auto;

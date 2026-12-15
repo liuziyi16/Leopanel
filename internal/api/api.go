@@ -107,7 +107,20 @@ func (s *Server) Handler() http.Handler {
 	// manifest and the configured logo image must load pre-login.
 	mux.HandleFunc("GET /manifest.webmanifest", s.handleManifest)
 	mux.HandleFunc("GET /favicon.svg", s.handleFavicon)
+	mux.HandleFunc("GET /icons/icon.svg", s.handleFavicon)
+	// PNG/ICO icon paths follow the custom logo too (browser-rendered
+	// PNG uploaded after login; paw fallback). iOS bookmarks and the
+	// PWA manifest read these, not the SVG.
+	for _, p := range []string{
+		"/favicon.png", "/apple-touch-icon.png",
+		"/apple-touch-icon-precomposed.png",
+		"/icons/icon-192.png", "/icons/icon-512.png",
+	} {
+		mux.HandleFunc("GET "+p, s.handleBrandingIconPNG)
+	}
+	mux.HandleFunc("GET /favicon.ico", s.handleBrandingIconICO)
 	mux.HandleFunc("GET /api/branding/logo", s.handleBrandingLogo)
+	mux.Handle("POST /api/branding/icon-png", s.requireAuth(s.handleUploadBrandingIcon))
 
 	mux.Handle("GET /api/network", s.requireAuth(s.handleNetwork))
 

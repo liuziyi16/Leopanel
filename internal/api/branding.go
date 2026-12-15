@@ -120,9 +120,14 @@ func logoIsImage(icon, style string) bool {
 func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	title := s.siteTitle()
 	icon, style := s.siteLogo()
+	// The PNG endpoints are dynamic (custom logo rendering or paw
+	// fallback), so they are correct for every branding state;
+	// maskable entries reuse the 512 rendering (logo drawn inside
+	// the safe zone by the browser renderer).
 	icons := []map[string]any{
 		{"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
 		{"src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+		{"src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
 		{"src": "/icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"},
 	}
 	if icon != "" && !logoIsImage(icon, style) {

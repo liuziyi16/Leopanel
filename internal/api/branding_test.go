@@ -1,9 +1,13 @@
 package api
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -230,4 +234,119 @@ func TestFaviconMatchesSiteLogo(t *testing.T) {
 	if code != 200 || ct != "image/svg+xml" || !strings.Contains(body, "🐬") {
 		t.Fatalf("emoji favicon: %d %s %s", code, ct, body)
 	}
+}
+
+// TestBrandingIconPNGEndpoints: PNG/ICO icon paths follow the custom
+// logo via the browser-rendered upload; paw fallback otherwise.
+func TestBrandingIconPNGEndpoints(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	srv := New(st, nil, "/nonexistent/docker.sock")
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	resp, err := http.Post(ts.URL+"/api/auth/setup", "application/json",
+		strings.NewReader(`{"password":"test-password"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	var cookie string
+	for _, c := range resp.Cookies() {
+		if c.Name == sessionCookie {
+			cookie = sessionCookie + "=" + c.Value
+		}
+	}
+	if err := st.SetSetting(setSiteLogo, "🐬"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetSetting(setSiteLogoStyle, "text"); err != nil {
+		t.Fatal(err)
+	}
+
+	get := func(path string) (int, string, []byte) {
+		r, err := http.Get(ts.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Body.Close()
+		body, _ := io.ReadAll(r.Body)
+		return r.StatusCode, r.Header.Get("Content-Type"), body
+	}
+	// Before upload: paw fallback PNG.
+	code, ct, paw := get("/apple-touch-icon.png")
+	if code != 200 || ct != "image/png" || len(paw) == 0 {
+		t.Fatalf("paw fallback: %d %s %d bytes", code, ct, len(paw))
+	}
+
+	// A distinct 512 PNG (solid teal) stands in for the browser render.
+	custom := solidPNG(t, 512)
+	upload := func(query string, auth bool) int {
+		req, _ := http.NewRequest("POST", ts.URL+"/api/branding/icon-png"+query,
+			strings.NewReader(string(custom)))
+		req.Header.Set("Content-Type", "image/png")
+		if auth {
+			req.Header.Set("Cookie", cookie)
+		}
+		r, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Body.Close()
+		io.Copy(io.Discard, r.Body)
+		return r.StatusCode
+	}
+	if code := upload("?logo=🐬&style=text", false); code != 401 {
+		t.Fatalf("unauth upload: %d", code)
+	}
+	if code := upload("?logo=🦁&style=text", true); code != 409 {
+		t.Fatalf("stale logo upload: %d", code)
+	}
+	if code := upload("?logo=🐬&style=text", true); code != 200 {
+		t.Fatalf("upload: %d", code)
+	}
+	for _, path := range []string{
+		"/apple-touch-icon.png", "/apple-touch-icon-precomposed.png",
+		"/favicon.png", "/icons/icon-192.png", "/icons/icon-512.png",
+	} {
+		code, ct, body := get(path)
+		if code != 200 || ct != "image/png" || string(body) != string(custom) {
+			t.Fatalf("%s: %d %s custom=%v", path, code, ct, string(body) == string(custom))
+		}
+	}
+	code, ct, ico := get("/favicon.ico")
+	if code != 200 || ct != "image/x-icon" || !strings.Contains(string(ico), string(custom)) {
+		t.Fatalf("ico: %d %s", code, ct)
+	}
+	// Manifest carries maskable entry.
+	_, _, manifest := get("/manifest.webmanifest")
+	if !strings.Contains(string(manifest), `"maskable"`) {
+		t.Fatalf("manifest missing maskable: %s", manifest)
+	}
+	// Logo change invalidates the stored rendering -> paw again.
+	if err := st.SetSetting(setSiteLogo, "🦁"); err != nil {
+		t.Fatal(err)
+	}
+	_, _, body := get("/apple-touch-icon.png")
+	if string(body) == string(custom) {
+		t.Fatal("stale custom icon served after logo change")
+	}
+}
+
+func solidPNG(t *testing.T, size int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, size, size))
+	for y := 0; y < size; y++ {
+		for x := 0; x < size; x++ {
+			img.SetRGBA(x, y, color.RGBA{0, 128, 128, 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }

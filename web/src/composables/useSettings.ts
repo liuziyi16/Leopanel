@@ -80,11 +80,24 @@ export interface SiteBranding {
 }
 
 export const DEFAULT_SITE_TITLE = 'Leopanel'
-export const siteBranding = ref<SiteBranding>({
-  title: DEFAULT_SITE_TITLE,
-  logo: '',
-  logoStyle: '',
-})
+/* 品牌本地缓存：模块加载即恢复，加载页（auth/status 返回前）与
+ * 登录页直接显示自定义 Logo，不再先闪内置豹爪再切换。 */
+const BRANDING_STORAGE_KEY = 'leopanel-branding'
+function cachedBranding(): SiteBranding {
+  try {
+    const raw = storageGet(BRANDING_STORAGE_KEY)
+    if (raw) {
+      const v = JSON.parse(raw) as Partial<SiteBranding>
+      return {
+        title: (v.title ?? '').trim() || DEFAULT_SITE_TITLE,
+        logo: (v.logo ?? '').trim(),
+        logoStyle: v.logoStyle ?? '',
+      }
+    }
+  } catch { /* 坏缓存走默认 */ }
+  return { title: DEFAULT_SITE_TITLE, logo: '', logoStyle: '' }
+}
+export const siteBranding = ref<SiteBranding>(cachedBranding())
 
 /** index.html 里的内置图标链接（svg/png/ico/apple），首次应用品牌时
  * 按原始属性快照，清除自定义 Logo 时逐条恢复，避免只剩一条被改坏的链接 */
@@ -102,6 +115,7 @@ export function setSiteBranding(
     logo: (logo ?? '').trim(),
     logoStyle: logoStyle ?? '',
   }
+  storageSet(BRANDING_STORAGE_KEY, JSON.stringify(siteBranding.value))
   applySiteIdentity(siteBranding.value)
 }
 
@@ -167,11 +181,15 @@ function applySiteIdentity(branding: SiteBranding) {
     document.head.appendChild(l)
     const apple = document.createElement('link')
     apple.rel = 'apple-touch-icon'
-    // iOS 不认 SVG apple-touch-icon：emoji 时保留内置 PNG，其余用自定义图
-    apple.href = type === 'image/svg+xml' ? '/apple-touch-icon.png' : href
+    apple.setAttribute('sizes', '180x180')
+    // iOS 不认 SVG apple-touch-icon：统一指向服务端动态 PNG 端点
+    // （浏览器渲染上传的自定义 Logo PNG，未上传前回落豹爪），
+    // 带 Logo 版本参数绕开 iOS 对旧图标的强缓存
+    apple.href = `/apple-touch-icon.png?v=${encodeURIComponent(branding.logo)}`
     document.head.appendChild(apple)
   }
   const token = ++faviconProbeToken
+  if (branding.logo) void uploadBrandingIconPng(branding)
   if (logoIsImage(branding.logo, branding.logoStyle)) {
     const src = logoImageSrc(branding.logo)
     // 先探活再替换：自定义 Logo 地址失效时保留内置图标，不留地球占位
@@ -189,6 +207,75 @@ function applySiteIdentity(branding: SiteBranding) {
   } else {
     restoreDefaultIcons()
   }
+}
+
+/* 模块加载即按缓存品牌定标题与图标（加载页/登录页不等接口） */
+applySiteIdentity(siteBranding.value)
+
+/* ---------- 自定义 Logo PNG 渲染上传 ----------
+ * 服务端没有 emoji 字体，apple-touch-icon / manifest PNG / ico
+ * 需要的位图由浏览器 canvas 渲染当前 Logo（emoji 或图片）后
+ * 上传，服务端公开端点再分发给 iOS 收藏与 PWA。同一 Logo 只
+ * 上传一次（localStorage 记标记）；未登录时上传会 401，清标记
+ * 等登录后 settings 同步时重试。 */
+const ICON_UPLOADED_KEY = 'leopanel-branding-icon-uploaded'
+let iconUploadInFlight = ''
+async function uploadBrandingIconPng(branding: SiteBranding) {
+  const mark = `${branding.logoStyle}\n${branding.logo}`
+  if (storageGet(ICON_UPLOADED_KEY) === mark || iconUploadInFlight === mark) return
+  iconUploadInFlight = mark
+  try {
+    const blob = await renderBrandingIconPng(branding)
+    if (!blob) return
+    const q = new URLSearchParams({ logo: branding.logo, style: branding.logoStyle })
+    const res = await fetch(`/api/branding/icon-png?${q}`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'image/png' },
+      body: blob,
+    })
+    if (res.ok) storageSet(ICON_UPLOADED_KEY, mark)
+  } catch { /* 上传失败保留服务端回落图标，下次同步再试 */ }
+  finally { if (iconUploadInFlight === mark) iconUploadInFlight = '' }
+}
+
+async function renderBrandingIconPng(branding: SiteBranding): Promise<Blob | null> {
+  const size = 512
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return null
+  // 不透明暖纸底（iOS 图标不许透明；maskable 安全区内放主体）
+  const grad = ctx.createLinearGradient(0, 0, size, size)
+  grad.addColorStop(0, '#fff7ed')
+  grad.addColorStop(1, '#ffedd5')
+  ctx.fillStyle = grad
+  ctx.fillRect(0, 0, size, size)
+  if (logoIsImage(branding.logo, branding.logoStyle)) {
+    const img = await loadImage(logoImageSrc(branding.logo))
+    if (!img) return null
+    const box = size * 0.78
+    const scale = Math.min(box / img.naturalWidth, box / img.naturalHeight)
+    const w = img.naturalWidth * scale
+    const h = img.naturalHeight * scale
+    ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h)
+  } else {
+    ctx.font = `${Math.round(size * 0.62)}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText([...branding.logo].slice(0, 4).join(''), size / 2, size / 2 + size * 0.03, size * 0.8)
+  }
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/png'))
+}
+
+function loadImage(src: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image()
+    img.onload = () => resolve(img)
+    img.onerror = () => resolve(null)
+    img.src = src
+  })
 }
 
 export async function loadPanelSettings(): Promise<Settings> {
