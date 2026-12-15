@@ -121,7 +121,7 @@ func (s *Server) handleTMDBPoster(w http.ResponseWriter, r *http.Request) {
 	cacheKey := imageBase + "|" + size + path
 	entry, cached := posterCache.get(cacheKey)
 	if !cached {
-		fetched, ferr := fetchTMDBPoster(r, cfg.ProxyURL, imageBase, size, path)
+		fetched, ferr := fetchTMDBPoster(r, s.proxyStringFor("tmdb-image"), imageBase, size, path)
 		if ferr != nil {
 			writeError(w, http.StatusBadGateway, ferr.Error())
 			return

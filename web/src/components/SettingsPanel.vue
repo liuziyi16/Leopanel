@@ -86,6 +86,20 @@ const form = reactive({
 
 const bookmarkImportOpen = ref(false)
 
+/* 未保存改动追踪（浮动保存按钮）：主表单快照不含即时保存项
+ * （主题/强调色/密度/周起始/健康开关点击即存）与 Key 输入（非空即脏）。 */
+const mainBaseline = ref('')
+function mainSnapshot() {
+  const { theme, accentColor, layoutDensity, calendarWeekStart, cardHealthCheck, gaodeKey, qweatherKey, ...rest } = form
+  void theme; void accentColor; void layoutDensity; void calendarWeekStart; void cardHealthCheck; void gaodeKey; void qweatherKey
+  return JSON.stringify(rest)
+}
+const mainDirty = computed(
+  () =>
+    !!loaded.value &&
+    (mainSnapshot() !== mainBaseline.value || !!form.gaodeKey.trim() || !!form.qweatherKey.trim()),
+)
+
 const pwd = reactive({ old: '', next: '', confirm: '' })
 const pwdBusy = ref(false)
 const pwdError = ref('')
@@ -121,6 +135,7 @@ async function load() {
     setPanelSettings(s)
     setTheme(s.theme)
     applyWallpaper(s)
+    mainBaseline.value = mainSnapshot()
   } catch (e) {
     toast.error(errorText(e))
   } finally {
@@ -132,6 +147,7 @@ onMounted(() => {
   loadTokens()
   loadServices()
   loadTmdb()
+  loadOutbound()
 })
 
 /* ---------- 即时保存串行队列 ----------
@@ -281,6 +297,7 @@ async function save() {
     form.qweatherKey = ''
     setTheme(updated.theme)
     applyWallpaper(updated, true)
+    mainBaseline.value = mainSnapshot()
     toast.success('设置已保存')
   } catch (e) {
     if (e instanceof ApiError && e.message === 'master_key_not_set') {
@@ -731,6 +748,13 @@ const tmdbProxyDisplay = ref('')
 const tmdbProxyInput = ref('')
 const tmdbBusy = ref(false)
 const tmdbTestResult = ref('')
+const tmdbBaseline = ref('')
+const tmdbDirty = computed(
+  () =>
+    JSON.stringify([tmdbApiBaseUrl.value, tmdbImageBaseUrl.value]) !== tmdbBaseline.value ||
+    !!tmdbKeyInput.value.trim() ||
+    !!tmdbProxyInput.value.trim(),
+)
 function applyTmdbConfig(r: TmdbConfigView) {
   tmdbHasKey.value = r.hasKey
   tmdbApiBaseUrl.value = r.apiBaseUrl || ''
@@ -739,6 +763,7 @@ function applyTmdbConfig(r: TmdbConfigView) {
   tmdbDefaultImageBaseUrl.value = r.defaultImageBaseUrl || tmdbDefaultImageBaseUrl.value
   tmdbHasProxy.value = r.hasProxy
   tmdbProxyDisplay.value = r.proxyDisplay || ''
+  tmdbBaseline.value = JSON.stringify([tmdbApiBaseUrl.value, tmdbImageBaseUrl.value])
 }
 async function loadTmdb() {
   try {
@@ -823,6 +848,171 @@ async function testTmdb() {
     tmdbTestResult.value = '✗ ' + errorText(e)
   } finally {
     tmdbBusy.value = false
+  }
+}
+
+// --- 外部地址与代理（服务器发起的外部请求清单 + 按类别走代理）---
+interface OutboundItem {
+  key: string
+  name: string
+  purpose: string
+  address: string
+  note?: string
+  editable?: string
+  editValue?: string
+  proxyable: boolean
+  proxy: boolean
+}
+interface OutboundView {
+  hasProxy: boolean
+  proxyDisplay: string
+  routes: Record<string, boolean>
+  items: OutboundItem[]
+}
+const outboundItems = ref<OutboundItem[]>([])
+const outboundRoutes = reactive<Record<string, boolean>>({})
+const outboundHasProxy = ref(false)
+const outboundProxyDisplay = ref('')
+const outboundProxyInput = ref('')
+const outboundBusy = ref(false)
+const outboundEdits = reactive<Record<string, string>>({})
+const outboundBaseline = ref('')
+function outboundSnapshot() {
+  return JSON.stringify([outboundRoutes, outboundEdits])
+}
+const outboundDirty = computed(
+  () =>
+    outboundItems.value.length > 0 &&
+    (outboundSnapshot() !== outboundBaseline.value || !!outboundProxyInput.value.trim()),
+)
+function applyOutbound(r: OutboundView) {
+  outboundItems.value = r.items
+  outboundHasProxy.value = r.hasProxy
+  outboundProxyDisplay.value = r.proxyDisplay || ''
+  for (const k of Object.keys(outboundRoutes)) delete outboundRoutes[k]
+  Object.assign(outboundRoutes, r.routes)
+  for (const k of Object.keys(outboundEdits)) delete outboundEdits[k]
+  for (const item of r.items) {
+    if (item.editable) outboundEdits[item.editable] = item.editValue ?? ''
+  }
+  outboundBaseline.value = outboundSnapshot()
+}
+interface OutboundStatus {
+  status: 'ok' | 'error' | 'unconfigured' | 'unknown'
+  latencyMs?: number
+  message?: string
+  checkedAt: string
+  viaProxy: boolean
+}
+const outboundStatuses = ref<Record<string, OutboundStatus>>({})
+const outboundChecking = ref(false)
+const outboundCheckedSnapshot = ref('')
+const outboundStatusStale = computed(
+  () =>
+    Object.keys(outboundStatuses.value).length > 0 &&
+    (outboundSnapshot() !== outboundCheckedSnapshot.value || !!outboundProxyInput.value.trim()),
+)
+async function checkOutbound() {
+  if (outboundChecking.value) return
+  outboundChecking.value = true
+  try {
+    const r = await request<{ statuses: Record<string, OutboundStatus> }>('/api/outbound/check', {
+      method: 'POST',
+      body: JSON.stringify({
+        proxyUrl: outboundProxyInput.value.trim(),
+        routes: { ...outboundRoutes },
+        addresses: { ...outboundEdits },
+      }),
+    })
+    outboundStatuses.value = r.statuses
+    outboundCheckedSnapshot.value = outboundSnapshot()
+  } catch (e) {
+    toast.error(`连接检测失败：${errorText(e)}`)
+  } finally {
+    outboundChecking.value = false
+  }
+}
+function statusChip(item: OutboundItem): { cls: string; label: string } {
+  const st = outboundStatuses.value[item.key]
+  if (outboundChecking.value && !st) return { cls: '', label: '检测中…' }
+  if (!st) return { cls: '', label: '未检测' }
+  const via = item.proxyable ? (st.viaProxy ? '经代理' : '直连') : ''
+  const latency = st.latencyMs != null ? ` ${st.latencyMs}ms` : ''
+  switch (st.status) {
+    case 'ok':
+      return { cls: 'green', label: `正常${latency}${via ? ' · ' + via : ''}` }
+    case 'error':
+      return { cls: 'red', label: `异常${via ? ' · ' + via : ''}` }
+    case 'unconfigured':
+      return { cls: '', label: '未配置' }
+    default:
+      return { cls: '', label: '不检测' }
+  }
+}
+async function loadOutbound() {
+  try {
+    applyOutbound(await request<OutboundView>('/api/outbound'))
+    void checkOutbound() // 打开设置自动检测一遍
+  } catch {
+    /* 设置页其他部分不受影响 */
+  }
+}
+async function saveOutbound() {
+  outboundBusy.value = true
+  try {
+    const r = await request<OutboundView>('/api/outbound', {
+      method: 'PUT',
+      body: JSON.stringify({
+        proxyUrl: outboundProxyInput.value.trim(),
+        routes: { ...outboundRoutes },
+        addresses: { ...outboundEdits },
+      }),
+    })
+    applyOutbound(r)
+    outboundProxyInput.value = ''
+    // TMDB 地址可能在此被改，同步 TMDB 区显示
+    void loadTmdb()
+    toast.success('外部地址与代理已保存')
+  } catch (e) {
+    toast.error(
+      e instanceof ApiError && e.message === 'master_key_not_set'
+        ? '未设置 LEOPANEL_MASTER_KEY 环境变量，无法保存代理凭据'
+        : errorText(e),
+    )
+  } finally {
+    outboundBusy.value = false
+  }
+}
+async function clearOutboundProxy() {
+  outboundBusy.value = true
+  try {
+    const r = await request<OutboundView>('/api/outbound', {
+      method: 'PUT',
+      body: JSON.stringify({ clearProxy: true }),
+    })
+    applyOutbound(r)
+    outboundProxyInput.value = ''
+    void loadTmdb()
+    toast.success('代理已清除，全部直连')
+  } catch (e) {
+    toast.error(errorText(e))
+  } finally {
+    outboundBusy.value = false
+  }
+}
+
+/* 浮动保存：任一区块有未保存改动时出现，点击保存全部脏区块 */
+const anyDirty = computed(() => mainDirty.value || tmdbDirty.value || outboundDirty.value)
+const saveAllBusy = ref(false)
+async function saveAll() {
+  if (saveAllBusy.value) return
+  saveAllBusy.value = true
+  try {
+    if (mainDirty.value) await save()
+    if (outboundDirty.value) await saveOutbound()
+    if (tmdbDirty.value) await saveTmdb()
+  } finally {
+    saveAllBusy.value = false
   }
 }
 
@@ -1283,6 +1473,87 @@ const themes: { value: ThemeMode; label: string }[] = [
       </div>
 
       <section class="glass panel">
+        <h2>外部地址与代理</h2>
+        <p class="faint small" style="margin: 0 0 12px">
+          下面是服务器会主动访问的全部外部地址。填一个代理服务器后，可逐项勾选哪些走代理、哪些直连；
+          TMDB 的 API 与图片默认走代理（沿用此前 TMDB 代理的设置），内网类（卡片、服务集成、探活）一般保持直连。
+        </p>
+        <div class="tmdb-field">
+          <label class="small muted">代理服务器（全局）</label>
+          <input
+            v-model="outboundProxyInput"
+            type="password"
+            autocomplete="off"
+            spellcheck="false"
+            :placeholder="
+              outboundHasProxy
+                ? `已设置（${outboundProxyDisplay}），留空沿用；填新值覆盖`
+                : '如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080'
+            "
+          />
+          <span class="faint small">
+            支持 http / https / socks5 / socks5h，可带账号密码（加密存储、不回显）。
+            与下方 TMDB 区的代理是同一个，任一处修改都会同步。
+          </span>
+        </div>
+        <div v-if="outboundItems.length" class="outbound-list">
+          <div v-for="item in outboundItems" :key="item.key" class="outbound-row">
+            <div class="outbound-main">
+              <div class="outbound-name-line">
+                <span class="outbound-name">{{ item.name }}</span>
+                <span v-if="!item.proxyable" class="chip">不经服务器</span>
+                <span v-else-if="outboundRoutes[item.key]" class="chip green">走代理</span>
+                <span v-else class="chip">直连</span>
+                <span class="chip" :class="statusChip(item).cls">{{ statusChip(item).label }}</span>
+              </div>
+              <div class="faint small">{{ item.purpose }}</div>
+              <div class="mono faint small dyn-wrap">{{ item.address }}</div>
+              <input
+                v-if="item.editable"
+                v-model="outboundEdits[item.editable]"
+                class="outbound-edit mono"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                :placeholder="item.address"
+              />
+              <div v-if="outboundStatuses[item.key]?.message" class="faint small">
+                {{ outboundStatuses[item.key].message }}
+                <template v-if="outboundStatuses[item.key].checkedAt">
+                  · 检测于 {{ formatDateTime(outboundStatuses[item.key].checkedAt) }}
+                </template>
+              </div>
+              <div v-if="item.note" class="faint small">{{ item.note }}</div>
+            </div>
+            <button
+              v-if="item.proxyable"
+              class="switch"
+              :class="{ on: outboundRoutes[item.key] }"
+              :title="outboundRoutes[item.key] ? '走代理（点击改直连）' : '直连（点击改走代理）'"
+              :aria-label="`${item.name}是否走代理`"
+              @click="outboundRoutes[item.key] = !outboundRoutes[item.key]"
+            />
+          </div>
+        </div>
+        <p v-else class="faint small">外部地址清单加载中…</p>
+        <div class="tmdb-row">
+          <button class="btn btn-primary" :disabled="outboundBusy" @click="saveOutbound">
+            保存外部地址与代理
+          </button>
+          <button v-if="outboundHasProxy" class="btn" :disabled="outboundBusy" @click="clearOutboundProxy">
+            清除代理
+          </button>
+          <button class="btn" :disabled="outboundChecking" @click="checkOutbound">
+            <span v-if="outboundChecking" class="spinner" />
+            重新检测连接
+          </button>
+          <span v-if="outboundStatusStale" class="small muted">
+            勾选/地址已改动，点「重新检测连接」按新设置对比直连与代理
+          </span>
+        </div>
+      </section>
+
+      <section class="glass panel">
         <h2>服务集成</h2>
         <p class="faint small" style="margin: 0 0 14px">
           Home Assistant / qBittorrent / Transmission / Emby
@@ -1411,7 +1682,7 @@ const themes: { value: ThemeMode; label: string }[] = [
             </span>
           </div>
           <div class="tmdb-field">
-            <label class="small muted">代理服务器（可选，填了则经代理连接 TMDB）</label>
+            <label class="small muted">代理服务器（全局，与上方「外部地址与代理」同一个）</label>
             <input
               v-model="tmdbProxyInput"
               type="password"
@@ -1999,6 +2270,18 @@ const themes: { value: ThemeMode; label: string }[] = [
       @confirm="revokeToken"
       @cancel="revokeTarget = null"
     />
+    <Transition name="float-save">
+      <button
+        v-if="anyDirty"
+        class="float-save-btn"
+        :disabled="saveAllBusy || saving || tmdbBusy || outboundBusy"
+        @click="saveAll"
+      >
+        <span v-if="saveAllBusy" class="spinner" />
+        <span class="float-save-dot" aria-hidden="true" />
+        有未保存的改动 · 保存全部
+      </button>
+    </Transition>
   </div>
 </template>
 
@@ -2217,6 +2500,93 @@ kbd {
 .tmdb-field input {
   width: 100%;
   box-sizing: border-box;
+}
+
+.outbound-list {
+  display: flex;
+  flex-direction: column;
+  margin: 6px 0 4px;
+}
+.outbound-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--border);
+}
+.outbound-row:last-child {
+  border-bottom: none;
+}
+.outbound-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.outbound-name-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.outbound-name {
+  font-weight: 650;
+  font-size: 14px;
+}
+.outbound-edit {
+  margin-top: 4px;
+  width: 100%;
+  box-sizing: border-box;
+  font-size: 13px;
+}
+.float-save-btn {
+  position: fixed;
+  left: 50%;
+  bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 90;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 22px;
+  border: none;
+  border-radius: 999px;
+  background: var(--accent, #ea580c);
+  color: #fff;
+  font: inherit;
+  font-size: 14.5px;
+  font-weight: 650;
+  cursor: pointer;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  min-height: 48px;
+  white-space: nowrap;
+}
+.float-save-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+.float-save-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #fff;
+  flex: none;
+}
+.float-save-enter-active,
+.float-save-leave-active {
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+.float-save-enter-from,
+.float-save-leave-to {
+  opacity: 0;
+  transform: translateX(-50%) translateY(12px);
+}
+@media (max-width: 720px) {
+  .float-save-btn {
+    bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+    max-width: calc(100vw - 32px);
+  }
 }
 .service-list {
   display: flex;

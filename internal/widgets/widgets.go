@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/liuziyi16/leopanel/internal/outbound"
 	"github.com/liuziyi16/leopanel/internal/store"
 )
 
@@ -73,6 +74,9 @@ type Deps struct {
 	Weather        func(ctx context.Context) (any, error) // nil = 前端自取 /api/weather
 	TMDBBaseURL    string                                 // test hook; default api.themoviedb.org/3
 	TMDBHTTPClient *http.Client                           // test hook; default 10s timeout, TLS verified
+	// ProxyFor resolves proxy routing for probe widgets (outbound
+	// category "probe"); nil = direct.
+	ProxyFor func(category string) *url.URL
 }
 
 func (d *Deps) now() time.Time {
@@ -85,6 +89,13 @@ func (d *Deps) now() time.Time {
 func (d *Deps) httpClient() *http.Client {
 	if d.HTTPClient != nil {
 		return d.HTTPClient
+	}
+	if d.ProxyFor != nil {
+		if proxy := d.ProxyFor("probe"); proxy != nil {
+			tr := defaultProbeClient.Transport.(*http.Transport).Clone()
+			tr.Proxy = http.ProxyURL(proxy)
+			return &http.Client{Transport: tr, CheckRedirect: defaultProbeClient.CheckRedirect}
+		}
 	}
 	return defaultProbeClient
 }
@@ -107,6 +118,11 @@ var defaultProbeClient = &http.Client{
 func (d *Deps) dial(ctx context.Context, network, addr string) (net.Conn, error) {
 	if d.DialContext != nil {
 		return d.DialContext(ctx, network, addr)
+	}
+	if d.ProxyFor != nil {
+		if proxy := d.ProxyFor("probe"); proxy != nil {
+			return outbound.DialViaProxy(ctx, proxy, addr)
+		}
 	}
 	var dialer net.Dialer
 	return dialer.DialContext(ctx, network, addr)

@@ -218,9 +218,22 @@ func ValidateBaseURL(raw string) (string, error) {
 
 // client builds an HTTP client pinned to base's host: at most 3
 // redirects, never to a different host (SSRF guard), 5s timeout.
+// ProxyFor resolves per-category proxy routing ("services" for
+// integrations, "magpie" for the usage API); set by the api layer.
+var ProxyFor func(category string) *url.URL
+
 func client(base string, skipTLSVerify bool, jar http.CookieJar) *http.Client {
+	return clientCat(base, skipTLSVerify, jar, "services")
+}
+
+func clientCat(base string, skipTLSVerify bool, jar http.CookieJar, category string) *http.Client {
 	baseURL, _ := url.Parse(base)
 	tr := &http.Transport{}
+	if ProxyFor != nil {
+		if proxy := ProxyFor(category); proxy != nil {
+			tr.Proxy = http.ProxyURL(proxy)
+		}
+	}
 	if skipTLSVerify {
 		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} // user opt-in for self-signed qB
 	}

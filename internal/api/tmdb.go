@@ -69,10 +69,9 @@ func (s *Server) tmdbConfig() (widgets.TMDBConfig, error) {
 	if err != nil {
 		return widgets.TMDBConfig{}, err
 	}
-	proxy, err := s.decryptSetting(setTMDBProxyEnc, "TMDB 代理地址")
-	if err != nil {
-		return widgets.TMDBConfig{}, err
-	}
+	// Global proxy, routed per category (外部地址与代理）: the API
+	// category toggle decides here; posters use tmdb-image.
+	proxy := s.proxyStringFor("tmdb-api")
 	base, _ := s.st.Setting(setTMDBApiBaseURL)
 	imageBase, _ := s.st.Setting(setTMDBImageBaseURL)
 	return widgets.TMDBConfig{
@@ -82,7 +81,7 @@ func (s *Server) tmdbConfig() (widgets.TMDBConfig, error) {
 
 func (s *Server) tmdbConfigView() map[string]any {
 	keyEnc, _ := s.st.Setting(setTMDBKeyEnc)
-	proxyEnc, _ := s.st.Setting(setTMDBProxyEnc)
+	hasProxy := s.hasGlobalProxy()
 	base, _ := s.st.Setting(setTMDBApiBaseURL)
 	if normalized, err := widgets.NormalizeTMDBBaseURL(base); err == nil {
 		base = normalized
@@ -92,8 +91,8 @@ func (s *Server) tmdbConfigView() map[string]any {
 		imageBase = normalized
 	}
 	proxyDisplay := ""
-	if proxyEnc != "" {
-		if proxy, err := s.decryptSetting(setTMDBProxyEnc, "TMDB 代理地址"); err == nil {
+	if hasProxy {
+		if proxy, err := s.globalProxy(); err == nil {
 			proxyDisplay = widgets.RedactedProxy(proxy)
 		} else {
 			proxyDisplay = "已设置（无法解密）"
@@ -105,7 +104,7 @@ func (s *Server) tmdbConfigView() map[string]any {
 		"defaultBaseUrl":      widgets.DefaultTMDBBaseURL,
 		"imageBaseUrl":        imageBase, // "" = default
 		"defaultImageBaseUrl": widgets.DefaultTMDBImageBaseURL,
-		"hasProxy":            proxyEnc != "",
+		"hasProxy":            hasProxy,
 		"proxyDisplay":        proxyDisplay,
 	}
 }
@@ -197,18 +196,15 @@ func (s *Server) handlePutTMDBConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// The proxy is global now; editing it here updates the shared
+	// value (and the legacy TMDB key) — see outbound.go.
 	if req.ClearProxy {
-		if err := s.st.SetSetting(setTMDBProxyEnc, ""); err != nil {
+		if err := s.storeGlobalProxy(""); err != nil {
 			storeError(w, err)
 			return
 		}
 	} else if proxy != nil {
-		enc, err := s.box.Encrypt(*proxy)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "internal_error")
-			return
-		}
-		if err := s.st.SetSetting(setTMDBProxyEnc, enc); err != nil {
+		if err := s.storeGlobalProxy(*proxy); err != nil {
 			storeError(w, err)
 			return
 		}

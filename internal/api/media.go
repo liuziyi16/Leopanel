@@ -70,7 +70,8 @@ func (s *Server) mediaHTTPClient() *http.Client {
 		return s.mediaClient
 	}
 	return &http.Client{
-		Timeout: 15 * time.Second,
+		Timeout:   15 * time.Second,
+		Transport: s.applyProxy("wallpaper", &http.Transport{}),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
 				return errors.New("重定向次数过多")
@@ -89,10 +90,10 @@ func (s *Server) iconHTTPClient() *http.Client {
 	}
 	return &http.Client{
 		Timeout: 8 * time.Second,
-		Transport: &http.Transport{
+		Transport: s.applyProxy("cards", &http.Transport{
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // LAN favicon fetch, see above
 			DialContext:     (&net.Dialer{Timeout: 4 * time.Second}).DialContext,
-		},
+		}),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
 				return errors.New("重定向次数过多")

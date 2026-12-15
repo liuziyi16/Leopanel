@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/liuziyi16/leopanel/internal/outbound"
 	"github.com/liuziyi16/leopanel/internal/store"
 )
 
@@ -107,7 +109,17 @@ func Check(ctx context.Context, c store.Cert) store.Cert {
 	return out
 }
 
+// ProxyFor resolves proxy routing (outbound category "certs");
+// set by the api layer. When routed, the TLS dial goes through a
+// CONNECT/SOCKS5 tunnel.
+var ProxyFor func(category string) *url.URL
+
 func dial(ctx context.Context, addr, serverName string, insecure bool) (*x509.Certificate, error) {
+	if ProxyFor != nil {
+		if proxy := ProxyFor(outbound.Certs); proxy != nil {
+			return dialViaProxy(ctx, proxy, addr, serverName, insecure)
+		}
+	}
 	d := &tls.Dialer{
 		NetDialer: &net.Dialer{Timeout: 5 * time.Second},
 		Config: &tls.Config{
@@ -175,4 +187,27 @@ func CheckAll(ctx context.Context, st *store.Store) {
 	for range list {
 		<-done
 	}
+}
+
+func dialViaProxy(ctx context.Context, proxy *url.URL, addr, serverName string, insecure bool) (*x509.Certificate, error) {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	raw, err := outbound.DialViaProxy(ctx, proxy, addr)
+	if err != nil {
+		return nil, err
+	}
+	conn := tls.Client(raw, &tls.Config{
+		ServerName:         serverName,
+		InsecureSkipVerify: insecure, //nolint:gosec // retry path only reads cert info, see Check
+		MinVersion:         tls.VersionTLS12,
+	})
+	defer conn.Close()
+	if err := conn.HandshakeContext(ctx); err != nil {
+		return nil, err
+	}
+	peers := conn.ConnectionState().PeerCertificates
+	if len(peers) == 0 {
+		return nil, fmt.Errorf("server presented no certificate")
+	}
+	return peers[0], nil
 }

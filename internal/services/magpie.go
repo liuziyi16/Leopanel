@@ -39,7 +39,7 @@ func FetchMagpie(ctx context.Context, baseURL, gatewayKey string) MagpieUsage {
 	if gatewayKey != "" {
 		headers["Authorization"] = "Bearer " + gatewayKey
 	}
-	c := client(base, false, nil)
+	c := clientCat(base, false, nil, "magpie")
 	// Periods + quotas are independent: fetch concurrently instead
 	// of five sequential round trips (each up to the 5s client
 	// timeout when magpie is down).

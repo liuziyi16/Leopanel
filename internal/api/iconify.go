@@ -58,7 +58,8 @@ func (s *Server) iconifyHTTPClient() *http.Client {
 		return s.iconifyClient
 	}
 	return &http.Client{
-		Timeout: 8 * time.Second,
+		Timeout:   8 * time.Second,
+		Transport: s.applyProxy("iconify", &http.Transport{}),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
 				return errors.New("重定向次数过多")

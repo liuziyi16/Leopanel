@@ -267,7 +267,7 @@ func (s *Server) settingsViewOf() settingsView {
 	siteLogo, siteLogoStyle := s.siteLogo()
 	gaodeEnc, _ := s.st.Setting(setGaodeKeyEnc)
 	tmdbKeyEnc, _ := s.st.Setting(setTMDBKeyEnc)
-	tmdbProxyEnc, _ := s.st.Setting(setTMDBProxyEnc)
+	hasProxy := s.hasGlobalProxy()
 	tmdbBase, _ := s.st.Setting(setTMDBApiBaseURL)
 	tmdbImageBase, _ := s.st.Setting(setTMDBImageBaseURL)
 	qweatherEnc, _ := s.st.Setting(setQweatherKeyEnc)
@@ -299,7 +299,7 @@ func (s *Server) settingsViewOf() settingsView {
 		HasTmdbKey:        tmdbKeyEnc != "",
 		TmdbApiBaseURL:    tmdbBase,
 		TmdbImageBaseURL:  tmdbImageBase,
-		HasTmdbProxy:      tmdbProxyEnc != "",
+		HasTmdbProxy:      hasProxy,
 	}
 }
 

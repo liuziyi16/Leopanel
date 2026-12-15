@@ -26,8 +26,10 @@ var fullNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*[A-Za-z0-9]/[A-Za-
 func ValidFullName(s string) bool { return fullNameRe.MatchString(s) }
 
 type Client struct {
-	http *http.Client
-	st   *store.Store
+	// ProxyFor resolves proxy routing (outbound category "github").
+	ProxyFor func(category string) *url.URL
+	http     *http.Client
+	st       *store.Store
 
 	// Injectable for tests; zero values use production defaults.
 	baseURL string
@@ -46,6 +48,15 @@ func New(st *store.Store) *Client {
 		st:       st,
 		trending: map[string]*trendingEntry{},
 	}
+}
+
+func (c *Client) httpClient() *http.Client {
+	if c.ProxyFor != nil {
+		if proxy := c.ProxyFor("github"); proxy != nil {
+			return &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(proxy)}}
+		}
+	}
+	return c.http
 }
 
 func (c *Client) base() string {
@@ -149,7 +160,7 @@ func (c *Client) fetchReleases(ctx context.Context, fullName string) ([]store.Re
 	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := c.http.Do(req)
+	resp, err := c.httpClient().Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -394,7 +405,7 @@ func (c *Client) fetchTrending(ctx context.Context, days int, language string) (
 	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := c.http.Do(req)
+	resp, err := c.httpClient().Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("GitHub 请求失败: %v", err)
 	}

@@ -69,10 +69,10 @@ func (s *Server) healthHTTPClient() *http.Client {
 		return s.healthClient
 	}
 	return &http.Client{
-		Transport: &http.Transport{
+		Transport: s.applyProxy("cards", &http.Transport{
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // LAN services, see file header
 			DialContext:     (&net.Dialer{Timeout: 2 * time.Second}).DialContext,
-		},
+		}),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 3 {
 				return errors.New("重定向次数过多")

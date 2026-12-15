@@ -75,9 +75,12 @@ type cacheEntry struct {
 }
 
 type Service struct {
-	http  *http.Client
-	mu    sync.Mutex
-	cache map[string]cacheEntry
+	// ProxyFor resolves per-provider proxy routing (outbound
+	// categories weather-openmeteo/-gaode/-qweather); nil = direct.
+	ProxyFor func(category string) *url.URL
+	http     *http.Client
+	mu       sync.Mutex
+	cache    map[string]cacheEntry
 }
 
 func New() *Service {
@@ -178,7 +181,21 @@ func (s *Service) getJSON(ctx context.Context, rawURL string, headers map[string
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := s.http.Do(req)
+	client := s.http
+	if s.ProxyFor != nil {
+		category := "weather-openmeteo"
+		host := req.URL.Hostname()
+		switch {
+		case strings.HasSuffix(host, "amap.com"):
+			category = "weather-gaode"
+		case !strings.HasSuffix(host, "open-meteo.com"):
+			category = "weather-qweather"
+		}
+		if proxy := s.ProxyFor(category); proxy != nil {
+			client = &http.Client{Timeout: 8 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(proxy)}}
+		}
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return friendlyNetError(err)
 	}

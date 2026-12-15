@@ -33,29 +33,30 @@ const (
 // backupSettings is the exportable subset of settings. Pointer fields
 // on import distinguish "absent" (keep current) from "set to empty".
 type backupSettings struct {
-	WeatherCity       *string `json:"weatherCity,omitempty"`
-	WeatherProvider   *string `json:"weatherProvider,omitempty"`
-	QweatherHost      *string `json:"qweatherHost,omitempty"`
-	Theme             *string `json:"theme,omitempty"`
-	LanCidrs          *string `json:"lanCidrs,omitempty"`
-	WallpaperSource   *string `json:"wallpaperSource,omitempty"`
-	WallpaperRefresh  *string `json:"wallpaperRefresh,omitempty"`
-	WallpaperURL      *string `json:"wallpaperUrl,omitempty"`
-	WallpaperBlur     *int    `json:"wallpaperBlur,omitempty"`
-	WallpaperDim      *int    `json:"wallpaperDim,omitempty"`
-	DefaultOpenMode   *string `json:"defaultOpenMode,omitempty"`
-	SearchEngine      *string `json:"searchEngine,omitempty"`
-	CustomSearchURL   *string `json:"customSearchUrl,omitempty"`
-	CustomCSS         *string `json:"customCss,omitempty"`
-	SiteTitle         *string `json:"siteTitle,omitempty"`
-	SiteLogo          *string `json:"siteLogo,omitempty"`
-	SiteLogoStyle     *string `json:"siteLogoStyle,omitempty"`
-	AccentColor       *string `json:"accentColor,omitempty"`
-	CardHealthCheck   *bool   `json:"cardHealthCheck,omitempty"`
-	LayoutDensity     *string `json:"layoutDensity,omitempty"`
-	CalendarWeekStart *string `json:"calendarWeekStart,omitempty"`
-	TmdbApiBaseURL    *string `json:"tmdbApiBaseUrl,omitempty"`
-	TmdbImageBaseURL  *string `json:"tmdbImageBaseUrl,omitempty"`
+	WeatherCity       *string          `json:"weatherCity,omitempty"`
+	WeatherProvider   *string          `json:"weatherProvider,omitempty"`
+	QweatherHost      *string          `json:"qweatherHost,omitempty"`
+	Theme             *string          `json:"theme,omitempty"`
+	LanCidrs          *string          `json:"lanCidrs,omitempty"`
+	WallpaperSource   *string          `json:"wallpaperSource,omitempty"`
+	WallpaperRefresh  *string          `json:"wallpaperRefresh,omitempty"`
+	WallpaperURL      *string          `json:"wallpaperUrl,omitempty"`
+	WallpaperBlur     *int             `json:"wallpaperBlur,omitempty"`
+	WallpaperDim      *int             `json:"wallpaperDim,omitempty"`
+	DefaultOpenMode   *string          `json:"defaultOpenMode,omitempty"`
+	SearchEngine      *string          `json:"searchEngine,omitempty"`
+	CustomSearchURL   *string          `json:"customSearchUrl,omitempty"`
+	CustomCSS         *string          `json:"customCss,omitempty"`
+	SiteTitle         *string          `json:"siteTitle,omitempty"`
+	SiteLogo          *string          `json:"siteLogo,omitempty"`
+	SiteLogoStyle     *string          `json:"siteLogoStyle,omitempty"`
+	AccentColor       *string          `json:"accentColor,omitempty"`
+	CardHealthCheck   *bool            `json:"cardHealthCheck,omitempty"`
+	LayoutDensity     *string          `json:"layoutDensity,omitempty"`
+	CalendarWeekStart *string          `json:"calendarWeekStart,omitempty"`
+	TmdbApiBaseURL    *string          `json:"tmdbApiBaseUrl,omitempty"`
+	TmdbImageBaseURL  *string          `json:"tmdbImageBaseUrl,omitempty"`
+	ProxyRoutes       *map[string]bool `json:"proxyRoutes,omitempty"` // toggles only; proxy credentials never exported
 }
 
 type backupFile struct {
@@ -118,6 +119,7 @@ func (s *Server) buildBackup() (backupFile, error) {
 			CalendarWeekStart: strPtr(view.CalendarWeekStart),
 			TmdbApiBaseURL:    strPtr(view.TmdbApiBaseURL),
 			TmdbImageBaseURL:  strPtr(view.TmdbImageBaseURL),
+			ProxyRoutes:       func() *map[string]bool { r := s.proxyRoutes(); return &r }(),
 		},
 	}, nil
 }
@@ -459,6 +461,17 @@ func validateBackupSettings(in backupSettings) (map[string]string, error) {
 			return nil, err
 		}
 		out[setTMDBImageBaseURL] = base
+	}
+	if in.ProxyRoutes != nil {
+		routes := map[string]bool{}
+		for k, v := range *in.ProxyRoutes {
+			if !outboundKnown(k) {
+				return nil, fmt.Errorf("设置 proxyRoutes 含未知类别 %q", k)
+			}
+			routes[k] = v
+		}
+		raw, _ := json.Marshal(routes)
+		out[setProxyRoutes] = string(raw)
 	}
 	if in.CustomCSS != nil {
 		css := sanitizeCustomCSS(*in.CustomCSS)

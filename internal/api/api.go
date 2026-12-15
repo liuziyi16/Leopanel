@@ -13,8 +13,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/liuziyi16/leopanel/internal/certs"
 	"github.com/liuziyi16/leopanel/internal/githubmon"
 	"github.com/liuziyi16/leopanel/internal/secret"
+	"github.com/liuziyi16/leopanel/internal/services"
 	"github.com/liuziyi16/leopanel/internal/store"
 	"github.com/liuziyi16/leopanel/internal/weather"
 	"github.com/liuziyi16/leopanel/internal/webui"
@@ -62,7 +64,7 @@ type Server struct {
 }
 
 func New(st *store.Store, box *secret.Box, dockerSocket string) *Server {
-	return &Server{
+	s := &Server{
 		st:            st,
 		box:           box,
 		weather:       weather.New(),
@@ -70,6 +72,14 @@ func New(st *store.Store, box *secret.Box, dockerSocket string) *Server {
 		dockerSocket:  dockerSocket,
 		loginFailures: map[string][]time.Time{},
 	}
+	// Per-category proxy routing for server-initiated requests
+	// (see outbound.go). Package-level hooks for services/certs,
+	// whose fetch functions take no client parameter.
+	s.weather.ProxyFor = s.proxyFor
+	s.github.ProxyFor = s.proxyFor
+	services.ProxyFor = s.proxyFor
+	certs.ProxyFor = s.proxyFor
+	return s
 }
 
 // Github exposes the monitor for background polling from main.

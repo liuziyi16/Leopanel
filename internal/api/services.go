@@ -88,6 +88,9 @@ func (s *Server) registerServiceRoutes(mux *http.ServeMux) {
 	mux.Handle("DELETE /api/services/{id}", s.requireAuth(s.handleDeleteService))
 
 	mux.Handle("GET /api/services/{id}/emby/poster/{itemId}", s.requireAuth(s.handleEmbyPoster))
+	mux.Handle("GET /api/outbound", s.requireAuth(s.handleGetOutbound))
+	mux.Handle("PUT /api/outbound", s.requireAuth(s.handlePutOutbound))
+	mux.Handle("POST /api/outbound/check", s.requireAuth(s.handleCheckOutbound))
 	mux.Handle("GET /api/media/tmdb/config", s.requireAuth(s.handleGetTMDBConfig))
 	mux.Handle("PUT /api/media/tmdb/config", s.requireAuth(s.handlePutTMDBConfig))
 	mux.Handle("POST /api/media/tmdb/test", s.requireAuth(s.handleTestTMDB))

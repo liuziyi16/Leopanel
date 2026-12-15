@@ -29,6 +29,7 @@ func (s *Server) registerWidgetRoutes(mux *http.ServeMux) {
 			DockerSocket: s.dockerSocket,
 			Store:        s.st,
 			TMDBConfig:   s.tmdbConfig,
+			ProxyFor:     s.proxyFor,
 			Weather: func(ctx context.Context) (any, error) {
 				return s.weather.Get(ctx, s.weatherConfig())
 			},
