@@ -421,6 +421,13 @@ func TestMoviePilotSubscribeStatus(t *testing.T) {
 	_, h, cookie := newServiceTestServer(t, true)
 	mock, mp := newMockMoviePilot(t, false)
 	seedMoviePilotSubs(mock, mp.URL)
+	mock.history = map[string][]map[string]any{
+		"电影": {{"id": 91, "name": "老电影", "year": "2020", "type": "电影",
+			"media_source": "themoviedb", "media_id": "777",
+			"date": "2026-01-01 10:00:00"}},
+		"电视剧": {{"id": 92, "name": "完结剧", "year": "2024", "type": "电视剧",
+			"date": "2026-02-01 10:00:00"}},
+	}
 
 	status := func(query string) (int, moviePilotStatusResult) {
 		code, resp := doServiceReq(t, h, cookie, "GET",
@@ -454,6 +461,28 @@ func TestMoviePilotSubscribeStatus(t *testing.T) {
 	}
 	if code, _ := status("tmdbId=abc"); code != 400 {
 		t.Fatalf("bad tmdbId want 400, got %d", code)
+	}
+	// Completed (history) match by tmdb identity and by title.
+	if _, result := status("tmdbId=777"); result.Status != "completed" ||
+		!result.Completed || result.Subscribed || result.Subscription == nil {
+		t.Fatalf("completed tmdb status: %+v", result)
+	}
+	if _, result := status("title=" + url.QueryEscape("完结剧") + "&year=2024&kind=tv"); result.Status != "completed" {
+		t.Fatalf("completed title status: %+v", result)
+	}
+	if _, result := status("title=" + url.QueryEscape("完结剧") + "&year=2025&kind=tv"); result.Status != "none" {
+		t.Fatalf("wrong-year history must not match: %+v", result)
+	}
+	if _, result := status("tmdbId=202&season=2"); result.Status != "active" {
+		t.Fatalf("active status field: %+v", result)
+	}
+	// Subscribe POST is guarded against history duplicates.
+	code, resp := doServiceReq(t, h, cookie, "POST", "/api/moviepilot/subscribe",
+		`{"title":"老电影","year":"2020","kind":"movie","tmdbId":777}`)
+	var sub moviePilotSubscribeResult
+	json.Unmarshal([]byte(resp), &sub)
+	if code != 200 || sub.State != "completed" || !sub.Ok || len(mock.creates) != 0 {
+		t.Fatalf("completed subscribe guard: %d %+v creates=%d", code, sub, len(mock.creates))
 	}
 }
 

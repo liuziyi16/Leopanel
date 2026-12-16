@@ -12,8 +12,11 @@ import PanelIcon from './PanelIcon.vue'
  *   展开面板头部是拖动手柄，可拖到任意位置（贴边吸附、钳制在视口内，
  *   位置记 localStorage，头部有重置位置按钮）；靠近右/下边缘时面板向
  *   左/上展开，不溢出屏幕。细条本身也可拖（移动超过阈值算拖动不算点击）。
- * - 手机（≤720px）：左下角悬浮 ☰ 钮（顶栏已满，不再占流内空间），
- *   点开悬浮目录面板，点分组跳转并收起，点面板外收起。
+ * - 手机（≤720px）：悬浮 ☰ 钮可拖动（贴左右边吸附、位置记 localStorage，
+ *   面板按按钮位置自动上下/左右翻转）；拖到屏幕顶部或在面板里点
+ *   「固定到顶栏」可停靠进顶栏第一行（Teleport 进 .topbar-inner，
+ *   顶栏按钮略压缩让位），停靠态拖下/面板里点「悬浮显示」恢复悬浮。
+ *   点开目录面板，点分组跳转并收起，点面板外收起。
  * 点击分组由 HomeView 处理（展开折叠分组 + 平滑滚动）。
  */
 const props = defineProps<{ groups: Group[]; activeId: number | null }>()
@@ -22,10 +25,125 @@ const emit = defineEmits<{ goto: [group: Group] }>()
 /* ---------- 手机端悬浮目录开合 ---------- */
 const mobileOpen = ref(false)
 function toggleMobile() {
+  if (mSuppressClick) return
   mobileOpen.value = !mobileOpen.value
 }
 function initialOf(group: Group): string {
   return (group.name.trim()[0] ?? '?').toUpperCase()
+}
+
+/* ---------- 手机端：悬浮拖动 / 顶栏停靠 ---------- */
+const MOBILE_MODE_KEY = 'leopanel-group-directory-mobile-mode'
+const MOBILE_POS_KEY = 'leopanel-group-directory-mobile-pos'
+const BTN = 46
+const isMobile = ref(false)
+const mobileMode = ref<'float' | 'dock'>(
+  storageGet(MOBILE_MODE_KEY) === 'dock' ? 'dock' : 'float',
+)
+const mobilePos = ref<{ x: number; y: number } | null>(null)
+const mobileDragging = ref(false)
+const docked = computed(() => isMobile.value && mobileMode.value === 'dock')
+
+function clampMobile(x: number, y: number) {
+  return {
+    x: Math.min(Math.max(x, 8), Math.max(8, window.innerWidth - BTN - 8)),
+    y: Math.min(Math.max(y, 8), Math.max(8, window.innerHeight - BTN - 12)),
+  }
+}
+function loadMobilePos() {
+  try {
+    const raw = storageGet(MOBILE_POS_KEY)
+    if (raw) {
+      const p = JSON.parse(raw) as { x?: unknown; y?: unknown }
+      if (typeof p.x === 'number' && typeof p.y === 'number') {
+        mobilePos.value = clampMobile(p.x, p.y)
+        return
+      }
+    }
+  } catch { /* 坏数据走默认 */ }
+  mobilePos.value = clampMobile(12, window.innerHeight - BTN - 72)
+}
+function persistMobile() {
+  storageSet(MOBILE_MODE_KEY, mobileMode.value)
+  if (mobilePos.value) storageSet(MOBILE_POS_KEY, JSON.stringify(mobilePos.value))
+}
+function setMobileMode(mode: 'float' | 'dock') {
+  mobileMode.value = mode
+  mobileOpen.value = false
+  persistMobile()
+}
+function resetMobilePos() {
+  storageRemove(MOBILE_POS_KEY)
+  mobilePos.value = clampMobile(12, window.innerHeight - BTN - 72)
+  persistMobile()
+}
+/** 面板翻转：按钮在下半屏面板向上开，右半屏面板右对齐 */
+const mobilePanelAbove = computed(
+  () => docked.value || (mobilePos.value?.y ?? 0) > window.innerHeight / 2,
+)
+const mobilePanelStyle = computed(() => {
+  if (!isMobile.value || docked.value || !mobilePos.value) return undefined
+  const avail = mobilePanelAbove.value
+    ? mobilePos.value.y - 18
+    : window.innerHeight - mobilePos.value.y - BTN - 18
+  return { maxHeight: `${Math.max(180, Math.min(520, avail))}px` }
+})
+const mobilePanelRight = computed(
+  () => !docked.value && (mobilePos.value?.x ?? 0) > window.innerWidth / 2,
+)
+
+let mDrag: { px: number; py: number; x: number; y: number; fromDock: boolean } | null = null
+let mSuppressClick = false
+function onMobileDragStart(e: PointerEvent) {
+  if (!isMobile.value || e.button !== 0) return
+  if (docked.value) {
+    // 停靠态：按下记录，拖下超过阈值转为悬浮跟随
+    mDrag = { px: e.clientX, py: e.clientY, x: e.clientX - BTN / 2, y: e.clientY - BTN / 2, fromDock: true }
+  } else {
+    if (!mobilePos.value) loadMobilePos()
+    mDrag = { px: e.clientX, py: e.clientY, x: mobilePos.value!.x, y: mobilePos.value!.y, fromDock: false }
+  }
+  window.addEventListener('pointermove', onMobileDragMove, { passive: false })
+  window.addEventListener('pointerup', onMobileDragEnd, { once: true })
+  window.addEventListener('pointercancel', onMobileDragEnd, { once: true })
+}
+function onMobileDragMove(e: PointerEvent) {
+  if (!mDrag) return
+  const dx = e.clientX - mDrag.px
+  const dy = e.clientY - mDrag.py
+  if (!mobileDragging.value && Math.hypot(dx, dy) <= 8) return
+  e.preventDefault()
+  if (mDrag.fromDock) {
+    if (dy < 20) return // 停靠态只认向下拖出
+    mobileMode.value = 'float'
+    mDrag.fromDock = false
+    mDrag.x = e.clientX - BTN / 2
+    mDrag.y = e.clientY - BTN / 2
+    mDrag.px = e.clientX
+    mDrag.py = e.clientY
+  }
+  mobileDragging.value = true
+  mobileOpen.value = false
+  mobilePos.value = clampMobile(mDrag.x + (e.clientX - mDrag.px), mDrag.y + (e.clientY - mDrag.py))
+}
+function onMobileDragEnd() {
+  window.removeEventListener('pointermove', onMobileDragMove)
+  if (mobileDragging.value && mobilePos.value) {
+    if (mobilePos.value.y <= 56) {
+      // 拖到顶部区域：停靠进顶栏
+      mobileMode.value = 'dock'
+    } else {
+      // 贴左右边吸附
+      const vw = window.innerWidth
+      const x = mobilePos.value.x + BTN / 2 < vw / 2 ? 12 : vw - BTN - 12
+      mobilePos.value = clampMobile(x, mobilePos.value.y)
+    }
+    persistMobile()
+    mSuppressClick = true
+    window.setTimeout(() => { mSuppressClick = false }, 50)
+  }
+  mobileDragging.value = false
+  mDrag = null
 }
 
 /* ---------- 桌面端：位置 / 展开 / 拖动 ---------- */
@@ -45,9 +163,13 @@ const dragging = ref(false)
 const pos = ref<{ x: number; y: number } | null>(null)
 
 const stripHeight = computed(() => 20 + props.groups.length * 14)
-const rootStyle = computed(() =>
-  pos.value ? { left: `${pos.value.x}px`, top: `${pos.value.y}px` } : undefined,
-)
+const rootStyle = computed(() => {
+  if (isMobile.value) {
+    if (docked.value || !mobilePos.value) return undefined
+    return { left: `${mobilePos.value.x}px`, top: `${mobilePos.value.y}px` }
+  }
+  return pos.value ? { left: `${pos.value.x}px`, top: `${pos.value.y}px` } : undefined
+})
 /** 靠近右边缘时面板向左展开；靠近下边缘时向上展开 */
 const flipX = computed(
   () => !!pos.value && pos.value.x + PANEL_W > window.innerWidth - EDGE,
@@ -162,6 +284,12 @@ function onPointerMove(e: PointerEvent) {
 }
 function onResize() {
   if (pos.value) pos.value = clampPos(pos.value.x, pos.value.y)
+  if (mobilePos.value) mobilePos.value = clampMobile(mobilePos.value.x, mobilePos.value.y)
+}
+let mobileMql: MediaQueryList | null = null
+function onMobileMql(e: MediaQueryListEvent) {
+  isMobile.value = e.matches
+  mobileOpen.value = false
 }
 function onKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape' && expanded.value) collapseNow()
@@ -224,6 +352,10 @@ function onGoto(group: Group) {
 
 onMounted(() => {
   loadPos()
+  loadMobilePos()
+  mobileMql = window.matchMedia('(max-width: 720px)')
+  isMobile.value = mobileMql.matches
+  mobileMql.addEventListener('change', onMobileMql)
   window.addEventListener('pointermove', onPointerMove, { passive: true })
   window.addEventListener('resize', onResize)
   window.addEventListener('keydown', onKeydown)
@@ -237,14 +369,17 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
   document.removeEventListener('pointerdown', onDocPointerDown)
   window.removeEventListener('pointermove', onDragMove)
+  window.removeEventListener('pointermove', onMobileDragMove)
+  mobileMql?.removeEventListener('change', onMobileMql)
 })
 </script>
 
 <template>
+  <Teleport to=".topbar-inner" :disabled="!docked">
   <nav
     ref="rootEl"
     class="group-directory"
-    :class="{ 'mobile-open': mobileOpen, expanded, dragging, 'flip-x': flipX, 'flip-y': flipY, 'hover-suppressed': hoverSuppressed }"
+    :class="{ 'mobile-open': mobileOpen, expanded, dragging, docked, 'mobile-dragging': mobileDragging, 'panel-above': mobilePanelAbove, 'panel-right': mobilePanelRight, 'flip-x': flipX, 'flip-y': flipY, 'hover-suppressed': hoverSuppressed }"
     @mouseleave="hoverSuppressed = false"
     :style="rootStyle"
     aria-label="分组目录"
@@ -273,15 +408,16 @@ onBeforeUnmount(() => {
     <button
       class="dir-toggle glass"
       :aria-expanded="mobileOpen"
-      title="分组目录"
+      :title="docked ? '分组目录（拖下恢复悬浮）' : '分组目录（可拖动，拖到顶部固定到顶栏）'"
       aria-label="分组目录"
       @click="toggleMobile"
+      @pointerdown="onMobileDragStart"
     >
       <span aria-hidden="true">{{ mobileOpen ? '✕' : '☰' }}</span>
     </button>
 
     <!-- 展开面板（桌面细条展开 / 手机悬浮面板） -->
-    <div ref="panelEl" class="dir-panel glass" @mouseenter="expand">
+    <div ref="panelEl" class="dir-panel glass" :style="mobilePanelStyle" @mouseenter="expand">
       <div class="dir-head" title="拖动移动目录位置" @pointerdown="onDragStart">
         <span class="dir-grip" aria-hidden="true">⠿</span>
         <span class="dir-head-label">目录</span>
@@ -313,8 +449,14 @@ onBeforeUnmount(() => {
           </span>
           <span class="dir-name">{{ group.name }}</span>
       </button>
+      <div class="dir-mobile-actions">
+        <button v-if="!docked" @click="setMobileMode('dock')">固定到顶栏</button>
+        <button v-else @click="setMobileMode('float')">悬浮显示</button>
+        <button v-if="!docked" @click="resetMobilePos">重置位置</button>
+      </div>
     </div>
   </nav>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -510,16 +652,37 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.dir-mobile-actions {
+  display: none;
+}
 
-/* ---------- 手机：左下角悬浮钮 + 悬浮目录面板（不占流内空间） ---------- */
+/* ---------- 手机：悬浮钮可拖 / 顶栏停靠 + 目录面板 ---------- */
 @media (max-width: 720px) {
   .group-directory {
     position: fixed;
     left: 12px;
     top: auto;
-    bottom: calc(16px + env(safe-area-inset-bottom));
-    width: auto;
+    width: 46px;
+    height: 46px;
     z-index: 56;
+  }
+  .group-directory.mobile-dragging {
+    z-index: 80;
+  }
+  .group-directory.mobile-dragging .dir-toggle {
+    transform: scale(1.08);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  }
+  /* 停靠顶栏：Teleport 进 .topbar-inner 第一行（grid-area 由 TopBar 布局） */
+  .group-directory.docked {
+    position: relative;
+    left: auto;
+    top: auto;
+    width: 40px;
+    height: 44px;
+    grid-area: dir;
+    align-self: center;
+    z-index: 61;
   }
   .dir-strip,
   .dir-head {
@@ -536,6 +699,17 @@ onBeforeUnmount(() => {
     color: var(--text-2);
     cursor: pointer;
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+  }
+  .group-directory.docked .dir-toggle {
+    width: 40px;
+    height: 44px;
+    border-radius: 12px;
+    box-shadow: none;
   }
   .dir-toggle:active {
     color: var(--accent);
@@ -543,14 +717,34 @@ onBeforeUnmount(() => {
   .dir-panel {
     position: absolute;
     left: 0;
-    bottom: calc(100% + 10px);
-    top: auto;
+    top: calc(100% + 10px);
+    bottom: auto;
     width: min(230px, calc(100vw - 24px));
     max-height: min(62vh, 520px);
     padding: 6px;
     border-radius: 18px;
-    transform-origin: left bottom;
+    transform-origin: left top;
     box-shadow: 0 12px 36px rgba(0, 0, 0, 0.22);
+  }
+  .group-directory.panel-above .dir-panel {
+    top: auto;
+    bottom: calc(100% + 10px);
+    transform-origin: left bottom;
+  }
+  .group-directory.panel-right .dir-panel {
+    left: auto;
+    right: 0;
+    transform-origin: right top;
+  }
+  .group-directory.panel-above.panel-right .dir-panel {
+    transform-origin: right bottom;
+  }
+  .group-directory.docked .dir-panel {
+    top: calc(100% + 8px);
+    bottom: auto;
+    left: 0;
+    right: auto;
+    max-height: min(70dvh, 560px);
   }
   .group-directory.mobile-open .dir-panel {
     opacity: 1;
@@ -562,6 +756,27 @@ onBeforeUnmount(() => {
     height: 44px;
     padding: 0 12px;
     font-size: 14px;
+  }
+  .dir-mobile-actions {
+    display: flex;
+    gap: 6px;
+    padding: 6px 4px 2px;
+    border-top: 1px solid var(--border);
+    margin-top: 4px;
+  }
+  .dir-mobile-actions button {
+    flex: 1;
+    height: 38px;
+    border: none;
+    border-radius: 10px;
+    background: var(--chip-bg);
+    color: var(--text-2);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .dir-mobile-actions button:active {
+    color: var(--accent);
   }
 }
 @media (prefers-reduced-motion: reduce) {

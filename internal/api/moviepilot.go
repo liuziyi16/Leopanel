@@ -735,6 +735,22 @@ func (s *Server) moviePilotHistory(ctx context.Context, base, key string) (mpHis
 	return result, nil
 }
 
+// mpFindInHistory matches a title against completed subscriptions
+// (5m-cached history), same identity/title rules as active.
+func (s *Server) mpFindInHistory(ctx context.Context, base, key,
+	title, year, kind string, tmdbID, bangumiID, season int64) (*moviePilotItem, error) {
+	history, err := s.moviePilotHistory(ctx, base, key)
+	if err != nil {
+		return nil, err
+	}
+	for i := range history.Items {
+		if mpItemMatches(history.Items[i], title, year, kind, tmdbID, bangumiID, season) {
+			return &history.Items[i], nil
+		}
+	}
+	return nil, nil
+}
+
 func (s *Server) moviePilotSubscriptions(ctx context.Context) moviePilotListResult {
 	base, key, keyErr := s.moviePilotStored()
 	result := moviePilotListResult{Items: []moviePilotItem{}}
@@ -1302,6 +1318,16 @@ func (s *Server) moviePilotSubscribe(ctx context.Context,
 			Message: fmt.Sprintf("《%s》已在 MoviePilot 订阅中", req.Title),
 		}, nil
 	}
+	// Completed subscriptions must not be re-subscribed. A history
+	// lookup failure does not block subscribing (active dedupe
+	// above already ran); a known history match does.
+	if done, herr := s.mpFindInHistory(ctx, base, key, req.Title,
+		string(req.Year), req.Kind, tmdbID, bangumiID, req.Season); herr == nil && done != nil {
+		return moviePilotSubscribeResult{
+			Ok: true, State: "completed", Subscription: done,
+			Message: fmt.Sprintf("《%s》已完成订阅，不能重复订阅", req.Title),
+		}, nil
+	}
 	// MP v3 (verified on Jackie's NAS): type is Chinese and the
 	// identity is media_source + media_id (tmdbid was removed).
 	mpType := "电视剧"
@@ -1394,8 +1420,12 @@ func (s *Server) handleMoviePilotSubscribe(w http.ResponseWriter, r *http.Reques
 }
 
 type moviePilotStatusResult struct {
-	Configured   bool            `json:"configured"`
+	Configured bool `json:"configured"`
+	// Status: none | active （订阅中） | completed （已完成订阅）.
+	Status string `json:"status,omitempty"`
+	// Subscribed is kept for compatibility: true only when active.
 	Subscribed   bool            `json:"subscribed"`
+	Completed    bool            `json:"completed"`
 	Ok           bool            `json:"ok"` // the lookup itself succeeded
 	State        string          `json:"state,omitempty"`
 	Message      string          `json:"message,omitempty"`
@@ -1416,11 +1446,29 @@ func (s *Server) moviePilotSubscribeStatus(ctx context.Context,
 	if err != nil {
 		return moviePilotStatusResult{Configured: true, Message: err.Error()}
 	}
-	result := moviePilotStatusResult{Configured: true, Ok: true}
+	result := moviePilotStatusResult{Configured: true, Ok: true, Status: "none"}
 	if found != nil {
+		result.Status = "active"
 		result.Subscribed = true
 		result.State = found.State
 		result.Subscription = found
+		result.Message = "已在 MoviePilot 订阅中"
+		return result
+	}
+	done, herr := s.mpFindInHistory(ctx, base, key,
+		title, year, kind, tmdbID, bangumiID, season)
+	if herr != nil {
+		// Active lookup succeeded; history unknown must not blank
+		// the button, but say so (subscribe POST re-checks).
+		result.Message = "历史订阅状态确认失败：" + herr.Error()
+		return result
+	}
+	if done != nil {
+		result.Status = "completed"
+		result.Completed = true
+		result.State = "completed"
+		result.Subscription = done
+		result.Message = "已完成订阅，不能重复订阅"
 	}
 	return result
 }

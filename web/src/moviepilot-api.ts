@@ -69,13 +69,16 @@ export interface MoviePilotSubscribeInput {
 
 export interface MoviePilotSubscribeResult {
   ok: boolean
-  state: 'subscribed' | 'already' | 'error'
+  state: 'subscribed' | 'already' | 'completed' | 'error'
   message?: string
 }
 
 export interface MoviePilotSubscribeStatus {
   configured: boolean
+  /** none 未订阅 / active 订阅中 / completed 已完成订阅 */
+  status?: 'none' | 'active' | 'completed'
   subscribed: boolean
+  completed?: boolean
   message?: string
 }
 

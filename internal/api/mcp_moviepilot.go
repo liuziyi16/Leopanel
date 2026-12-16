@@ -88,7 +88,7 @@ func (s *Server) mcpMoviePilotTools() []mcpTool {
 			},
 		},
 		{
-			Name: "subscribe_moviepilot", Description: "在 MoviePilot 添加订阅：有 tmdbId/bangumiId 精确订阅，没有则按标题+年份+分类在 MoviePilot 搜索精确匹配（多义/无匹配返回 state=error 不猜）。已订阅返回 state=already，成功 state=subscribed，附 subscription", Write: true,
+			Name: "subscribe_moviepilot", Description: "在 MoviePilot 添加订阅：有 tmdbId/bangumiId 精确订阅，没有则按标题+年份+分类在 MoviePilot 搜索精确匹配（多义/无匹配返回 state=error 不猜）。已在订阅中返回 state=already，已完成订阅返回 state=completed（不重复订阅），成功 state=subscribed，附 subscription", Write: true,
 			Schema: objSchema(subscribeProps, "title", "kind"),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
 				var req moviePilotSubscribeRequest
@@ -99,7 +99,7 @@ func (s *Server) mcpMoviePilotTools() []mcpTool {
 			},
 		},
 		{
-			Name: "get_moviepilot_subscribe_status", Description: "查询某标题是否已在 MoviePilot 订阅（configured/subscribed/ok/state/subscription；tmdbId 优先走媒体接口，否则按 bangumiId 或标题+年份+分类匹配订阅列表）",
+			Name: "get_moviepilot_subscribe_status", Description: "查询某标题的 MoviePilot 订阅状态（status=none/active 订阅中/completed 已完成订阅，另有 configured/subscribed/completed/ok/state/subscription；tmdbId 优先，否则按 bangumiId 或标题+年份+分类匹配订阅中与历史订阅）",
 			Schema: objSchema(subscribeProps),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
 				var req moviePilotSubscribeRequest

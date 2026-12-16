@@ -59,7 +59,7 @@ function openOriginal() {
  * / idle（可订阅）/ subscribed（已订阅）/ error（失败可重试，附原因）；
  * idle 点订阅 → subscribing → subscribed / error。
  * kind 映射：movies→movie，tv/variety→tv。 */
-type SubState = 'checking' | 'unconfigured' | 'idle' | 'subscribing' | 'subscribed' | 'error'
+type SubState = 'checking' | 'unconfigured' | 'idle' | 'subscribing' | 'subscribed' | 'completed' | 'error'
 const subState = ref<SubState>('checking')
 const subMessage = ref('')
 const subErrorPhase = ref<'status' | 'subscribe'>('status')
@@ -80,13 +80,16 @@ function subscribeInput(): MoviePilotSubscribeInput {
 
 async function checkSubscribeStatus() {
   const seq = ++subSeq
-  if (subState.value !== 'subscribed') subState.value = 'checking'
+  if (subState.value !== 'subscribed' && subState.value !== 'completed') subState.value = 'checking'
   try {
     const r = await moviepilotApi.subscribeStatus(subscribeInput())
     if (seq !== subSeq) return
     if (!r.configured) {
       subState.value = 'unconfigured'
       subMessage.value = r.message || ''
+    } else if (r.status === 'completed' || r.completed) {
+      subState.value = 'completed'
+      subMessage.value = r.message || '已完成订阅，不能重复订阅'
     } else if (r.subscribed) {
       subState.value = 'subscribed'
       subMessage.value = r.message || ''
@@ -98,7 +101,7 @@ async function checkSubscribeStatus() {
   } catch (e) {
     if (seq !== subSeq) return
     // 复查失败不推翻已确认的「已订阅」
-    if (subState.value === 'subscribed') return
+    if (subState.value === 'subscribed' || subState.value === 'completed') return
     subState.value = 'error'
     subErrorPhase.value = 'status'
     subMessage.value = errorText(e)
@@ -117,7 +120,10 @@ async function subscribe() {
   try {
     const r = await moviepilotApi.subscribe(subscribeInput())
     if (seq !== subSeq) return
-    if (r.ok && (r.state === 'subscribed' || r.state === 'already')) {
+    if (r.ok && r.state === 'completed') {
+      subState.value = 'completed'
+      subMessage.value = r.message || '已完成订阅，不能重复订阅'
+    } else if (r.ok && (r.state === 'subscribed' || r.state === 'already')) {
       subState.value = 'subscribed'
       subMessage.value =
         r.message || (r.state === 'already' ? 'MoviePilot 里已经订阅了这部。' : '')
@@ -143,7 +149,9 @@ const subButtonLabel = computed(() => {
     case 'subscribing':
       return '订阅中…'
     case 'subscribed':
-      return '✓ 已订阅'
+      return '订阅中'
+    case 'completed':
+      return '✓ 已完成订阅'
     case 'error':
       return subErrorPhase.value === 'status' ? '状态确认失败，点击重试' : '订阅失败，点击重试'
     default:
@@ -155,7 +163,8 @@ const subButtonDisabled = computed(
     subState.value === 'checking' ||
     subState.value === 'unconfigured' ||
     subState.value === 'subscribing' ||
-    subState.value === 'subscribed',
+    subState.value === 'subscribed' ||
+    subState.value === 'completed',
 )
 const subHint = computed(() => {
   if (subState.value === 'unconfigured') {
@@ -165,7 +174,8 @@ const subHint = computed(() => {
     )
   }
   if (subState.value === 'error') return subMessage.value
-  if (subState.value === 'subscribed' || subState.value === 'idle') return subMessage.value
+  if (subState.value === 'subscribed' || subState.value === 'completed' || subState.value === 'idle')
+    return subMessage.value
   return ''
 })
 function onKey(e: KeyboardEvent) {
@@ -292,7 +302,7 @@ onUnmounted(() => {
             class="btn sub-btn"
             :class="{
               'btn-primary': subState === 'idle' || subState === 'subscribing',
-              'sub-done': subState === 'subscribed',
+              'sub-done': subState === 'subscribed' || subState === 'completed',
               'sub-failed': subState === 'error',
             }"
             :disabled="subButtonDisabled"

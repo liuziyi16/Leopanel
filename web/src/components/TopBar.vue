@@ -866,4 +866,28 @@ function onSearchKeydown(e: KeyboardEvent) {
     grid-template-areas: 'brand . nav';
   }
 }
+/* 目录钮停靠顶栏（GroupDirectory Teleport 进来）：第一行加 dir 格，
+   按钮略压缩让位。360px 验算（内容宽 332）：品牌 40 + 目录 40 +
+   快/编 76（2×38）+ 页签 158（4×38+padding/gap）+ 间距 3×6=18，
+   合计 332，完整显示不溢出；430px 更宽裕。 */
+@media (max-width: 720px) {
+  .topbar-inner:has(> .group-directory.docked) {
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'brand dir quick nav'
+      'search search search network';
+    gap: 8px 6px;
+  }
+  .topbar-inner:has(> .group-directory.docked) .main-nav button {
+    min-width: 38px;
+    padding: 0 2px;
+  }
+  .topbar-inner:has(> .group-directory.docked) .quick-group .topbar-single-btn {
+    min-width: 38px;
+    padding: 0 4px;
+  }
+  .topbar-inner:has(> .group-directory.docked):not(:has(.search-box)) {
+    grid-template-areas: 'brand dir . nav';
+  }
+}
 </style>
