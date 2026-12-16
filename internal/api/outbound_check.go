@@ -231,6 +231,19 @@ func (s *Server) checkOutbound(ctx context.Context, proxyFor func(string) *url.U
 	// A bogus poster path 404s on a reachable CDN — reachability is the point.
 	run(outbound.TMDBImage, single(outbound.TMDBImage, tmdbImage+"/w92/leopanel-check.jpg", nil, false))
 
+	// Domestic media sources: representative keyless endpoints
+	// (Tencent is POST-only, excluded from the GET probe).
+	run(outbound.MediaCN, func() outboundStatus {
+		return s.aggregateHTTP(ctx, proxyFor(outbound.MediaCN), []string{
+			"https://api.bilibili.com/pgc/season/index/result?season_type=2&page=1&pagesize=1&type=1",
+			"https://pcw-api.iqiyi.com/search/recommend/list?channel_id=1&data_type=1&mode=11&page_id=1&ret_num=1",
+			"https://pianku.api.mgtv.com/rider/list/pcweb/v3?channelId=3&page=1&pc=1",
+			"https://jadeite.migu.cn/search/v3/category?contDisplayType=1000&pageSize=1",
+			"https://api.cntv.cn/list/getCboxVideoAlbumList?serviceId=cbox&fc=%E7%94%B5%E5%BD%B1&p=1&n=1",
+		}, "无国内影视源")
+	})
+	run(outbound.MediaBangumi, single(outbound.MediaBangumi, "https://api.bgm.tv/calendar", nil, false))
+
 	run(outbound.WeatherOpenMeteo, single(outbound.WeatherOpenMeteo,
 		"https://api.open-meteo.com/v1/forecast?latitude=39.9&longitude=116.4&current=temperature_2m", nil, false))
 

@@ -156,11 +156,11 @@ func itoa(n int) string {
 
 func TestDefaults(t *testing.T) {
 	r := DefaultRoutes()
-	if !r[TMDBAPI] || !r[TMDBImage] {
-		t.Fatal("TMDB must default to proxied (legacy behaviour)")
+	if !r[TMDBAPI] || !r[TMDBImage] || !r[MediaBangumi] {
+		t.Fatal("TMDB/Bangumi must default to proxied (legacy behaviour)")
 	}
 	for _, c := range Categories {
-		if c != TMDBAPI && c != TMDBImage && r[c] {
+		if c != TMDBAPI && c != TMDBImage && c != MediaBangumi && r[c] {
 			t.Fatalf("%s must default to direct", c)
 		}
 		if !Known(c) {

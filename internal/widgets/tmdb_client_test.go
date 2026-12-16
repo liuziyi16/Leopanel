@@ -87,7 +87,8 @@ func TestMediaFetchViaProxyAndCustomBase(t *testing.T) {
 	defer proxy.Close()
 
 	deps := &Deps{
-		Now: func() time.Time { return time.Date(2026, 12, 15, 10, 0, 0, 0, time.Local) },
+		Now:              func() time.Time { return time.Date(2026, 12, 15, 10, 0, 0, 0, time.Local) },
+		MediaSourceBases: noKeylessSources(),
 		TMDBConfig: func() (TMDBConfig, error) {
 			return TMDBConfig{Key: "k", BaseURL: upstream.URL, ProxyURL: proxy.URL}, nil
 		},

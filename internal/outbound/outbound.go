@@ -25,6 +25,8 @@ import (
 const (
 	TMDBAPI          = "tmdb-api"
 	TMDBImage        = "tmdb-image"
+	MediaCN          = "media-cn"      // 国内影视源（腾讯/B站/爱奇艺/芒果/咪咕/CCTV 数据+海报）
+	MediaBangumi     = "media-bangumi" // Bangumi 每日放送数据+海报
 	WeatherOpenMeteo = "weather-openmeteo"
 	WeatherGaode     = "weather-gaode"
 	WeatherQweather  = "weather-qweather"
@@ -40,15 +42,17 @@ const (
 
 // Categories in display order.
 var Categories = []string{
-	TMDBAPI, TMDBImage, WeatherOpenMeteo, WeatherGaode, WeatherQweather,
+	TMDBAPI, TMDBImage, MediaCN, MediaBangumi,
+	WeatherOpenMeteo, WeatherGaode, WeatherQweather,
 	GitHub, Iconify, Wallpaper, Cards, Services, Magpie, Certs, Probe,
 }
 
 // DefaultRoutes: TMDB defaulted to proxied when a proxy exists (that
-// was the pre-existing behaviour of the TMDB-only proxy); everything
-// else defaults to direct so upgrading changes nothing else.
+// was the pre-existing behaviour of the TMDB-only proxy); Bangumi
+// follows TMDB (bgm.tv is often unreachable direct from CN networks);
+// domestic media sources and everything else default to direct.
 func DefaultRoutes() map[string]bool {
-	return map[string]bool{TMDBAPI: true, TMDBImage: true}
+	return map[string]bool{TMDBAPI: true, TMDBImage: true, MediaBangumi: true}
 }
 
 func Known(category string) bool {

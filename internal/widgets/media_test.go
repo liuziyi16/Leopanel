@@ -50,11 +50,22 @@ func mockTMDB(t *testing.T, hits *atomic.Int32, status int) *httptest.Server {
 	return srv
 }
 
+// noKeylessSources disables every keyless source so TMDB-focused
+// tests never touch the real platforms.
+func noKeylessSources() map[string]string {
+	m := map[string]string{}
+	for _, def := range mediaSourceDefs {
+		m[def.id] = ""
+	}
+	return m
+}
+
 func mediaDeps(srv *httptest.Server, key string) *Deps {
 	return &Deps{
-		TMDBBaseURL: srv.URL,
-		TMDBKey:     func() (string, error) { return key, nil },
-		Now:         func() time.Time { return time.Date(2026, 12, 14, 10, 0, 0, 0, time.Local) },
+		TMDBBaseURL:      srv.URL,
+		TMDBKey:          func() (string, error) { return key, nil },
+		MediaSourceBases: noKeylessSources(),
+		Now:              func() time.Time { return time.Date(2026, 12, 14, 10, 0, 0, 0, time.Local) },
 	}
 }
 
@@ -67,7 +78,9 @@ func TestMediaRecommendationsNoKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	md := data.(mediaData)
-	if md.Configured || !strings.Contains(md.Note, "TMDB") {
+	// No TMDB key + keyless sources disabled: unconfigured, and the
+	// note says domestic sources need no config / TMDB is optional.
+	if md.Configured || !strings.Contains(md.Note, "TMDB") || len(md.Sources) != 0 {
 		t.Errorf("no-key data = %+v, want configured=false + prompt", md)
 	}
 	if hits.Load() != 0 {
@@ -98,6 +111,11 @@ func TestMediaRecommendationsDailyCacheAndTabs(t *testing.T) {
 	}
 	if md.Variety[0].Title != "热门综艺" || md.TV[0].Title != "热门剧集" {
 		t.Errorf("tv/variety = %+v / %+v", md.TV, md.Variety)
+	}
+	// Sources: 聚合 first (mirrors top-level), then TMDB.
+	if len(md.Sources) != 2 || md.Sources[0].ID != "aggregate" ||
+		md.Sources[1].ID != "tmdb" || md.Movies[0].Source != "TMDB" {
+		t.Errorf("sources = %+v", md.Sources)
 	}
 	if hits.Load() != 3 {
 		t.Fatalf("hits = %d, want 3 discover calls", hits.Load())

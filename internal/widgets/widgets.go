@@ -74,6 +74,13 @@ type Deps struct {
 	Weather        func(ctx context.Context) (any, error) // nil = 前端自取 /api/weather
 	TMDBBaseURL    string                                 // test hook; default api.themoviedb.org/3
 	TMDBHTTPClient *http.Client                           // test hook; default 10s timeout, TLS verified
+	// MediaSourceBases overrides keyless media source base URLs by
+	// source id (tencent/bilibili/iqiyi/mango/migu/cctv/bangumi);
+	// test hook. An empty value disables that source.
+	MediaSourceBases map[string]string
+	// MediaHTTPClient, when set, is used for keyless media sources
+	// instead of the outbound-routed client (test hook).
+	MediaHTTPClient *http.Client
 	// GithubTrending resolves the GitHub trending list (githubmon
 	// client, 30min cache); nil = widget shows unconfigured note.
 	GithubTrending func(ctx context.Context, period, language string) (any, error)

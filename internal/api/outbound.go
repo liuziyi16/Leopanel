@@ -217,6 +217,8 @@ func (s *Server) outboundView() map[string]any {
 	items := []outboundItem{
 		{Key: outbound.TMDBAPI, Name: "TMDB API", Purpose: "影视推荐数据", Address: tmdbBase, Editable: "tmdbApiBaseUrl", EditValue: s.settingOr(setTMDBApiBaseURL, ""), Proxyable: true, Proxy: routes[outbound.TMDBAPI]},
 		{Key: outbound.TMDBImage, Name: "TMDB 图片", Purpose: "影视推荐海报（服务器拉取）", Address: tmdbImage, Editable: "tmdbImageBaseUrl", EditValue: s.settingOr(setTMDBImageBaseURL, ""), Proxyable: true, Proxy: routes[outbound.TMDBImage]},
+		{Key: outbound.MediaCN, Name: "国内影视源", Purpose: "影视推荐国内源数据与海报（腾讯/B站/爱奇艺/芒果/咪咕/CCTV，免 Key）", Address: "pbaccess.video.qq.com、api.bilibili.com、pcw-api.iqiyi.com、pianku.api.mgtv.com、jadeite.migu.cn、api.cntv.cn 及各海报 CDN", Note: "国内站点一般保持直连", Proxyable: true, Proxy: routes[outbound.MediaCN]},
+		{Key: outbound.MediaBangumi, Name: "Bangumi", Purpose: "影视推荐每日放送数据与海报", Address: "https://api.bgm.tv、https://lain.bgm.tv", Note: "与 TMDB 一样默认走代理（直连常不通）", Proxyable: true, Proxy: routes[outbound.MediaBangumi]},
 		{Key: outbound.WeatherOpenMeteo, Name: "天气 · Open-Meteo", Purpose: "天气（默认/兜底）", Address: "https://api.open-meteo.com、https://geocoding-api.open-meteo.com", Proxyable: true, Proxy: routes[outbound.WeatherOpenMeteo]},
 		{Key: outbound.WeatherGaode, Name: "天气 · 高德", Purpose: "天气（高德服务商时）", Address: "https://restapi.amap.com", Proxyable: true, Proxy: routes[outbound.WeatherGaode]},
 		{Key: outbound.WeatherQweather, Name: "天气 · 和风", Purpose: "天气（和风服务商时）", Address: qweatherAddr, Editable: "qweatherHost", EditValue: qweatherHost, Proxyable: true, Proxy: routes[outbound.WeatherQweather]},

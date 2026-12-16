@@ -1637,12 +1637,13 @@ const themes: { value: ThemeMode; label: string }[] = [
         </p>
 
         <div class="tmdb-block">
-          <h3>影视推荐（TMDB）</h3>
+          <h3>影视推荐（TMDB，可选）</h3>
           <p class="faint small" style="margin: 0 0 10px">
-            首页「影视推荐」小组件的数据源：近期热门高分电影 / 电视剧 / 综艺，每日更新。
+            首页「影视推荐」小组件已内置国内多源（腾讯/B站/爱奇艺/芒果/咪咕/CCTV/Bangumi），
+            免配置即可用；TMDB 是可选的额外来源。填 Key 后多一个 TMDB 来源：
             在 themoviedb.org 设置 → API 免费申请 API Key（v3 Key 或 v4 Read Access
-            Token 均可），加密存储、不回显。不填 Key 时小组件只显示配置提示。
-            {{ tmdbHasKey ? '当前已设置 Key。' : '当前未设置 Key。' }}
+            Token 均可），加密存储、不回显。
+            {{ tmdbHasKey ? '当前已设置 Key。' : '当前未设置 Key（不影响国内源）。' }}
           </p>
           <div class="tmdb-field">
             <label class="small muted">API Key</label>

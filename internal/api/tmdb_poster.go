@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -12,7 +13,13 @@ import (
 	"github.com/liuziyi16/leopanel/internal/widgets"
 )
 
-// TMDB poster proxy: GET /api/media/poster?size=w342&path=/xxx.jpg
+// Media poster proxy, two modes:
+//   TMDB:    GET /api/media/poster?size=w342&path=/xxx.jpg
+//   Generic: GET /api/media/poster?u=<urlencoded CDN poster URL>
+//            for the keyless sources; host must be on the CDN
+//            whitelist (widgets.NormalizeMediaPosterURL), redirects
+//            re-validated per hop, routed via media-cn /
+//            media-bangumi outbound categories.
 //
 // Poster images used to load browser-direct from image.tmdb.org,
 // which is unreachable from some networks even when the API works
@@ -94,6 +101,10 @@ func (c *tmdbPosterCache) removeLocked(key string) {
 }
 
 func (s *Server) handleTMDBPoster(w http.ResponseWriter, r *http.Request) {
+	if raw := r.URL.Query().Get("u"); raw != "" {
+		s.handleMediaPosterURL(w, r, raw)
+		return
+	}
 	size := r.URL.Query().Get("size")
 	if size == "" {
 		size = "w342"
@@ -119,9 +130,26 @@ func (s *Server) handleTMDBPoster(w http.ResponseWriter, r *http.Request) {
 	// Cache key includes the image base so switching mirrors does
 	// not serve stale bytes from the old host.
 	cacheKey := imageBase + "|" + size + path
+	upstream := strings.TrimSuffix(imageBase, "/") + "/" + size + path
+	s.servePoster(w, r, cacheKey, s.proxyStringFor("tmdb-image"), upstream, false)
+}
+
+// handleMediaPosterURL serves ?u= mode for keyless-source posters.
+func (s *Server) handleMediaPosterURL(w http.ResponseWriter, r *http.Request, raw string) {
+	normalized, ok := widgets.NormalizeMediaPosterURL(raw)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "海报地址不在允许的 CDN 域名内")
+		return
+	}
+	u, _ := url.Parse(normalized)
+	category := widgets.MediaPosterCategory(u.Hostname())
+	s.servePoster(w, r, "u|"+normalized, s.proxyStringFor(category), normalized, true)
+}
+
+func (s *Server) servePoster(w http.ResponseWriter, r *http.Request, cacheKey, proxyURL, upstream string, whitelistRedirects bool) {
 	entry, cached := posterCache.get(cacheKey)
 	if !cached {
-		fetched, ferr := fetchTMDBPoster(r, s.proxyStringFor("tmdb-image"), imageBase, size, path)
+		fetched, ferr := fetchPoster(r, proxyURL, upstream, whitelistRedirects)
 		if ferr != nil {
 			writeError(w, http.StatusBadGateway, ferr.Error())
 			return
@@ -132,6 +160,8 @@ func (s *Server) handleTMDBPoster(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", entry.contentType)
 	w.Header().Set("Cache-Control", "private, max-age=604800, immutable")
 	w.Header().Set("ETag", entry.etag)
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if match := r.Header.Get("If-None-Match"); match != "" &&
 		(match == entry.etag || match == "*") {
 		w.WriteHeader(http.StatusNotModified)
@@ -141,12 +171,23 @@ func (s *Server) handleTMDBPoster(w http.ResponseWriter, r *http.Request) {
 	w.Write(entry.body)
 }
 
-func fetchTMDBPoster(r *http.Request, proxyURL, imageBase, size, path string) (tmdbPosterEntry, error) {
+func fetchPoster(r *http.Request, proxyURL, upstream string, whitelistRedirects bool) (tmdbPosterEntry, error) {
 	client, err := widgets.NewTMDBHTTPClient(proxyURL)
 	if err != nil {
 		return tmdbPosterEntry{}, err
 	}
-	upstream := strings.TrimSuffix(imageBase, "/") + "/" + size + path
+	if whitelistRedirects {
+		// A whitelisted CDN must not redirect the proxy elsewhere.
+		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 3 {
+				return http.ErrUseLastResponse
+			}
+			if _, ok := widgets.NormalizeMediaPosterURL(req.URL.String()); !ok {
+				return http.ErrUseLastResponse
+			}
+			return nil
+		}
+	}
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, upstream, nil)
 	if err != nil {
 		return tmdbPosterEntry{}, errPosterFetch
@@ -190,6 +231,6 @@ type posterError string
 func (e posterError) Error() string { return string(e) }
 
 const (
-	errPosterFetch = posterError("TMDB 海报拉取失败（图片域名不可达或返回异常；可在设置里填代理或换图片地址）")
-	errPosterProxy = posterError("TMDB 海报经代理拉取失败（代理不可达或超时）")
+	errPosterFetch = posterError("海报拉取失败（图片域名不可达或返回异常；可在设置里检查代理或图片地址）")
+	errPosterProxy = posterError("海报经代理拉取失败（代理不可达或超时）")
 )

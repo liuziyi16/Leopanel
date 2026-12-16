@@ -26,7 +26,8 @@ func TestOutboundListDefaultsAndSave(t *testing.T) {
 	if view.HasProxy {
 		t.Fatal("no proxy initially")
 	}
-	if !view.Routes["tmdb-api"] || !view.Routes["tmdb-image"] || view.Routes["github"] {
+	if !view.Routes["tmdb-api"] || !view.Routes["tmdb-image"] || view.Routes["github"] ||
+		!view.Routes["media-bangumi"] || view.Routes["media-cn"] {
 		t.Fatalf("default routes wrong: %v", view.Routes)
 	}
 	keys := map[string]bool{}
@@ -36,7 +37,8 @@ func TestOutboundListDefaultsAndSave(t *testing.T) {
 			t.Fatalf("item missing address/purpose: %+v", it)
 		}
 	}
-	for _, want := range []string{"tmdb-api", "tmdb-image", "weather-openmeteo", "weather-gaode",
+	for _, want := range []string{"tmdb-api", "tmdb-image", "media-cn", "media-bangumi",
+		"weather-openmeteo", "weather-gaode",
 		"weather-qweather", "github", "iconify", "wallpaper", "cards", "services", "magpie",
 		"certs", "probe", "browser", "docker"} {
 		if !keys[want] {

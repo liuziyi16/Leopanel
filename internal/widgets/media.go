@@ -17,30 +17,28 @@ import (
 
 // --- media-recommendations （影视推荐）---
 //
-// Recent high-rated / popular movies, TV series and variety shows from
-// TMDB discover, three tabs on the card. Data is cached per calendar
-// day (plus language/limit/key fingerprint): the widget polls daily
-// and a manual refresh re-checks the cache, so TMDB sees at most one
-// round of three requests per day per configuration. A failed round
-// is not cached (refresh retries) and falls back to the previous
-// day's data marked stale when available.
+// Recent popular movies, TV series and variety shows, three tabs on
+// the card, from multiple sources merged into a 聚合 view with a
+// per-source switcher: keyless domestic platforms （腾讯视频 /
+// 哔哩哔哩 / 爱奇艺 / 芒果TV / 咪咕 / CCTV, see media_sources.go),
+// Bangumi 每日放送 (TV tab), and TMDB discover when the user has
+// configured a key (optional now — the card works without one).
+// Sources fetch in parallel and fail independently; failed ones are
+// named in the note. Data is cached per calendar day (plus
+// language/limit/source-config fingerprint): the widget polls daily
+// and a manual refresh re-checks the cache, so upstreams see at most
+// one round per day per configuration. A round where every source
+// fails is not cached (refresh retries) and falls back to the
+// previous data marked stale when available.
 //
 // The TMDB key is user-supplied (settings, encrypted at rest, never
 // echoed) and reaches this package only through Deps.TMDBKey. Both
 // credential shapes work: a v3 API key (api_key query) and a v4 Read
 // Access Token (JWT, Authorization: Bearer).
 //
-// No-key fallback was evaluated and deliberately not implemented:
-// Trakt requires a registered client_id (and app creation is now a
-// paid VIP feature), TVmaze is keyless but TV-only with no movie /
-// variety split, and Douban has no official public API (unofficial
-// endpoints are fragile and against its ToS). Without a key the card
-// shows a configure-me prompt instead of half a catalog.
-//
-// Variety shows have no TMDB media type: they are TV discover with
-// genres Reality (10764) | Talk (10767). Chinese variety coverage in
-// TMDB is thinner than movies/series, so the variety tab may skew
-// international — a data limitation, noted on the card.
+// TMDB variety shows have no media type: they are TV discover with
+// genres Reality (10764) | Talk (10767); the domestic sources carry
+// real variety channels, which covers Chinese variety better.
 
 const (
 	defaultTMDBBaseURL = "https://api.themoviedb.org/3"
@@ -55,16 +53,33 @@ type mediaItem struct {
 	VoteCount int     `json:"voteCount"`
 	PosterURL string  `json:"posterUrl"`
 	URL       string  `json:"url"`
+	// Source is the display label of the platform this item came
+	// from （聚合视图里的角标）; IDs may collide across sources, so
+	// frontend keys combine source+id+title.
+	Source string `json:"source,omitempty"`
+}
+
+// mediaSource is one switchable source tab-set. The first entry in
+// mediaData.Sources is always 聚合 (id "aggregate").
+type mediaSource struct {
+	ID      string      `json:"id"`
+	Label   string      `json:"label"`
+	Note    string      `json:"note,omitempty"`
+	Movies  []mediaItem `json:"movies"`
+	TV      []mediaItem `json:"tv"`
+	Variety []mediaItem `json:"variety"`
 }
 
 type mediaData struct {
-	Configured bool        `json:"configured"`
-	Note       string      `json:"note,omitempty"`
-	Stale      bool        `json:"stale,omitempty"`
-	FetchedAt  string      `json:"fetchedAt,omitempty"`
-	Movies     []mediaItem `json:"movies"`
-	TV         []mediaItem `json:"tv"`
-	Variety    []mediaItem `json:"variety"`
+	Configured bool   `json:"configured"`
+	Note       string `json:"note,omitempty"`
+	Stale      bool   `json:"stale,omitempty"`
+	FetchedAt  string `json:"fetchedAt,omitempty"`
+	// Movies/TV/Variety mirror the aggregate for back-compat.
+	Movies  []mediaItem   `json:"movies"`
+	TV      []mediaItem   `json:"tv"`
+	Variety []mediaItem   `json:"variety"`
+	Sources []mediaSource `json:"sources,omitempty"`
 }
 
 // CacheTTLSeconds implements cacheTTLer: only a fresh, configured
@@ -73,6 +88,9 @@ type mediaData struct {
 func (d mediaData) CacheTTLSeconds() int {
 	if !d.Configured || d.Stale {
 		return 60
+	}
+	if strings.Contains(d.Note, "部分来源暂不可用") {
+		return 1800 // retry failed sources within the day
 	}
 	return 86400
 }
@@ -95,7 +113,7 @@ func mediaRecommendationsWidget() *Widget {
 	return &Widget{
 		ID:          "media-recommendations",
 		Name:        "影视推荐",
-		Description: "近期热门高分电影 / 电视剧 / 综艺（TMDB，每日更新）。需在设置里填写 TMDB API Key。",
+		Description: "近期热门电影 / 电视剧 / 综艺，多源聚合（腾讯/B站/爱奇艺/芒果/咪咕/CCTV/Bangumi，每日更新）；TMDB Key 可选，填了多一个来源。",
 		RefreshSec:  86400,
 		DefaultSize: "2x2",
 		ParamsSchema: []ParamSchema{
@@ -119,45 +137,60 @@ func (f *mediaFetcher) fetch(ctx context.Context, deps *Deps, params map[string]
 	if limit > 20 {
 		limit = 20
 	}
+	// TMDB is one optional source among many: config problems only
+	// drop TMDB (named in the note), never the whole card.
 	cfg := TMDBConfig{BaseURL: deps.TMDBBaseURL}
+	var tmdbNote string
 	if deps.TMDBConfig != nil {
 		c, err := deps.TMDBConfig()
 		if err != nil {
-			data := emptyMediaData()
-			data.Note = err.Error()
-			return data, nil
+			tmdbNote = err.Error()
+		} else {
+			cfg = c
 		}
-		cfg = c
 	} else if deps.TMDBKey != nil {
 		k, err := deps.TMDBKey()
 		if err != nil {
-			data := emptyMediaData()
-			data.Note = err.Error()
-			return data, nil
+			tmdbNote = err.Error()
+		} else {
+			cfg.Key = k
 		}
-		cfg.Key = k
 	}
 	cfg.Key = strings.TrimSpace(cfg.Key)
-	if cfg.Key == "" {
-		data := emptyMediaData()
-		data.Note = "未配置 TMDB API Key：在「设置 → 服务集成 → 影视推荐」填写后显示近期热门高分影视（key 免费申请，加密存储不回显）。"
-		return data, nil
+	tmdbConfigured := cfg.Key != ""
+	if tmdbConfigured {
+		base, err := NormalizeTMDBBaseURL(cfg.BaseURL)
+		if err != nil {
+			tmdbNote = err.Error() + "，请在「设置 → 服务集成 → 影视推荐」检查 API 地址。"
+			tmdbConfigured = false
+		} else {
+			if base == "" {
+				base = defaultTMDBBaseURL
+			}
+			cfg.BaseURL = base
+		}
 	}
-	base, err := NormalizeTMDBBaseURL(cfg.BaseURL)
-	if err != nil {
-		data := emptyMediaData()
-		data.Note = err.Error() + "，请在「设置 → 服务集成 → 影视推荐」检查 API 地址。"
-		return data, nil
-	}
-	if base == "" {
-		base = defaultTMDBBaseURL
-	}
-	cfg.BaseURL = base
 
 	now := deps.now()
-	// Fingerprint covers key + base + proxy so changing any of them
-	// busts the daily cache immediately (proxy hashed, never logged).
-	sum := sha256.Sum256([]byte(cfg.Key + "|" + cfg.BaseURL + "|" + cfg.ImageBaseURL + "|" + cfg.ProxyURL))
+	// Fingerprint covers TMDB key/base/proxy, the media proxy routes
+	// and source endpoint overrides so changing any of them busts
+	// the daily cache immediately (secrets hashed, never logged).
+	routeOf := func(category string) string {
+		if deps.ProxyFor != nil {
+			if u := deps.ProxyFor(category); u != nil {
+				return u.String()
+			}
+		}
+		return ""
+	}
+	fingerprint := cfg.Key + "|" + cfg.BaseURL + "|" + cfg.ImageBaseURL + "|" + cfg.ProxyURL +
+		"|cn=" + routeOf("media-cn") + "|bgm=" + routeOf("media-bangumi")
+	for _, def := range mediaSourceDefs {
+		if override, present := deps.MediaSourceBases[def.id]; present {
+			fingerprint += "|" + def.id + "=" + override
+		}
+	}
+	sum := sha256.Sum256([]byte(fingerprint))
 	cacheKey := now.Format("2006-01-02") + "|" + language + "|" +
 		strconv.Itoa(limit) + "|" + hex.EncodeToString(sum[:6])
 
@@ -170,17 +203,96 @@ func (f *mediaFetcher) fetch(ctx context.Context, deps *Deps, params map[string]
 	prev, hadPrev := f.data, f.hasData
 	f.mu.Unlock()
 
-	data, err := fetchTMDB(ctx, deps, cfg, language, limit, now)
-	if err != nil {
+	// All sources in parallel; each fails independently.
+	type tmdbOutcome struct {
+		source mediaSource
+		err    error
+	}
+	tmdbCh := make(chan tmdbOutcome, 1)
+	if tmdbConfigured {
+		go func() {
+			movies, tv, variety, err := fetchTMDB(ctx, deps, cfg, language, limit, now)
+			tmdbCh <- tmdbOutcome{mediaSource{
+				ID: "tmdb", Label: "TMDB",
+				Movies: nonNilItems(movies), TV: nonNilItems(tv), Variety: nonNilItems(variety),
+			}, err}
+		}()
+	}
+	keyless, failed := fetchKeylessSources(ctx, deps, limit, now)
+
+	var sources []mediaSource
+	var tmdbErr error
+	if tmdbConfigured {
+		out := <-tmdbCh
+		if out.err != nil {
+			tmdbErr = out.err
+			failed = append([]string{"TMDB"}, failed...)
+		} else {
+			// TMDB entry shows whenever configured, even if a
+			// category came back empty.
+			sources = append(sources, out.source)
+		}
+	}
+	sources = append(sources, keyless...)
+
+	if len(sources) == 0 {
+		// Nothing worked. Stale beats blank; a configured-but-
+		// broken TMDB with no other source keeps the old error
+		// surface (bad key message); otherwise an unconfigured
+		// prompt naming the failures.
 		if hadPrev && prev.Configured {
 			prev.Stale = true
-			prev.Note = "TMDB 拉取失败，显示上次数据：" + err.Error()
+			prev.Note = "影视来源拉取失败，显示上次数据。"
+			if len(failed) > 0 {
+				prev.Note += "不可用：" + strings.Join(failed, "、")
+			}
 			return prev, nil
 		}
-		return nil, err
+		if tmdbErr != nil && len(failed) == 1 {
+			return nil, tmdbErr
+		}
+		data := emptyMediaData()
+		data.Note = "影视来源暂时都拉不到数据，稍后刷新重试。"
+		if len(failed) > 0 {
+			data.Note += "不可用：" + strings.Join(failed, "、") + "。"
+		}
+		if tmdbNote != "" {
+			data.Note += tmdbNote
+		} else if !tmdbConfigured {
+			data.Note += "（国内源免配置；也可在设置里填 TMDB Key 增加一个来源。）"
+		}
+		return data, nil
 	}
+
+	data := emptyMediaData()
+	data.Configured = true
+	data.FetchedAt = now.UTC().Format(time.RFC3339)
+	data.Movies = aggregateMediaLists(sources, func(s mediaSource) []mediaItem { return s.Movies }, limit)
+	data.TV = aggregateMediaLists(sources, func(s mediaSource) []mediaItem { return s.TV }, limit)
+	data.Variety = aggregateMediaLists(sources, func(s mediaSource) []mediaItem { return s.Variety }, limit)
+	data.Sources = append([]mediaSource{{
+		ID: "aggregate", Label: "聚合",
+		Movies: data.Movies, TV: data.TV, Variety: data.Variety,
+	}}, sources...)
+	var notes []string
+	if len(failed) > 0 {
+		notes = append(notes, "部分来源暂不可用："+strings.Join(failed, "、"))
+	}
+	if tmdbErr != nil {
+		notes = append(notes, tmdbErr.Error())
+	} else if tmdbNote != "" {
+		notes = append(notes, tmdbNote)
+	}
+	data.Note = strings.Join(notes, "；")
 	f.mu.Lock()
-	f.cacheKey = cacheKey
+	// Only a complete round earns the daily cache; a partial round
+	// is kept as stale fallback but the next fetch retries the
+	// failed sources (manual refresh must be able to recover them).
+	if len(failed) == 0 {
+		f.cacheKey = cacheKey
+	} else {
+		f.cacheKey = ""
+	}
 	f.data = data
 	f.hasData = true
 	f.mu.Unlock()
@@ -199,7 +311,7 @@ type tmdbResult struct {
 	PosterPath   string  `json:"poster_path"`
 }
 
-func fetchTMDB(ctx context.Context, deps *Deps, cfg TMDBConfig, language string, limit int, now time.Time) (mediaData, error) {
+func fetchTMDB(ctx context.Context, deps *Deps, cfg TMDBConfig, language string, limit int, now time.Time) (movies, tv, variety []mediaItem, err error) {
 	base := strings.TrimSuffix(cfg.BaseURL, "/")
 	if base == "" {
 		base = defaultTMDBBaseURL
@@ -256,16 +368,10 @@ func fetchTMDB(ctx context.Context, deps *Deps, cfg TMDBConfig, language string,
 	wg.Wait()
 	for _, err := range errs {
 		if err != nil {
-			return mediaData{}, err
+			return nil, nil, nil, err
 		}
 	}
-	data := emptyMediaData()
-	data.Configured = true
-	data.FetchedAt = now.UTC().Format(time.RFC3339)
-	data.Movies = results[0]
-	data.TV = results[1]
-	data.Variety = results[2]
-	return data, nil
+	return results[0], results[1], results[2], nil
 }
 
 func cloneValues(v url.Values) url.Values {
@@ -358,6 +464,7 @@ func tmdbDiscover(ctx context.Context, deps *Deps, cfg TMDBConfig, base, path st
 			VoteCount: r.VoteCount,
 			PosterURL: poster,
 			URL:       fmt.Sprintf("%s/%s/%d", tmdbWebBase, kind, r.ID),
+			Source:    "TMDB",
 		})
 	}
 	if len(items) > limit {

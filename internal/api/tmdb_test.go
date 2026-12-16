@@ -232,6 +232,13 @@ func TestTMDBPosterProxy(t *testing.T) {
 		"/api/media/poster?path=%2Fabc.jpg%3Fx%3D1",
 		"/api/media/poster?size=w9999&path=%2Fabc-123.jpg",
 		"/api/media/poster",
+		// ?u= mode: non-whitelisted / suffix-trick / credentialed /
+		// metadata hosts are rejected, never fetched.
+		"/api/media/poster?u=https%3A%2F%2Fevil.example.com%2Fx.jpg",
+		"/api/media/poster?u=https%3A%2F%2Fevilqpic.cn%2Fx.jpg",
+		"/api/media/poster?u=https%3A%2F%2Fqpic.cn.evil.com%2Fx.jpg",
+		"/api/media/poster?u=https%3A%2F%2Fuser%3Apass%40i0.hdslb.com%2Fx.jpg",
+		"/api/media/poster?u=http%3A%2F%2F169.254.169.254%2Flatest%2Fmeta-data",
 	} {
 		if code, _ := doServiceReq(t, h, cookie, "GET", bad, ""); code != 400 {
 			t.Errorf("bad poster %s = %d, want 400", bad, code)
