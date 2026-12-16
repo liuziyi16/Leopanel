@@ -19,10 +19,59 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ refresh: [] }>()
 
-const items = computed<MoviePilotSubscription[]>(() => {
+/* 分类页签：全部/电影/电视剧，计数优先后端 counts（截断前总数），
+   选择按实例记 localStorage。后端 all 时 limit 按类截断，
+   前端再按当前页签截 limit，互不饿死。 */
+type Category = 'all' | 'movie' | 'tv'
+const CATEGORIES: { key: Category; label: string }[] = [
+  { key: 'all', label: '全部' },
+  { key: 'movie', label: '电影' },
+  { key: 'tv', label: '电视剧' },
+]
+const storageKey = `leopanel-mp-subs-cat-${props.instance.id}`
+const category = ref<Category>(
+  ((): Category => {
+    try {
+      const v = localStorage.getItem(storageKey)
+      return v === 'movie' || v === 'tv' ? v : 'all'
+    } catch {
+      return 'all'
+    }
+  })(),
+)
+function setCategory(c: Category) {
+  category.value = c
+  try {
+    localStorage.setItem(storageKey, c)
+  } catch {
+    /* private mode */
+  }
+}
+function bucketOf(item: MoviePilotSubscription): 'movie' | 'tv' {
+  return typeLabel(item) === '电影' ? 'movie' : 'tv'
+}
+const counts = computed<Record<Category, number>>(() => {
+  const c = props.data?.counts
+  if (c) return { all: c.all ?? 0, movie: c.movie ?? 0, tv: c.tv ?? 0 }
   const list = props.data?.items ?? []
+  return {
+    all: list.length,
+    movie: list.filter((i) => bucketOf(i) === 'movie').length,
+    tv: list.filter((i) => bucketOf(i) === 'tv').length,
+  }
+})
+const items = computed<MoviePilotSubscription[]>(() => {
+  const list = (props.data?.items ?? []).filter(
+    (i) => category.value === 'all' || bucketOf(i) === category.value,
+  )
   const n = Number(props.instance.params.limit)
   return Number.isFinite(n) && n > 0 ? list.slice(0, n) : list
+})
+const emptyText = computed(() => {
+  if (props.data?.error) return props.data.error
+  if (category.value === 'movie') return 'MoviePilot 里还没有电影订阅。'
+  if (category.value === 'tv') return 'MoviePilot 里还没有电视剧订阅。'
+  return 'MoviePilot 里还没有订阅，去影视推荐详情里点「订阅」添加。'
 })
 const unconfigured = computed(() => props.data?.configured === false)
 const status = computed<'ok' | 'warn' | 'none'>(() => {
@@ -131,6 +180,20 @@ function onPosterError(item: MoviePilotSubscription) {
         <p v-if="data.note || data.error" class="note faint small" :title="data.note || data.error">
           {{ data.note || data.error }}
         </p>
+        <div class="tabs" role="tablist" aria-label="订阅分类">
+          <button
+            v-for="c in CATEGORIES"
+            :key="c.key"
+            type="button"
+            role="tab"
+            class="tab"
+            :class="{ active: category === c.key }"
+            :aria-selected="category === c.key"
+            @click="setCategory(c.key)"
+          >
+            {{ c.label }}<span class="tab-count">{{ counts[c.key] }}</span>
+          </button>
+        </div>
         <div v-if="items.length" class="rows">
           <div
             v-for="item in items"
@@ -183,7 +246,7 @@ function onPosterError(item: MoviePilotSubscription) {
         <div v-else class="empty">
           <span class="empty-icon faint" aria-hidden="true">🎬</span>
           <span class="small muted">
-            {{ data.error || 'MoviePilot 里还没有订阅，去影视推荐详情里点「订阅」添加。' }}
+            {{ emptyText }}
           </span>
         </div>
       </template>
@@ -203,6 +266,36 @@ function onPosterError(item: MoviePilotSubscription) {
    note，紧凑内容区 66 仍完整露出首行。4x2 双列行用满宽度。
    1x1 宽约 200-308：类型徽标藏起、改在元信息行首以文字呈现，
    标题优先省略。手机行高自然、列表封顶滚动（见媒体查询）。 */
+.tabs {
+  display: flex;
+  gap: 4px;
+  margin: 0 0 6px;
+  flex: none;
+}
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2, inherit);
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.tab.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent, #fff);
+  font-weight: 650;
+}
+.tab-count {
+  font-size: 11px;
+  opacity: 0.75;
+  font-variant-numeric: tabular-nums;
+}
 .note {
   margin: 0 0 6px;
   white-space: nowrap;
@@ -344,6 +437,8 @@ function onPosterError(item: MoviePilotSubscription) {
 }
 
 /* 1 行高尺寸（1x1 / 2x1）：紧凑行，首行完整露出、余下滚动 */
+.size-1-1 .tabs,
+.size-2-1 .tabs,
 .size-1-1 .note,
 .size-2-1 .note,
 .size-1-1 .progress,
@@ -389,6 +484,9 @@ function onPosterError(item: MoviePilotSubscription) {
     grid-template-columns: 1fr;
   }
   /* 2x1 全宽：恢复默认行高（海报 34、进度条/评分），封顶约 3 行 */
+  .size-2-1 .tabs {
+    display: flex;
+  }
   .size-2-1 .rows {
     max-height: 196px;
   }

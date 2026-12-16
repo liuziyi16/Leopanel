@@ -224,12 +224,27 @@ func readPosterResponse(resp *http.Response) (tmdbPosterEntry, error) {
 	if i := strings.Index(contentType, ";"); i >= 0 {
 		contentType = strings.TrimSpace(contentType[:i])
 	}
-	if !strings.HasPrefix(contentType, "image/") {
-		return tmdbPosterEntry{}, errPosterFetch
-	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, tmdbPosterMaxBytes+1))
 	if err != nil || len(body) == 0 || len(body) > tmdbPosterMaxBytes {
 		return tmdbPosterEntry{}, errPosterFetch
+	}
+	if !strings.HasPrefix(contentType, "image/") {
+		// Some CDNs serve posters without a usable type: Tencent's
+		// vcover-vt-pic.puui.qpic.cn returns application/octet-stream
+		// for extension-less COS objects (Jackie, 2026-12-16: Tencent
+		// items had no covers). Sniff the magic bytes and accept only
+		// real images; HTML/JSON error pages still reject.
+		if contentType != "" && contentType != "application/octet-stream" && contentType != "binary/octet-stream" {
+			return tmdbPosterEntry{}, errPosterFetch
+		}
+		sniffed := http.DetectContentType(body)
+		if i := strings.Index(sniffed, ";"); i >= 0 {
+			sniffed = strings.TrimSpace(sniffed[:i])
+		}
+		if !strings.HasPrefix(sniffed, "image/") {
+			return tmdbPosterEntry{}, errPosterFetch
+		}
+		contentType = sniffed
 	}
 	sum := sha256.Sum256(body)
 	return tmdbPosterEntry{

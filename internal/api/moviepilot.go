@@ -636,32 +636,61 @@ func (s *Server) handleMoviePilotSubscriptions(w http.ResponseWriter, r *http.Re
 }
 
 // moviePilotWidgetData is the Deps callback for the
-// moviepilot-subscriptions widget: REST payload + note + total,
-// filtered by type (tv includes variety) and truncated to limit.
+// moviepilot-subscriptions widget: REST payload + note + total +
+// per-category counts, filtered by type (tv includes variety).
+// With typeFilter=all the limit applies per category (movie and
+// tv buckets separately) so the frontend 全部/电影/电视剧 tabs
+// never starve one category; a single-type filter truncates the
+// filtered list to limit as before.
 func (s *Server) moviePilotWidgetData(ctx context.Context, limit int, typeFilter string) (any, error) {
 	result := s.moviePilotSubscriptions(ctx)
-	items := []moviePilotItem{}
+	counts := map[string]int{"all": 0, "movie": 0, "tv": 0}
 	for _, item := range result.Items {
+		counts["all"]++
+		if item.Type == "movie" {
+			counts["movie"]++
+		} else {
+			counts["tv"]++
+		}
+	}
+	items := []moviePilotItem{}
+	kept := map[string]int{}
+	for _, item := range result.Items {
+		bucket := "tv"
+		if item.Type == "movie" {
+			bucket = "movie"
+		}
 		switch typeFilter {
 		case "movie":
-			if item.Type != "movie" {
+			if bucket != "movie" {
 				continue
 			}
 		case "tv":
-			if item.Type != "tv" && item.Type != "variety" {
+			if bucket != "tv" {
 				continue
 			}
 		}
+		if limit > 0 {
+			if typeFilter == "all" {
+				if kept[bucket] >= limit {
+					continue
+				}
+			} else if len(items) >= limit {
+				continue
+			}
+		}
+		kept[bucket]++
 		items = append(items, item)
 	}
-	total := len(items)
-	if limit > 0 && len(items) > limit {
-		items = items[:limit]
+	total := counts["all"]
+	if typeFilter == "movie" || typeFilter == "tv" {
+		total = counts[typeFilter]
 	}
 	out := map[string]any{
 		"configured": result.Configured,
 		"ok":         result.Ok,
 		"total":      total,
+		"counts":     counts,
 		"items":      items,
 	}
 	if result.Error != "" {

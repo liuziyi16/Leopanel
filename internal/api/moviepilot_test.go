@@ -538,6 +538,16 @@ func TestMoviePilotWidgetDataAndOutbound(t *testing.T) {
 	if m = data.(map[string]any); m["total"] != 1 {
 		t.Fatalf("widget movie filter: %v", m)
 	}
+	// Category tabs: counts are pre-truncation totals and the
+	// all-filter limit applies per category (1 movie + 2 tv seeded,
+	// limit 1 keeps one of each instead of starving tv).
+	data, _ = srv.moviePilotWidgetData(context.Background(), 1, "all")
+	m = data.(map[string]any)
+	counts := m["counts"].(map[string]int)
+	if counts["all"] != 3 || counts["movie"] != 1 || counts["tv"] != 2 ||
+		m["total"] != 3 || len(m["items"].([]moviePilotItem)) != 2 {
+		t.Fatalf("widget category counts/limit: %v", m)
+	}
 	// Bad token: outbound check is a business error.
 	srv.st.SetSetting(setMoviePilotKeyEnc, mustEncrypt(t, srv, "wrong"))
 	if st := srv.checkMoviePilot(context.Background(), nil); st.Status != "error" ||

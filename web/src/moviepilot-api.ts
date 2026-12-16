@@ -42,6 +42,8 @@ export interface MoviePilotSubscriptionsData {
   configured?: boolean
   note?: string
   error?: string
+  total?: number
+  counts?: { all: number; movie: number; tv: number }
   items: MoviePilotSubscription[]
 }
 
