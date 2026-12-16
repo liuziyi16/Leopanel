@@ -21,7 +21,8 @@ func TestMoviePilotSubscriptionsWidget(t *testing.T) {
 	if m := data.(map[string]any); m["configured"] != false || m["note"] == "" {
 		t.Fatalf("unwired data = %v", m)
 	}
-	// Params are clamped/normalized before the callback.
+	// Stored limit is ignored (0 = all, card scrolls/searches);
+	// type is normalized before the callback.
 	var gotLimit int
 	var gotType string
 	deps := &Deps{MoviePilotSubscriptions: func(ctx context.Context, limit int, typeFilter string) (any, error) {
@@ -35,14 +36,14 @@ func TestMoviePilotSubscriptionsWidget(t *testing.T) {
 	if _, err := w.Fetch(context.Background(), deps, params); err != nil {
 		t.Fatal(err)
 	}
-	if gotLimit != 50 || gotType != "tv" {
-		t.Fatalf("callback args = %d %q, want 50 tv", gotLimit, gotType)
+	if gotLimit != 0 || gotType != "tv" {
+		t.Fatalf("callback args = %d %q, want 0 tv", gotLimit, gotType)
 	}
 	params, _ = ValidateParams(w, map[string]any{"limit": float64(0), "type": "bogus"})
 	if _, err := w.Fetch(context.Background(), deps, params); err != nil {
 		t.Fatal(err)
 	}
-	if gotLimit != 10 || gotType != "all" {
-		t.Fatalf("callback args = %d %q, want 10 all", gotLimit, gotType)
+	if gotLimit != 0 || gotType != "all" {
+		t.Fatalf("callback args = %d %q, want 0 all", gotLimit, gotType)
 	}
 }

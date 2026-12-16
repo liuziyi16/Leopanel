@@ -1,9 +1,9 @@
 <script setup lang="ts">
-// MoviePilot 订阅：海报行列表（后端 moviepilot-subscriptions 小组件，
-// params limit/type 由后端应用，前端再按 limit 截断兜底）。类型徽标
+// MoviePilot 订阅：海报行列表（后端返回全部订阅，列表滚动查看、
+// 搜索前端过滤，不再有条数上限）。类型徽标
 // 电影/电视剧、订阅状态、缺集/总集与进度条；未配置时提示去设置。
 // 折叠/轮询/刷新走 WidgetShell + WidgetGrid 既有机制。
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import type {
   MoviePilotSubscription,
   MoviePilotSubscriptionsData,
@@ -19,9 +19,42 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ refresh: [] }>()
 
-/* 分类页签：全部/电影/电视剧，计数优先后端 counts（截断前总数），
-   选择按实例记 localStorage。后端 all 时 limit 按类截断，
-   前端再按当前页签截 limit，互不饿死。 */
+/* 模式切换（标题行右上角）：订阅中/已完成，后端一次带回两份数据
+   （history 5 分钟缓存），切换即时、不再请求。分类页签
+   全部/电影/电视剧计数随模式切换（已完成为 X-Total-Count 总数）。
+   两项选择都按实例记 localStorage。后端返回全部条目（历史分页
+   拉全），前端按页签+搜索词过滤，滚动可达全部。 */
+type Mode = 'active' | 'done'
+const MODES: { key: Mode; label: string }[] = [
+  { key: 'active', label: '订阅中' },
+  { key: 'done', label: '已完成' },
+]
+const modeKey = `leopanel-mp-subs-mode-${props.instance.id}`
+const mode = ref<Mode>(
+  ((): Mode => {
+    try {
+      return localStorage.getItem(modeKey) === 'done' ? 'done' : 'active'
+    } catch {
+      return 'active'
+    }
+  })(),
+)
+function setMode(m: Mode) {
+  mode.value = m
+  try {
+    localStorage.setItem(modeKey, m)
+  } catch {
+    /* private mode */
+  }
+}
+const modeItems = computed<MoviePilotSubscription[]>(() =>
+  mode.value === 'done'
+    ? (props.data?.history?.items ?? [])
+    : (props.data?.items ?? []),
+)
+const historyError = computed(() =>
+  mode.value === 'done' ? (props.data?.history?.error ?? '') : '',
+)
 type Category = 'all' | 'movie' | 'tv'
 const CATEGORIES: { key: Category; label: string }[] = [
   { key: 'all', label: '全部' },
@@ -51,24 +84,67 @@ function bucketOf(item: MoviePilotSubscription): 'movie' | 'tv' {
   return typeLabel(item) === '电影' ? 'movie' : 'tv'
 }
 const counts = computed<Record<Category, number>>(() => {
-  const c = props.data?.counts
+  const c =
+    mode.value === 'done' ? props.data?.history?.counts : props.data?.counts
   if (c) return { all: c.all ?? 0, movie: c.movie ?? 0, tv: c.tv ?? 0 }
-  const list = props.data?.items ?? []
+  const list = modeItems.value
   return {
     all: list.length,
     movie: list.filter((i) => bucketOf(i) === 'movie').length,
     tv: list.filter((i) => bucketOf(i) === 'tv').length,
   }
 })
-const items = computed<MoviePilotSubscription[]>(() => {
-  const list = (props.data?.items ?? []).filter(
-    (i) => category.value === 'all' || bucketOf(i) === category.value,
+/* 快捷搜索：标题行搜索钮展开输入行，按标题/年份过滤（两种模式、
+   三个页签都生效）；页签计数显示 过滤后/总数，Esc 关闭并清空。 */
+const searchOpen = ref(false)
+const query = ref('')
+const searchInput = ref<HTMLInputElement | null>(null)
+async function toggleSearch() {
+  searchOpen.value = !searchOpen.value
+  if (searchOpen.value) {
+    await nextTick()
+    searchInput.value?.focus()
+  } else {
+    query.value = ''
+  }
+}
+function closeSearch() {
+  searchOpen.value = false
+  query.value = ''
+}
+const searching = computed(() => query.value.trim() !== '')
+function matchesQuery(item: MoviePilotSubscription): boolean {
+  const q = query.value.trim().toLowerCase()
+  if (!q) return true
+  return (
+    item.name.toLowerCase().includes(q) ||
+    String(item.year ?? '').includes(q)
   )
-  const n = Number(props.instance.params.limit)
-  return Number.isFinite(n) && n > 0 ? list.slice(0, n) : list
+}
+const filteredCounts = computed<Record<Category, number>>(() => {
+  const list = modeItems.value.filter(matchesQuery)
+  return {
+    all: list.length,
+    movie: list.filter((i) => bucketOf(i) === 'movie').length,
+    tv: list.filter((i) => bucketOf(i) === 'tv').length,
+  }
 })
+const items = computed<MoviePilotSubscription[]>(() =>
+  modeItems.value.filter(
+    (i) =>
+      (category.value === 'all' || bucketOf(i) === category.value) &&
+      matchesQuery(i),
+  ),
+)
 const emptyText = computed(() => {
+  if (searching.value) return `没有匹配「${query.value.trim()}」的订阅。`
+  if (historyError.value) return `历史订阅拉取失败：${historyError.value}`
   if (props.data?.error) return props.data.error
+  if (mode.value === 'done') {
+    if (category.value === 'movie') return '还没有已完成的电影订阅。'
+    if (category.value === 'tv') return '还没有已完成的电视剧订阅。'
+    return '还没有已完成的订阅。'
+  }
   if (category.value === 'movie') return 'MoviePilot 里还没有电影订阅。'
   if (category.value === 'tv') return 'MoviePilot 里还没有电视剧订阅。'
   return 'MoviePilot 里还没有订阅，去影视推荐详情里点「订阅」添加。'
@@ -100,12 +176,16 @@ const STATE_LABELS: Record<string, string> = {
   P: '已暂停',
 }
 function stateLabel(item: MoviePilotSubscription): string {
+  if (mode.value === 'done') return '已完成'
+  const label = (item.stateLabel ?? '').trim()
+  if (label) return label
   const s = (item.state ?? '').trim()
   if (!s) return ''
   return STATE_LABELS[s.toUpperCase()] ?? s
 }
 function stateCls(item: MoviePilotSubscription): string {
   const label = stateLabel(item)
+  if (label.includes('已完成')) return 'state-done'
   if (label.includes('订阅中') || label.includes('进行')) return 'state-on'
   if (label.includes('暂停') || label.includes('停止')) return 'state-paused'
   return ''
@@ -113,6 +193,7 @@ function stateCls(item: MoviePilotSubscription): string {
 
 /** 集数进度：缺集/总集齐全时按集数算，否则用 progress（0-100 或 0-1） */
 function progressPct(item: MoviePilotSubscription): number | null {
+  if (mode.value === 'done') return null
   const total = item.totalEpisode ?? 0
   const lack = item.lackEpisode
   if (total > 0 && lack != null) {
@@ -125,6 +206,7 @@ function progressPct(item: MoviePilotSubscription): number | null {
   return total > 0 ? 0 : null
 }
 function episodeText(item: MoviePilotSubscription): string {
+  if (mode.value === 'done') return ''
   const total = item.totalEpisode ?? 0
   const lack = item.lackEpisode
   if (total <= 0) return ''
@@ -138,7 +220,11 @@ function metaLine(item: MoviePilotSubscription): string {
   if (isTv(item) && item.season) parts.push(`第 ${item.season} 季`)
   const ep = episodeText(item)
   if (ep) parts.push(ep)
-  if (item.date) parts.push(item.date)
+  if (item.date) {
+    parts.push(
+      mode.value === 'done' ? `${item.date.slice(0, 10)} 完成` : item.date,
+    )
+  }
   return parts.join(' · ')
 }
 function voteLabel(item: MoviePilotSubscription): string {
@@ -169,6 +255,34 @@ function onPosterError(item: MoviePilotSubscription) {
     :error="error"
     @refresh="emit('refresh')"
   >
+    <template #head>
+      <span class="widget-title">MoviePilot 订阅</span>
+      <button
+        type="button"
+        class="search-btn"
+        :class="{ active: searchOpen }"
+        aria-label="搜索订阅"
+        :aria-expanded="searchOpen"
+        title="搜索订阅"
+        @click.stop="toggleSearch"
+      >
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.8-3.8" /></svg>
+      </button>
+      <span class="mode-toggle" role="tablist" aria-label="订阅状态">
+        <button
+          v-for="m in MODES"
+          :key="m.key"
+          type="button"
+          role="tab"
+          class="mode-btn"
+          :class="{ active: mode === m.key }"
+          :aria-selected="mode === m.key"
+          @click.stop="setMode(m.key)"
+        >
+          {{ m.label }}
+        </button>
+      </span>
+    </template>
     <template v-if="data">
       <div v-if="unconfigured" class="empty">
         <span class="empty-icon faint" aria-hidden="true">🎬</span>
@@ -177,10 +291,52 @@ function onPosterError(item: MoviePilotSubscription) {
         </span>
       </div>
       <template v-else>
-        <p v-if="data.note || data.error" class="note faint small" :title="data.note || data.error">
-          {{ data.note || data.error }}
+        <p
+          v-if="historyError || data.note || data.error"
+          class="note faint small"
+          :title="historyError || data.note || data.error"
+        >
+          {{ historyError ? `历史订阅拉取失败：${historyError}` : data.note || data.error }}
         </p>
+        <div v-if="searchOpen" class="search-row">
+          <input
+            ref="searchInput"
+            v-model="query"
+            type="search"
+            class="search-input"
+            placeholder="搜索标题或年份…"
+            aria-label="搜索订阅标题或年份"
+            @keydown.esc.stop="closeSearch"
+          />
+          <span v-if="searching" class="search-count">
+            {{ filteredCounts[category] }}/{{ counts[category] }}
+          </span>
+          <button
+            v-if="query"
+            type="button"
+            class="search-clear"
+            aria-label="清除搜索"
+            title="清除"
+            @click="query = ''"
+          >
+            ×
+          </button>
+        </div>
         <div class="tabs" role="tablist" aria-label="订阅分类">
+          <span class="mode-toggle mode-toggle-inline" role="tablist" aria-label="订阅状态">
+            <button
+              v-for="m in MODES"
+              :key="m.key"
+              type="button"
+              role="tab"
+              class="mode-btn"
+              :class="{ active: mode === m.key }"
+              :aria-selected="mode === m.key"
+              @click.stop="setMode(m.key)"
+            >
+              {{ m.label }}
+            </button>
+          </span>
           <button
             v-for="c in CATEGORIES"
             :key="c.key"
@@ -191,7 +347,7 @@ function onPosterError(item: MoviePilotSubscription) {
             :aria-selected="category === c.key"
             @click="setCategory(c.key)"
           >
-            {{ c.label }}<span class="tab-count">{{ counts[c.key] }}</span>
+            {{ c.label }}<span class="tab-count">{{ searching ? `${filteredCounts[c.key]}/${counts[c.key]}` : counts[c.key] }}</span>
           </button>
         </div>
         <div v-if="items.length" class="rows">
@@ -266,6 +422,104 @@ function onPosterError(item: MoviePilotSubscription) {
    note，紧凑内容区 66 仍完整露出首行。4x2 双列行用满宽度。
    1x1 宽约 200-308：类型徽标藏起、改在元信息行首以文字呈现，
    标题优先省略。手机行高自然、列表封顶滚动（见媒体查询）。 */
+/* 标题行：标题弹性省略，模式切换贴右（折叠/刷新钮在其后） */
+.widget-title {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+  min-width: 0;
+}
+.mode-toggle {
+  flex: none;
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--chip-bg);
+}
+.mode-btn {
+  padding: 1px 9px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2, inherit);
+  font-size: 11.5px;
+  line-height: 1.5;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.mode-btn.active {
+  background: var(--accent);
+  color: var(--on-accent, #fff);
+  font-weight: 650;
+}
+.mode-toggle-inline {
+  display: none;
+}
+.search-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--chip-bg);
+  color: var(--text-2, inherit);
+  cursor: pointer;
+}
+.search-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent, #fff);
+}
+.search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  flex: none;
+}
+.search-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--chip-bg);
+  color: inherit;
+  font-size: 12.5px;
+  outline: none;
+}
+.search-input:focus {
+  border-color: var(--accent);
+}
+.search-count {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.search-clear {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
 .tabs {
   display: flex;
   gap: 4px;
@@ -398,6 +652,10 @@ function onPosterError(item: MoviePilotSubscription) {
 .meta-type {
   display: none;
 }
+.state-done {
+  color: var(--green);
+  font-weight: 650;
+}
 .state-on {
   color: var(--green);
   font-weight: 650;
@@ -466,6 +724,11 @@ function onPosterError(item: MoviePilotSubscription) {
 .size-2-1 .meta {
   font-size: 11.5px;
 }
+/* 1x1 窄：切换钮收紧内边距，标题先省略、切换完整露出 */
+.size-1-1 .mode-btn {
+  padding: 1px 6px;
+  font-size: 11px;
+}
 /* 1x1 窄：徽标让位标题，类型改元信息行首文字 */
 .size-1-1 .type-badge {
   display: none;
@@ -474,6 +737,28 @@ function onPosterError(item: MoviePilotSubscription) {
   display: inline;
 }
 
+/* 桌面 1 行高：搜索行浮层覆盖列表顶部，不挤占首行高度
+   （内容区紧凑 66，搜索行 34 在流内会把 52 的首行切掉） */
+@media (min-width: 761px) {
+  .size-1-1 .search-row,
+  .size-2-1 .search-row {
+    position: absolute;
+    left: var(--density-card-pad-x);
+    right: var(--density-card-pad-x);
+    bottom: 6px;
+    z-index: 5;
+    margin: 0;
+    padding: 4px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface-solid);
+    box-shadow: var(--shadow);
+  }
+  .size-1-1 .search-input,
+  .size-2-1 .search-input {
+    height: 24px;
+  }
+}
 @media (max-width: 760px) {
   /* 手机：2 列网格，1x1 半宽、其余全宽，行高自然；
      列表封顶滚动防整卡无限长（与趋势榜/影视推荐同档） */
@@ -518,6 +803,22 @@ function onPosterError(item: MoviePilotSubscription) {
   /* 1x1 半宽保底行高 136：内容区约 84，紧凑行 52 完整露出首行 */
   .size-1-1 .rows {
     max-height: 96px;
+  }
+  /* 手机 1x1 半宽：标题行右上角已被折叠/刷新钮占满，模式切换
+     移到分类行行首（分类页签一并恢复，行高 24+6+紧凑行 52≈82，
+     内容区 84 内完整露出首行） */
+  .size-1-1 .mode-toggle:not(.mode-toggle-inline) {
+    display: none;
+  }
+  .size-1-1 .tabs {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .size-1-1 .mode-toggle-inline {
+    display: inline-flex;
+  }
+  .size-1-1 .tab {
+    padding: 2px 7px;
   }
 }
 </style>

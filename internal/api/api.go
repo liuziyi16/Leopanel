@@ -45,6 +45,10 @@ type Server struct {
 	iconFailures map[string]time.Time
 	mediaFlights map[string]chan struct{} // per-key fetch singleflight
 
+	// MoviePilot history cache (5m; see moviepilot.go).
+	mpHistoryMu    sync.Mutex
+	mpHistoryCache mpHistoryCacheEntry
+
 	// Card health-dot probe cache (see card_health.go).
 	healthMu       sync.Mutex
 	healthCache    map[int64]healthCacheEntry

@@ -21,6 +21,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -76,10 +77,10 @@ func (s *Server) handleGetMoviePilotConfig(w http.ResponseWriter, r *http.Reques
 }
 
 type moviePilotConfigRequest struct {
-	URL   *string `json:"url"`
-	Key   *string `json:"key"`
-	Clear    bool `json:"clear"`    // clear the stored Token, keep the address
-	ClearKey bool `json:"clearKey"` // frontend alias for Clear
+	URL      *string `json:"url"`
+	Key      *string `json:"key"`
+	Clear    bool    `json:"clear"`    // clear the stored Token, keep the address
+	ClearKey bool    `json:"clearKey"` // frontend alias for Clear
 }
 
 // handlePutMoviePilotConfig: partial update. Omitted url/key keep
@@ -197,17 +198,24 @@ var errMPNotFound = errors.New("moviepilot: not found")
 // do performs one MP API call and returns status + raw body.
 // Transport errors are sanitized (no URL, never the Token).
 func (c *mpClient) do(ctx context.Context, method, path string, body any) (int, []byte, error) {
+	status, _, raw, err := c.doHeaders(ctx, method, path, body)
+	return status, raw, err
+}
+
+// doHeaders is do plus response headers (history pagination total
+// rides in X-Total-Count).
+func (c *mpClient) doHeaders(ctx context.Context, method, path string, body any) (int, http.Header, []byte, error) {
 	var reader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
-			return 0, nil, err
+			return 0, nil, nil, err
 		}
 		reader = bytes.NewReader(raw)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, reader)
 	if err != nil {
-		return 0, nil, fmt.Errorf("MoviePilot 地址不合法")
+		return 0, nil, nil, fmt.Errorf("MoviePilot 地址不合法")
 	}
 	req.Header.Set("X-API-KEY", c.key)
 	req.Header.Set("Accept", "application/json")
@@ -217,14 +225,14 @@ func (c *mpClient) do(ctx context.Context, method, path string, body any) (int, 
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return 0, nil, fmt.Errorf("连接 MoviePilot 失败：%s", friendlyCheckError(err))
+		return 0, nil, nil, fmt.Errorf("连接 MoviePilot 失败：%s", friendlyCheckError(err))
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return resp.StatusCode, nil, fmt.Errorf("读取 MoviePilot 响应失败")
+		return resp.StatusCode, resp.Header, nil, fmt.Errorf("读取 MoviePilot 响应失败")
 	}
-	return resp.StatusCode, raw, nil
+	return resp.StatusCode, resp.Header, raw, nil
 }
 
 // mpEnvelopeMessage extracts the message from an envelope body.
@@ -608,6 +616,125 @@ func mpFetchSubscriptions(ctx context.Context, client *mpClient) ([]moviePilotIt
 	return items, nil
 }
 
+// --- subscription history （已完成） ---
+// GET /api/v1/subscribe/history/{mtype} (mtype=电影/电视剧/音乐）,
+// paginated page/count, total in X-Total-Count, bare list body.
+// date is the completion time; state is null and TV episode counts
+// are forced to 0 upstream, so history items carry no progress.
+
+type mpHistoryResult struct {
+	Items  []moviePilotItem
+	Counts map[string]int // all/movie/tv, from X-Total-Count
+}
+
+type mpHistoryCacheEntry struct {
+	key    string // base + token fingerprint
+	at     time.Time
+	result mpHistoryResult
+}
+
+const mpHistoryTTL = 5 * time.Minute
+
+// mpHistoryPageSize / mpHistoryMaxItems bound history fetching:
+// page through everything (the widget scrolls + searches, so all
+// history must be present) up to a generous safety cap per type.
+const (
+	mpHistoryPageSize = 100
+	mpHistoryMaxItems = 1000
+)
+
+// mpFetchHistoryType fetches all pages of one mtype's history and
+// its X-Total-Count. Stops on a short/empty page or the cap.
+func mpFetchHistoryType(ctx context.Context, client *mpClient, mtype, bucket string) ([]moviePilotItem, int, error) {
+	items := []moviePilotItem{}
+	total := 0
+	for page := 1; ; page++ {
+		path := fmt.Sprintf("/api/v1/subscribe/history/%s?page=%d&count=%d",
+			url.PathEscape(mtype), page, mpHistoryPageSize)
+		status, header, raw, err := client.doHeaders(ctx, http.MethodGet, path, nil)
+		if err != nil {
+			return nil, 0, err
+		}
+		if err := mpStatusError(status, raw); err != nil {
+			if errors.Is(err, errMPNotFound) {
+				return nil, 0, fmt.Errorf("MoviePilot 历史订阅接口不存在（HTTP 404，请确认地址与版本）")
+			}
+			return nil, 0, err
+		}
+		value, _, err := mpUnwrap(raw)
+		if err != nil {
+			return nil, 0, err
+		}
+		list := mpAsList(value)
+		if list == nil {
+			return nil, 0, fmt.Errorf("MoviePilot 历史订阅格式无法识别")
+		}
+		for _, m := range list {
+			item := mpConvertSubscription(m, client.base)
+			item.Type = bucket
+			item.State = ""
+			item.StateLabel = "已完成"
+			item.TotalEpisode, item.LackEpisode, item.Progress = 0, 0, 0
+			items = append(items, item)
+		}
+		if n, err := strconv.Atoi(strings.TrimSpace(header.Get("X-Total-Count"))); err == nil && n > total {
+			total = n
+		}
+		if len(list) < mpHistoryPageSize || len(items) >= total && total > 0 ||
+			len(items) >= mpHistoryMaxItems {
+			break
+		}
+	}
+	if total < len(items) {
+		total = len(items)
+	}
+	return items, total, nil
+}
+
+// moviePilotHistory fetches movie+tv history (merged, completion
+// date desc) with a 5m cache keyed by address+token fingerprint,
+// so toggling 订阅中/已完成 in the widget never refetches.
+func (s *Server) moviePilotHistory(ctx context.Context, base, key string) (mpHistoryResult, error) {
+	fp := fmt.Sprintf("%x", sha256.Sum256([]byte(key)))[:12]
+	cacheKey := base + "|" + fp
+	now := time.Now()
+	if s.nowFunc != nil {
+		now = s.nowFunc()
+	}
+	s.mpHistoryMu.Lock()
+	if s.mpHistoryCache.key == cacheKey && now.Sub(s.mpHistoryCache.at) < mpHistoryTTL {
+		cached := s.mpHistoryCache.result
+		s.mpHistoryMu.Unlock()
+		return cached, nil
+	}
+	s.mpHistoryMu.Unlock()
+
+	client := s.mpClient(base, key)
+	movies, movieTotal, err := mpFetchHistoryType(ctx, client, "电影", "movie")
+	if err != nil {
+		return mpHistoryResult{}, err
+	}
+	tv, tvTotal, err := mpFetchHistoryType(ctx, client, "电视剧", "tv")
+	if err != nil {
+		return mpHistoryResult{}, err
+	}
+	items := append(movies, tv...)
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].Date == "" || items[j].Date == "" {
+			return false
+		}
+		return items[i].Date > items[j].Date
+	})
+	result := mpHistoryResult{
+		Items:  items,
+		Counts: map[string]int{"all": movieTotal + tvTotal, "movie": movieTotal, "tv": tvTotal},
+	}
+	s.mpHistoryMu.Lock()
+	s.mpHistoryCache = mpHistoryCacheEntry{key: cacheKey, at: now, result: result}
+	s.mpHistoryMu.Unlock()
+	return result, nil
+}
+
 func (s *Server) moviePilotSubscriptions(ctx context.Context) moviePilotListResult {
 	base, key, keyErr := s.moviePilotStored()
 	result := moviePilotListResult{Items: []moviePilotItem{}}
@@ -635,17 +762,14 @@ func (s *Server) handleMoviePilotSubscriptions(w http.ResponseWriter, r *http.Re
 	writeJSON(w, http.StatusOK, s.moviePilotSubscriptions(r.Context()))
 }
 
-// moviePilotWidgetData is the Deps callback for the
-// moviepilot-subscriptions widget: REST payload + note + total +
-// per-category counts, filtered by type (tv includes variety).
-// With typeFilter=all the limit applies per category (movie and
-// tv buckets separately) so the frontend 全部/电影/电视剧 tabs
-// never starve one category; a single-type filter truncates the
-// filtered list to limit as before.
-func (s *Server) moviePilotWidgetData(ctx context.Context, limit int, typeFilter string) (any, error) {
-	result := s.moviePilotSubscriptions(ctx)
+// mpWidgetSlice counts buckets and (only when limit > 0) truncates
+// items for the widget. The widget passes limit=0 (all): the card
+// scrolls and searches client-side, so nothing may be hidden. A
+// positive limit (kept for callers/tests) applies per category
+// under typeFilter=all so tabs never starve one category.
+func mpWidgetSlice(items []moviePilotItem, limit int, typeFilter string) (map[string]int, []moviePilotItem) {
 	counts := map[string]int{"all": 0, "movie": 0, "tv": 0}
-	for _, item := range result.Items {
+	for _, item := range items {
 		counts["all"]++
 		if item.Type == "movie" {
 			counts["movie"]++
@@ -653,9 +777,9 @@ func (s *Server) moviePilotWidgetData(ctx context.Context, limit int, typeFilter
 			counts["tv"]++
 		}
 	}
-	items := []moviePilotItem{}
+	out := []moviePilotItem{}
 	kept := map[string]int{}
-	for _, item := range result.Items {
+	for _, item := range items {
 		bucket := "tv"
 		if item.Type == "movie" {
 			bucket = "movie"
@@ -675,13 +799,26 @@ func (s *Server) moviePilotWidgetData(ctx context.Context, limit int, typeFilter
 				if kept[bucket] >= limit {
 					continue
 				}
-			} else if len(items) >= limit {
+			} else if len(out) >= limit {
 				continue
 			}
 		}
 		kept[bucket]++
-		items = append(items, item)
+		out = append(out, item)
 	}
+	return counts, out
+}
+
+// moviePilotWidgetData is the Deps callback for the
+// moviepilot-subscriptions widget: active subscriptions
+// (items/counts/total, as before) plus history under "history"
+// ({counts, items, error?}) for the 订阅中/已完成 toggle. History
+// counts come from X-Total-Count (pre-truncation totals); a history
+// failure degrades to history.error without blanking the active
+// list. MCP widget-data passthrough carries both modes.
+func (s *Server) moviePilotWidgetData(ctx context.Context, limit int, typeFilter string) (any, error) {
+	result := s.moviePilotSubscriptions(ctx)
+	counts, items := mpWidgetSlice(result.Items, limit, typeFilter)
 	total := counts["all"]
 	if typeFilter == "movie" || typeFilter == "tv" {
 		total = counts[typeFilter]
@@ -692,6 +829,10 @@ func (s *Server) moviePilotWidgetData(ctx context.Context, limit int, typeFilter
 		"total":      total,
 		"counts":     counts,
 		"items":      items,
+		"history": map[string]any{
+			"counts": map[string]int{"all": 0, "movie": 0, "tv": 0},
+			"items":  []moviePilotItem{},
+		},
 	}
 	if result.Error != "" {
 		out["error"] = result.Error
@@ -701,6 +842,23 @@ func (s *Server) moviePilotWidgetData(ctx context.Context, limit int, typeFilter
 		out["note"] = moviePilotUnconfiguredMsg
 	case result.Ok && total == 0:
 		out["note"] = "暂无订阅"
+	}
+	if result.Configured && result.Ok {
+		base, key, _ := s.moviePilotStored()
+		history, err := s.moviePilotHistory(ctx, base, key)
+		if err != nil {
+			out["history"] = map[string]any{
+				"counts": map[string]int{"all": 0, "movie": 0, "tv": 0},
+				"items":  []moviePilotItem{},
+				"error":  err.Error(),
+			}
+		} else {
+			_, historyItems := mpWidgetSlice(history.Items, limit, typeFilter)
+			out["history"] = map[string]any{
+				"counts": history.Counts,
+				"items":  historyItems,
+			}
+		}
 	}
 	return out, nil
 }

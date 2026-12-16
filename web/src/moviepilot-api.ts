@@ -29,6 +29,8 @@ export interface MoviePilotSubscription {
   posterUrl?: string
   /** 订阅状态（中文文案或 MP 原始状态码，前端归一化显示） */
   state?: string
+  /** 后端归一化状态文案（订阅中/已暂停/已完成…），优先于 state 码 */
+  stateLabel?: string
   totalEpisode?: number
   lackEpisode?: number
   /** 进度百分比 0-100（缺集/总集齐全时前端优先按集数算） */
@@ -45,6 +47,13 @@ export interface MoviePilotSubscriptionsData {
   total?: number
   counts?: { all: number; movie: number; tv: number }
   items: MoviePilotSubscription[]
+  /** 历史订阅（已完成）：counts 为 X-Total-Count 总数，
+   * items 的 date 为完成时间、无集数进度；拉取失败时带 error */
+  history?: {
+    counts?: { all: number; movie: number; tv: number }
+    items: MoviePilotSubscription[]
+    error?: string
+  }
 }
 
 export type MoviePilotKind = 'movie' | 'tv'

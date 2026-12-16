@@ -47,7 +47,8 @@ func mockKeylessSources(t *testing.T, now time.Time, mangoStatus int) *httptest.
 			title := map[string]string{"3": "共同电影", "2": "芒果剧集", "1": "芒果综艺"}[kind]
 			fmt.Fprintf(w, `{"code":200,"data":{"hitDocs":[{"title":%q,
 				"img":"http://1img.hitv.com/x.jpg","clipId":"33",
-				"playPartId":"44","year":"2026","zhihuScore":"7.7"}]}}`, title)
+				"playPartId":"44","year":"2026","zhihuScore":"7.7",
+				"kind":["言情","都市"],"story":"芒果简介"}]}}`, title)
 		case r.URL.Path == "/calendar": // bangumi
 			fmt.Fprintf(w, `[{"weekday":{"id":%d,"cn":"星期X"},"items":[
 				{"id":55,"url":"http://bgm.tv/subject/55","name":"Anime",
@@ -127,7 +128,8 @@ func TestMediaKeylessSourcesAggregate(t *testing.T) {
 	// Per-source fields parsed (mango link/score/year).
 	mango := md.Sources[3]
 	if mango.TV[0].URL != "https://www.mgtv.com/b/33/44.html" ||
-		mango.TV[0].Rating != 7.7 || mango.TV[0].Year != "2026" {
+		mango.TV[0].Rating != 7.7 || mango.TV[0].Year != "2026" ||
+		strings.Join(mango.TV[0].Genres, "/") != "言情/都市" {
 		t.Errorf("mango tv = %+v", mango.TV[0])
 	}
 }

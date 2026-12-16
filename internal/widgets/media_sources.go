@@ -251,6 +251,29 @@ func annotateMediaItems(items []mediaItem, sourceID, kind string) {
 	}
 }
 
+// mediaStringList accepts either a JSON string or an array of
+// strings; some platforms (芒果TV kind) return genre tags as an
+// array while others use a single string.
+type mediaStringList []string
+
+func (l *mediaStringList) UnmarshalJSON(data []byte) error {
+	var list []string
+	if err := json.Unmarshal(data, &list); err == nil {
+		*l = list
+		return nil
+	}
+	var single string
+	if err := json.Unmarshal(data, &single); err != nil {
+		return err
+	}
+	if single == "" {
+		*l = nil
+		return nil
+	}
+	*l = splitMediaNames(single)
+	return nil
+}
+
 // --- shared fetch helpers ---
 
 func mediaGetJSON(ctx context.Context, client *http.Client, rawURL, referer string, out any) error {
@@ -502,6 +525,15 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
+func firstNonEmptyList(lists ...mediaStringList) []string {
+	for _, list := range lists {
+		if len(list) > 0 {
+			return []string(list)
+		}
+	}
+	return nil
+}
+
 func mediaCodeString(value any) string {
 	switch v := value.(type) {
 	case nil:
@@ -686,8 +718,8 @@ func fetchMango(ctx context.Context, client *http.Client, base string, limit int
 					ZhihuScore string `json:"zhihuScore"`
 					Desc       string `json:"desc"`
 					Story      string `json:"story"`
-					Kind       string `json:"kind"`
-					Area       string `json:"area"`
+					Kind       mediaStringList `json:"kind"`
+					Area       mediaStringList `json:"area"`
 				} `json:"hitDocs"`
 			} `json:"data"`
 		}
@@ -719,7 +751,7 @@ func fetchMango(ctx context.Context, client *http.Client, base string, limit int
 				Source:    "芒果TV",
 				NativeID:  r.ClipID,
 				Overview:  firstNonEmpty(r.Story, r.Desc),
-				Genres:    splitMediaNames(firstNonEmpty(r.Kind, r.Area)),
+				Genres:    firstNonEmptyList(r.Kind, r.Area),
 			})
 		}
 		return trimItems(items, limit), nil

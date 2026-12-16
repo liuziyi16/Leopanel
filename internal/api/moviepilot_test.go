@@ -29,6 +29,9 @@ type mockMoviePilot struct {
 	hits      int
 	posterKey string
 	nextID    int
+	history   map[string][]map[string]any // mtype -> items
+	historyN  map[string]int              // mtype -> X-Total-Count
+	histHits  int
 }
 
 func (m *mockMoviePilot) handler() http.Handler {
@@ -70,6 +73,19 @@ func (m *mockMoviePilot) handler() http.Handler {
 				subs = []map[string]any{}
 			}
 			respond(200, subs, "")
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/subscribe/history/"):
+			m.histHits++
+			mtype := strings.TrimPrefix(r.URL.Path, "/api/v1/subscribe/history/")
+			items := m.history[mtype]
+			if items == nil {
+				items = []map[string]any{}
+			}
+			total := m.historyN[mtype]
+			if total < len(items) {
+				total = len(items)
+			}
+			w.Header().Set("X-Total-Count", strconv.Itoa(total))
+			respond(200, items, "")
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/subscribe/":
 			var body map[string]any
 			json.NewDecoder(r.Body).Decode(&body)
@@ -522,6 +538,15 @@ func TestMoviePilotWidgetDataAndOutbound(t *testing.T) {
 	}
 	doServiceReq(t, h, cookie, "PUT", "/api/outbound", `{"routes":{"moviepilot":false}}`)
 
+	mock.history = map[string][]map[string]any{
+		"电影": {{"id": 11, "name": "完成电影", "year": "2025", "type": "电影",
+			"poster": "https://image.tmdb.org/t/p/w500/h.jpg", "state": nil,
+			"vote": 8.1, "date": "2026-12-10 08:00:00"}},
+		"电视剧": {{"id": 12, "name": "完成剧集", "year": "2024", "type": "电视剧",
+			"season": 1, "state": nil, "total_episode": 0, "lack_episode": 0,
+			"date": "2026-12-12 08:00:00"}},
+	}
+	mock.historyN = map[string]int{"电影": 39, "电视剧": 53}
 	configureMoviePilot(t, h, cookie, mp.URL)
 	if st := srv.checkMoviePilot(context.Background(), nil); st.Status != "ok" ||
 		!strings.Contains(st.Message, "订阅 3 条") {
@@ -547,6 +572,31 @@ func TestMoviePilotWidgetDataAndOutbound(t *testing.T) {
 	if counts["all"] != 3 || counts["movie"] != 1 || counts["tv"] != 2 ||
 		m["total"] != 3 || len(m["items"].([]moviePilotItem)) != 2 {
 		t.Fatalf("widget category counts/limit: %v", m)
+	}
+	// History: counts from X-Total-Count, items merged by
+	// completion date desc, no episode progress, 已完成 label.
+	hist := m["history"].(map[string]any)
+	hcounts := hist["counts"].(map[string]int)
+	hitems := hist["items"].([]moviePilotItem)
+	if hcounts["all"] != 92 || hcounts["movie"] != 39 || hcounts["tv"] != 53 ||
+		len(hitems) != 2 || hitems[0].Name != "完成剧集" ||
+		hitems[0].StateLabel != "已完成" || hitems[0].TotalEpisode != 0 ||
+		hitems[1].PosterURL == "" || hitems[1].Date != "2026-12-10 08:00:00" {
+		t.Fatalf("widget history: %v", hist)
+	}
+	// limit=0 (what the widget passes now) returns everything:
+	// all 3 active + both history items, nothing hidden by scroll cap.
+	data, _ = srv.moviePilotWidgetData(context.Background(), 0, "all")
+	m = data.(map[string]any)
+	if len(m["items"].([]moviePilotItem)) != 3 ||
+		len(m["history"].(map[string]any)["items"].([]moviePilotItem)) != 2 {
+		t.Fatalf("widget limit=0 must return all: %v", m)
+	}
+	// Second widget fetch hits the 5m history cache.
+	hitsBefore := mock.histHits
+	srv.moviePilotWidgetData(context.Background(), 10, "all")
+	if mock.histHits != hitsBefore {
+		t.Fatalf("history cache miss: %d -> %d", hitsBefore, mock.histHits)
 	}
 	// Bad token: outbound check is a business error.
 	srv.st.SetSetting(setMoviePilotKeyEnc, mustEncrypt(t, srv, "wrong"))

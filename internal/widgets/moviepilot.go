@@ -7,8 +7,11 @@ import "context"
 // Data comes from the api layer via Deps.MoviePilotSubscriptions
 // (config + credentials live there, like GithubTrending); the
 // callback returns the REST subscriptions payload shape
-// {configured, ok, error?, note?, total, items} already filtered
-// by type and truncated to limit. Unconfigured is a note, not an
+// {configured, ok, error?, note?, total, items} filtered by type.
+// No truncation: the card scrolls, so every subscription must be
+// reachable (the old limit=10 default hid the rest). The limit
+// param is kept only so stored instances stay valid; it is ignored.
+// Unconfigured is a note, not an
 // error, so the card can prompt for setup instead of going red.
 
 func moviePilotSubscriptionsWidget() *Widget {
@@ -19,7 +22,7 @@ func moviePilotSubscriptionsWidget() *Widget {
 		RefreshSec:  300,
 		DefaultSize: "2x2",
 		ParamsSchema: []ParamSchema{
-			{Key: "limit", Label: "显示条数（1–50）", Type: "number", Default: 10},
+			{Key: "limit", Label: "显示条数（已忽略，全部滚动显示）", Type: "number", Default: 0},
 			{Key: "type", Label: "类型过滤（all=全部 / movie=电影 / tv=剧集含综艺）", Type: "text", Default: "all"},
 		},
 		Fetch: func(ctx context.Context, deps *Deps, params map[string]any) (any, error) {
@@ -29,13 +32,7 @@ func moviePilotSubscriptionsWidget() *Widget {
 					"items": []any{}, "note": "MoviePilot 数据源未接线",
 				}, nil
 			}
-			limit := paramInt(params, "limit", 10)
-			if limit <= 0 {
-				limit = 10
-			}
-			if limit > 50 {
-				limit = 50
-			}
+			limit := 0 // 0 = all; stored limit values are ignored
 			typeFilter := paramString(params, "type")
 			switch typeFilter {
 			case "movie", "tv":
