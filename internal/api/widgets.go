@@ -21,22 +21,26 @@ type widgetHandlers struct {
 // registerWidgetRoutes keeps one for the HTTP routes; MCP tools build
 // their own for catalog/validation/data (engine caches are per
 // instance, correctness does not depend on sharing one).
-func (s *Server) newWidgetHandlers() *widgetHandlers {
-	return &widgetHandlers{
-		s: s,
-		engine: widgets.NewEngine(&widgets.Deps{
-			DockerSocket: s.dockerSocket,
-			Store:        s.st,
-			TMDBConfig:   s.tmdbConfig,
-			ProxyFor:     s.proxyFor,
-			GithubTrending: func(ctx context.Context, period, language string) (any, error) {
-				return s.github.TrendingQuery(ctx, period, language, false), nil
-			},
-			Weather: func(ctx context.Context) (any, error) {
-				return s.weather.Get(ctx, s.weatherConfig())
-			},
-		}),
+// widgetDeps is the shared dependency set for widget data and
+// media detail resolution (TMDB config + outbound proxy routing).
+func (s *Server) widgetDeps() *widgets.Deps {
+	return &widgets.Deps{
+		DockerSocket: s.dockerSocket,
+		Store:        s.st,
+		TMDBConfig:   s.tmdbConfig,
+		ProxyFor:     s.proxyFor,
+		GithubTrending: func(ctx context.Context, period, language string) (any, error) {
+			return s.github.TrendingQuery(ctx, period, language, false), nil
+		},
+		MoviePilotSubscriptions: s.moviePilotWidgetData,
+		Weather: func(ctx context.Context) (any, error) {
+			return s.weather.Get(ctx, s.weatherConfig())
+		},
 	}
+}
+
+func (s *Server) newWidgetHandlers() *widgetHandlers {
+	return &widgetHandlers{s: s, engine: widgets.NewEngine(s.widgetDeps())}
 }
 
 // registerWidgetRoutes wires the widget system + container control routes.

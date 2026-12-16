@@ -2,10 +2,13 @@ package widgets
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -207,21 +210,134 @@ func TestNormalizeMediaPosterURLWhitelist(t *testing.T) {
 	}
 }
 
-func TestTencentDefensiveWalk(t *testing.T) {
-	tree := map[string]any{"data": map[string]any{"cards": []any{
-		map[string]any{"item_type": 1, "title": "横幅不是卡片"},
-		map[string]any{"item_type": 2, "title": "腾讯剧集", "cid": "abc123",
-			"vertical_pic": "http://puui.qpic.cn/vcover/x.jpg", "score": "8.5"},
-		map[string]any{"nested": []any{
-			map[string]any{"item_type": "2", "name": "腾讯电影", "id": "def456",
-				"pic": "https://puui.qpic.cn/vcover/y.jpg"},
-		}},
-	}}}
-	items := []mediaItem{}
-	walkTencentItems(tree, &items)
-	if len(items) != 2 || items[0].Title != "腾讯剧集" ||
-		items[0].URL != "https://v.qq.com/x/cover/abc123.html" ||
-		items[0].Rating != 8.5 || items[1].Title != "腾讯电影" {
-		t.Fatalf("tencent items = %+v", items)
+func TestFetchTencentPluginEquivalentRequestAndSchema(t *testing.T) {
+	seen := map[string]bool{}
+	var seenMu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost ||
+			r.URL.Path != "/trpc.universal_backend_service.page_server_rpc.PageServer/GetPageData" {
+			t.Errorf("tencent request = %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		q := r.URL.Query()
+		if q.Get("video_appid") != "1000005" || q.Get("vplatform") != "2" ||
+			q.Get("vversion_name") != "8.9.10" || q.Get("new_mark_label_enabled") != "1" {
+			t.Errorf("tencent query = %s", r.URL.RawQuery)
+		}
+		if r.Header.Get("Referer") != "https://v.qq.com/" ||
+			!strings.Contains(r.Header.Get("User-Agent"), "Chrome/131.0.0.0") {
+			t.Errorf("tencent headers = %v", r.Header)
+		}
+		var body struct {
+			PageParams map[string]string `json:"page_params"`
+		}
+		raw, _ := io.ReadAll(r.Body)
+		if err := json.Unmarshal(raw, &body); err != nil {
+			t.Errorf("tencent body: %v", err)
+		}
+		if body.PageParams["page_type"] != "channel_operation" ||
+			body.PageParams["page_id"] != "channel_list_second_page" {
+			t.Errorf("tencent page params = %+v", body.PageParams)
+		}
+		channel := body.PageParams["channel_id"]
+		seenMu.Lock()
+		seen[channel] = true
+		seenMu.Unlock()
+		title := map[string]string{"100173": "腾讯电影", "100113": "腾讯剧集", "100109": "腾讯综艺"}[channel]
+		fmt.Fprintf(w, `{"ret":0,"msg":"","data":{"module_list_datas":[
+			{"module_datas":[{"item_data_lists":{"item_datas":[
+				{"item_type":11,"item_params":{"title":"筛选不是卡片"}}
+			]}}]},
+			{"module_datas":[{"item_data_lists":{"item_datas":[
+				{"item_type":2,"item_params":{"title":%q,"cid":"cid-%s","year":"2026",
+				 "new_pic_vt":"https://vcover-vt-pic.puui.qpic.cn/vcover_vt_pic/0/x/350"}}
+			]}}]}
+		]}}`, title, channel)
+	}))
+	defer srv.Close()
+
+	movies, tv, variety, _, err := fetchTencent(context.Background(), srv.Client(), srv.URL, 12, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 3 || len(movies) != 1 || len(tv) != 1 || len(variety) != 1 {
+		t.Fatalf("seen=%v movies=%+v tv=%+v variety=%+v", seen, movies, tv, variety)
+	}
+	if movies[0].Title != "腾讯电影" || movies[0].Year != "2026" ||
+		movies[0].URL != "https://v.qq.com/x/cover/cid-100173.html" ||
+		!strings.Contains(movies[0].PosterURL, "puui.qpic.cn") ||
+		strings.Contains(movies[0].PosterURL, "%2F350") {
+		t.Fatalf("tencent movie = %+v", movies[0])
+	}
+}
+
+func TestFetchTencentUpstreamErrorDiagnostic(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"ret":10401,"msg":"unknow error."}`)
+	}))
+	defer srv.Close()
+	_, _, _, _, err := fetchTencent(context.Background(), srv.Client(), srv.URL, 12, time.Now())
+	if err == nil || !strings.Contains(err.Error(), "ret=10401") {
+		t.Fatalf("err = %v, want ret diagnostic", err)
+	}
+}
+
+func TestFetchCCTVPluginEquivalentRequestAndSchema(t *testing.T) {
+	seen := map[string]bool{}
+	var seenMu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/newVideoset/getCboxVideoAlbumList" {
+			t.Errorf("cctv path = %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		q := r.URL.Query()
+		if q.Get("serviceId") != "cbox" || q.Get("p") != "1" ||
+			q.Get("n") != "12" || q.Get("sort") != "desc" {
+			t.Errorf("cctv query = %s", r.URL.RawQuery)
+		}
+		if r.Header.Get("Referer") != "https://app.cctv.com/" ||
+			!strings.Contains(r.Header.Get("User-Agent"), "Chrome/131.0.0.0") {
+			t.Errorf("cctv headers = %v", r.Header)
+		}
+		fc := q.Get("fc")
+		seenMu.Lock()
+		seen[fc] = true
+		seenMu.Unlock()
+		title := map[string]string{"电影": "CCTV电影", "电视剧": "CCTV剧集", "特别节目": "CCTV综艺"}[fc]
+		fmt.Fprintf(w, `{"data":{"total":1000,"list":[
+			{"title":"《%s》","image":"https://p1.img.cctvpic.com/photoAlbum/x.jpg",
+			 "image2":"","image3":"","id":"VID1","vsetid":"VSET1","fc":%q,"channel":"CCTV-1"}
+		]}}`, title, fc)
+	}))
+	defer srv.Close()
+
+	movies, tv, variety, _, err := fetchCCTV(context.Background(), srv.Client(), srv.URL, 12, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 3 || len(movies) != 1 || len(tv) != 1 || len(variety) != 1 {
+		t.Fatalf("seen=%v movies=%+v tv=%+v variety=%+v", seen, movies, tv, variety)
+	}
+	if movies[0].Title != "CCTV电影" ||
+		!strings.Contains(movies[0].PosterURL, "cctvpic.com") {
+		t.Fatalf("cctv movie = %+v", movies[0])
+	}
+}
+
+func TestFetchCCTVErrcodeDiagnosticAndProbe(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"errcode":1100,"msg":"拒绝访问"}`)
+	}))
+	defer srv.Close()
+	_, _, _, _, err := fetchCCTV(context.Background(), srv.Client(), srv.URL, 12, time.Now())
+	if err == nil || !strings.Contains(err.Error(), "errcode=1100") {
+		t.Fatalf("err = %v, want errcode diagnostic", err)
+	}
+	def := mediaSourceDef{id: "cctv", label: "CCTV", fetch: fetchCCTV}
+	if err := probeMediaSource(context.Background(), srv.Client(), def, srv.URL); err == nil ||
+		!strings.Contains(err.Error(), "errcode=1100") {
+		t.Fatalf("probe err = %v, want errcode diagnostic", err)
 	}
 }

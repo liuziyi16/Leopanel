@@ -776,6 +776,7 @@ func (s *Server) mcpTools() []mcpTool {
 		},
 	}
 	tools = append(tools, s.mcpExtraTools()...)
+	tools = append(tools, s.mcpMoviePilotTools()...)
 	return append(tools, s.mcpAlignTools()...)
 }
 

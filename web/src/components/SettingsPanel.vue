@@ -26,6 +26,7 @@ import { useNetwork } from '../composables/useNetwork'
 import { setTheme } from '../composables/useTheme'
 import { applyWallpaper } from '../composables/useWallpaper'
 import { errorText, toast } from '../composables/useToast'
+import { moviepilotApi, type MoviePilotConfig } from '../moviepilot-api'
 import type {
   ApiToken,
   CalendarWeekStart,
@@ -147,6 +148,7 @@ onMounted(() => {
   loadTokens()
   loadServices()
   loadTmdb()
+  loadMoviePilot()
   loadOutbound()
 })
 
@@ -851,6 +853,87 @@ async function testTmdb() {
   }
 }
 
+// --- MoviePilot（影视订阅：详情弹窗一键订阅 + 订阅小组件；Key 加密不回显）---
+const mpUrl = ref('')
+const mpHasKey = ref(false)
+const mpKeyInput = ref('')
+const mpBusy = ref(false)
+const mpTestResult = ref('')
+const mpBaseline = ref('')
+const mpDirty = computed(
+  () => mpUrl.value !== mpBaseline.value || !!mpKeyInput.value.trim(),
+)
+function applyMoviePilotConfig(r: MoviePilotConfig) {
+  mpUrl.value = r.url || ''
+  mpHasKey.value = r.hasKey
+  mpBaseline.value = mpUrl.value
+}
+async function loadMoviePilot() {
+  try {
+    applyMoviePilotConfig(await moviepilotApi.getConfig())
+  } catch {
+    /* 设置页其他部分不受影响 */
+  }
+}
+async function saveMoviePilot() {
+  mpBusy.value = true
+  try {
+    const key = mpKeyInput.value.trim()
+    const r = await moviepilotApi.putConfig({
+      url: mpUrl.value.trim(),
+      ...(key ? { key } : {}),
+    })
+    applyMoviePilotConfig(r)
+    mpKeyInput.value = ''
+    mpTestResult.value = ''
+    toast.success('MoviePilot 配置已保存')
+  } catch (e) {
+    toast.error(
+      e instanceof ApiError && e.message === 'master_key_not_set'
+        ? '未设置 LEOPANEL_MASTER_KEY 环境变量，无法保存凭据'
+        : errorText(e),
+    )
+  } finally {
+    mpBusy.value = false
+  }
+}
+async function clearMoviePilotKey() {
+  mpBusy.value = true
+  try {
+    // 用已保存地址清除 Key，不顺带保存未确认的地址改动
+    const r = await moviepilotApi.putConfig({ url: mpBaseline.value, clearKey: true })
+    mpHasKey.value = r.hasKey
+    mpKeyInput.value = ''
+    toast.success('MoviePilot API Key 已清除')
+  } catch (e) {
+    toast.error(errorText(e))
+  } finally {
+    mpBusy.value = false
+  }
+}
+async function testMoviePilot() {
+  mpBusy.value = true
+  mpTestResult.value = '测试中…'
+  try {
+    const url = mpUrl.value.trim()
+    const key = mpKeyInput.value.trim()
+    const r = await moviepilotApi.test({
+      ...(url ? { url } : {}),
+      ...(key ? { key } : {}),
+    })
+    mpTestResult.value =
+      (r.ok ? '✓ ' : '✗ ') +
+      r.message +
+      (r.latencyMs != null ? `（${r.latencyMs} ms` : '') +
+      (r.ok && r.subscriptionCount != null ? ` · 共 ${r.subscriptionCount} 个订阅` : '') +
+      (r.latencyMs != null ? '）' : '')
+  } catch (e) {
+    mpTestResult.value = '✗ ' + errorText(e)
+  } finally {
+    mpBusy.value = false
+  }
+}
+
 // --- 外部地址与代理（服务器发起的外部请求清单 + 按类别走代理）---
 interface OutboundItem {
   key: string
@@ -1002,7 +1085,9 @@ async function clearOutboundProxy() {
 }
 
 /* 浮动保存：任一区块有未保存改动时出现，点击保存全部脏区块 */
-const anyDirty = computed(() => mainDirty.value || tmdbDirty.value || outboundDirty.value)
+const anyDirty = computed(
+  () => mainDirty.value || tmdbDirty.value || mpDirty.value || outboundDirty.value,
+)
 const saveAllBusy = ref(false)
 async function saveAll() {
   if (saveAllBusy.value) return
@@ -1011,6 +1096,7 @@ async function saveAll() {
     if (mainDirty.value) await save()
     if (outboundDirty.value) await saveOutbound()
     if (tmdbDirty.value) await saveTmdb()
+    if (mpDirty.value) await saveMoviePilot()
   } finally {
     saveAllBusy.value = false
   }
@@ -1478,7 +1564,7 @@ const themes: { value: ThemeMode; label: string }[] = [
           下面是服务器会主动访问的全部外部地址。填一个代理服务器后，可逐项勾选哪些走代理、哪些直连；
           TMDB 的 API 与图片默认走代理（沿用此前 TMDB 代理的设置），内网类（卡片、服务集成、探活）一般保持直连。
         </p>
-        <div class="tmdb-field">
+        <div class="integ-field">
           <label class="small muted">代理服务器（全局）</label>
           <input
             v-model="outboundProxyInput"
@@ -1536,7 +1622,7 @@ const themes: { value: ThemeMode; label: string }[] = [
           </div>
         </div>
         <p v-else class="faint small">外部地址清单加载中…</p>
-        <div class="tmdb-row">
+        <div class="integ-row">
           <button class="btn btn-primary" :disabled="outboundBusy" @click="saveOutbound">
             保存外部地址与代理
           </button>
@@ -1558,7 +1644,7 @@ const themes: { value: ThemeMode; label: string }[] = [
         <p class="faint small" style="margin: 0 0 14px">
           Home Assistant / qBittorrent / Transmission / Emby
           状态卡显示在首页「服务」区（下载器卡点击查看详情），后端代理轮询、凭据加密存库不回显。最多
-          {{ MAX_SERVICES }} 个。
+          {{ MAX_SERVICES }} 个。下方 TMDB / MoviePilot 为影视推荐与订阅的独立配置。
         </p>
         <p v-if="loaded && !loaded.masterKeySet" class="warn-box">
           未设置 <span class="mono">LEOPANEL_MASTER_KEY</span>
@@ -1636,7 +1722,7 @@ const themes: { value: ThemeMode; label: string }[] = [
           已达 {{ MAX_SERVICES }} 个上限，删除一个后可再添加。
         </p>
 
-        <div class="tmdb-block">
+        <div class="integ-block">
           <h3>影视推荐（TMDB，可选）</h3>
           <p class="faint small" style="margin: 0 0 10px">
             首页「影视推荐」小组件已内置国内多源（腾讯/B站/爱奇艺/芒果/咪咕/CCTV/Bangumi），
@@ -1645,7 +1731,7 @@ const themes: { value: ThemeMode; label: string }[] = [
             Token 均可），加密存储、不回显。
             {{ tmdbHasKey ? '当前已设置 Key。' : '当前未设置 Key（不影响国内源）。' }}
           </p>
-          <div class="tmdb-field">
+          <div class="integ-field">
             <label class="small muted">API Key</label>
             <input
               v-model="tmdbKeyInput"
@@ -1654,7 +1740,7 @@ const themes: { value: ThemeMode; label: string }[] = [
               :placeholder="tmdbHasKey ? '已设置，留空沿用；填新值覆盖' : 'TMDB API Key / Read Access Token'"
             />
           </div>
-          <div class="tmdb-field">
+          <div class="integ-field">
             <label class="small muted">API 地址（留空用默认）</label>
             <input
               v-model="tmdbApiBaseUrl"
@@ -1668,7 +1754,7 @@ const themes: { value: ThemeMode; label: string }[] = [
               https://api.tmdb.org（会自动补 /3），也可填自建反代地址（带路径则原样使用）。
             </span>
           </div>
-          <div class="tmdb-field">
+          <div class="integ-field">
             <label class="small muted">图片地址（留空用默认）</label>
             <input
               v-model="tmdbImageBaseUrl"
@@ -1682,7 +1768,7 @@ const themes: { value: ThemeMode; label: string }[] = [
               图片域名连不通时可填镜像/反代地址（裸域名会自动补 /t/p）。
             </span>
           </div>
-          <div class="tmdb-field">
+          <div class="integ-field">
             <label class="small muted">代理服务器（全局，与上方「外部地址与代理」同一个）</label>
             <input
               v-model="tmdbProxyInput"
@@ -1700,7 +1786,7 @@ const themes: { value: ThemeMode; label: string }[] = [
               海报由服务器经同一代理拉取后同源加载，不再浏览器直连图片域名。
             </span>
           </div>
-          <div class="tmdb-row">
+          <div class="integ-row">
             <button class="btn btn-primary" :disabled="tmdbBusy" @click="saveTmdb">保存</button>
             <button class="btn" :disabled="tmdbBusy" @click="testTmdb">测试连接</button>
             <button v-if="tmdbHasKey" class="btn" :disabled="tmdbBusy" @click="clearTmdb">
@@ -1710,6 +1796,51 @@ const themes: { value: ThemeMode; label: string }[] = [
               清除代理
             </button>
             <span v-if="tmdbTestResult" class="small muted">{{ tmdbTestResult }}</span>
+          </div>
+        </div>
+
+        <div class="integ-block">
+          <h3>MoviePilot（影视订阅）</h3>
+          <p class="faint small" style="margin: 0 0 10px">
+            配置后，首页「影视推荐」详情弹窗可一键订阅到 MoviePilot，
+            并可添加「MoviePilot 订阅」小组件看订阅进度。API Key 即
+            MoviePilot 里的 API 密钥：在 MoviePilot「设置 → 基础设置 → 安全 →
+            API密钥」查看，填到下方（加密存储、不回显）。
+            {{ mpHasKey ? '当前已设置 Key。' : '当前未设置 Key。' }}
+          </p>
+          <div class="integ-field">
+            <label class="small muted">MoviePilot 地址</label>
+            <input
+              v-model="mpUrl"
+              type="text"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="如 http://192.168.110.33:3003"
+            />
+            <span class="faint small">
+              填服务器能直连的地址（同机/局域网地址即可，如
+              http://192.168.110.33:3003，MP 的 API 端口），不要带路径后缀；
+              不要填 127.0.0.1（那是 Leopanel 容器自身）。
+            </span>
+          </div>
+          <div class="integ-field">
+            <label class="small muted">API Key（API_TOKEN）</label>
+            <input
+              v-model="mpKeyInput"
+              type="password"
+              autocomplete="off"
+              :placeholder="mpHasKey ? '已设置，留空沿用；填新值覆盖' : 'MoviePilot 的 API_TOKEN'"
+            />
+          </div>
+          <div class="integ-row">
+            <button class="btn btn-primary" :disabled="mpBusy" @click="saveMoviePilot">
+              保存
+            </button>
+            <button class="btn" :disabled="mpBusy" @click="testMoviePilot">测试连接</button>
+            <button v-if="mpHasKey" class="btn" :disabled="mpBusy" @click="clearMoviePilotKey">
+              清除 Key
+            </button>
+            <span v-if="mpTestResult" class="small muted">{{ mpTestResult }}</span>
           </div>
         </div>
       </section>
@@ -2275,7 +2406,7 @@ const themes: { value: ThemeMode; label: string }[] = [
       <button
         v-if="anyDirty"
         class="float-save-btn"
-        :disabled="saveAllBusy || saving || tmdbBusy || outboundBusy"
+        :disabled="saveAllBusy || saving || tmdbBusy || mpBusy || outboundBusy"
         @click="saveAll"
       >
         <span v-if="saveAllBusy" class="spinner" />
@@ -2473,32 +2604,32 @@ kbd {
 .segmented {
   flex-wrap: wrap;
 }
-.tmdb-block {
+.integ-block {
   margin-top: 18px;
   padding-top: 16px;
   border-top: 1px solid var(--border);
 }
-.tmdb-block h3 {
+.integ-block h3 {
   margin: 0 0 6px;
   font-size: 14px;
   font-weight: 650;
 }
-.tmdb-row {
+.integ-row {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
 }
-.tmdb-row {
+.integ-row {
   align-items: center;
   margin-top: 10px;
 }
-.tmdb-field {
+.integ-field {
   display: flex;
   flex-direction: column;
   gap: 4px;
   margin-bottom: 10px;
 }
-.tmdb-field input {
+.integ-field input {
   width: 100%;
   box-sizing: border-box;
 }

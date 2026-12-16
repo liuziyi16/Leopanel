@@ -147,9 +147,17 @@ func (s *Server) handleMediaPosterURL(w http.ResponseWriter, r *http.Request, ra
 }
 
 func (s *Server) servePoster(w http.ResponseWriter, r *http.Request, cacheKey, proxyURL, upstream string, whitelistRedirects bool) {
+	servePosterWithFetch(w, r, cacheKey, func() (tmdbPosterEntry, error) {
+		return fetchPoster(r, proxyURL, upstream, whitelistRedirects)
+	})
+}
+
+// servePosterWithFetch serves a poster through the shared cache /
+// ETag / private-cache headers, fetching via fetch on a miss.
+func servePosterWithFetch(w http.ResponseWriter, r *http.Request, cacheKey string, fetch func() (tmdbPosterEntry, error)) {
 	entry, cached := posterCache.get(cacheKey)
 	if !cached {
-		fetched, ferr := fetchPoster(r, proxyURL, upstream, whitelistRedirects)
+		fetched, ferr := fetch()
 		if ferr != nil {
 			writeError(w, http.StatusBadGateway, ferr.Error())
 			return
@@ -202,6 +210,12 @@ func fetchPoster(r *http.Request, proxyURL, upstream string, whitelistRedirects 
 		return tmdbPosterEntry{}, errPosterFetch
 	}
 	defer resp.Body.Close()
+	return readPosterResponse(resp)
+}
+
+// readPosterResponse validates and reads one poster response:
+// 2xx, image content type, size-capped, ETagged.
+func readPosterResponse(resp *http.Response) (tmdbPosterEntry, error) {
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		return tmdbPosterEntry{}, errPosterFetch

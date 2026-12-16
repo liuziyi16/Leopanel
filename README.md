@@ -7,6 +7,7 @@
 ## 功能
 
 - **导航卡片**：分组（可折叠/展开、拖拽或上下移排序、状态持久化；可设分组小图标——文字 emoji/图片上传与图库/Iconify——并可隐藏标题只显图标）、卡片拖拽排序、三地址（默认/内网/自定义）、搜索过滤；右键/长按卡片出菜单（打开各地址/在小窗口打开/复制链接/复制卡片/编辑/删除）；卡片尺寸 1×1/1×2/2×2，编辑器带实时预览、图标风格（文字/图片上传与图库/在线抓取 favicon/Iconify 在线图标搜索，后端代理并缓存 SVG，离线也能显示已选图标）；卡片可绑定 Docker 容器，CPU/RAM 占用条与状态点直接显示在卡片上（需只读挂 docker.sock，10s 刷新）；非容器卡片有健康状态点（后端约每分钟探测地址、优先内网，绿=在线/红=无法访问，悬停看响应时间；每卡可关、设置里有全局开关）；添加卡片可从地址自动填充标题/备注（抓页面 title 与 meta description，只填空字段）；分组可切「紧凑书签」展示（小图标+标题的密集 chips，右键/拖拽/搜索/Ctrl+K 与卡片一致）；编辑模式有 **Docker 一键建卡向导**（列出未绑定容器、多选、自动建议名称/图标/内网地址、选分组与尺寸批量建卡，已绑定的标明跳过）与**浏览器书签 HTML 导入**（Chrome/Edge/Firefox 导出文件，文件夹→分组、预览后按紧凑/普通模式合并导入、可按 URL 去重，仅 session）
+- **MoviePilot 订阅**：设置里配置 MoviePilot 地址与 API Token（加密存库、绑定 origin 不回显）后，影视详情可一键订阅（tmdbId/bangumiId 精确或标题+年份搜索匹配、已订阅识别），首页有「MoviePilot 订阅」小组件（列表+集数进度，5 分钟刷新）；外部地址与代理清单含 MoviePilot 类别（默认直连、真实连接检测）
 - **打开方式**：全局默认（新标签页/当前页/页内小窗口）+ 每卡单独设置；小窗口为可拖动/缩放的内嵌 iframe（标题栏刷新/转新标签页/关闭，站点禁止嵌入时有提示与兜底）
 - **搜索框多引擎**：站内卡片（默认，过滤 + 回车打开首个匹配）/ 百度 / Bing / Google / DuckDuckGo / 自定义模板（`%s` 占位），选择持久化；键盘快捷键 `/` 聚焦搜索、`Ctrl/⌘+K` 快速打开（模糊搜索卡片/分组/小组件/动作，↑↓+Enter）、`Esc` 清空/关闭
 - **数据备份**：设置 → 数据备份导出/导入 JSON（分组+卡片全字段+小组件+非敏感设置，含版本号与导出时间；不含密钥/Token/密码），导入先预览计数，可合并追加或覆盖现有（仅浏览器 session 可用，API Token 不行）
@@ -28,7 +29,7 @@
 - **magpie 用量**：控制台「用量查询」tab 对接 yetone/magpie 官方用量 API（今日/7 日/30 日/全部汇总 + 配额卡），每窗总计 token 用中文计量（万/百万/千万/亿）显示并附输入/输出明细；Gateway Key 加密存库、后端 5 分钟缓存；首页小组件同样显示各窗总计
 - **容器启停**：默认关闭，首页小组件编辑模式里开启（明示风险）；需挂 docker.sock
 - **PWA + 手机端**：manifest + service worker 离线壳（需 HTTPS/localhost 安全上下文，局域网 HTTP 下不注册；走 Tailscale serve HTTPS 后生效）；响应式布局、触屏编辑上下移按钮
-- **API Token + 内置 MCP 服务端**：给智能体/脚本长期凭据（只读/读写、可过期、可吊销），82 个 MCP 工具管理卡片/分组/待办/小组件/服务集成/设置与代理路由/用量（见下）
+- **API Token + 内置 MCP 服务端**：给智能体/脚本长期凭据（只读/读写、可过期、可吊销），89 个 MCP 工具管理卡片/分组/待办/小组件/服务集成/设置与代理路由/用量（见下）
 - **安全**：单账号登录（bcrypt + HttpOnly Cookie）、第三方凭据 AES-256-GCM 加密存库不回显、主密钥环境变量注入
 
 
@@ -145,6 +146,9 @@ curl -X POST http://<主机IP>:3003/mcp \
 | `list_important_dates` / `get_upcoming_important_dates` | 读 | 重要日期规则与近期到期 |
 | `create_important_date` / `update_important_date` / `delete_important_date` / `import_important_dates` | 写 | 重要日期增删改与批量导入（农历/节气/除夕/第几个周几） |
 | `list_widget_catalog` / `list_widgets` / `get_widget_data` | 读 | 小组件类型目录 / 首页实例 / 实例数据 |
+| `get_media_detail` | 读 | 影视详情（平台详情 + TMDB 精确匹配补全评分/剧情/演职员，含 tmdbId/bangumiId） |
+| `get_moviepilot_config` / `list_moviepilot_subscriptions` / `get_moviepilot_subscribe_status` | 读 | MoviePilot 配置（Token 永不回显）/ 订阅列表与进度 / 是否已订阅 |
+| `update_moviepilot_config` / `test_moviepilot_config` / `subscribe_moviepilot` | 写 | MoviePilot 地址与 API Token 配置（只写、绑定 origin）、连接测试、添加订阅（tmdbId/bangumiId 精确或标题+年份搜索精确匹配） |
 | `create_widget` / `update_widget` / `delete_widget` / `reorder_widgets` | 写 | 小组件实例增删改（尺寸 1x1/2x1/2x2/4x2）与排序 |
 | `list_services` / `get_service_status` | 读 | 服务集成配置（凭据永不回显）/ HA/qB/TR/Emby 状态卡 |
 | `create_service` / `update_service` / `delete_service` / `reorder_services` / `test_service` | 写 | 服务集成增删改、排序与连通测试（凭据只写、绑定 origin） |

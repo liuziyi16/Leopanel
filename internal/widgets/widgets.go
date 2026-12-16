@@ -78,12 +78,20 @@ type Deps struct {
 	// source id (tencent/bilibili/iqiyi/mango/migu/cctv/bangumi);
 	// test hook. An empty value disables that source.
 	MediaSourceBases map[string]string
+	// MediaDetailBases overrides per-source detail endpoint base
+	// URLs by source id (detail hosts differ from list hosts for
+	// tencent/mango/migu/bangumi); test hook.
+	MediaDetailBases map[string]string
 	// MediaHTTPClient, when set, is used for keyless media sources
 	// instead of the outbound-routed client (test hook).
 	MediaHTTPClient *http.Client
 	// GithubTrending resolves the GitHub trending list (githubmon
 	// client, 30min cache); nil = widget shows unconfigured note.
 	GithubTrending func(ctx context.Context, period, language string) (any, error)
+	// MoviePilotSubscriptions resolves the MoviePilot subscription
+	// list (api layer owns config/credentials); nil = widget shows
+	// an unconfigured note. typeFilter is all/movie/tv.
+	MoviePilotSubscriptions func(ctx context.Context, limit int, typeFilter string) (any, error)
 	// ProxyFor resolves proxy routing for probe widgets (outbound
 	// category "probe"); nil = direct.
 	ProxyFor func(category string) *url.URL
@@ -186,6 +194,7 @@ func DefaultRegistry() *Registry {
 		weatherWidget(),
 		importantDatesWidget(),
 		githubTrendingWidget(),
+		moviePilotSubscriptionsWidget(),
 	)
 }
 

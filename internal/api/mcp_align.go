@@ -402,6 +402,30 @@ func (s *Server) mcpAlignTools() []mcpTool {
 			},
 		},
 
+		{
+			Name: "get_media_detail", Description: "影视详情（评分/剧情/类型/导演/演员/集数）：按 sourceId+nativeId 取平台详情并用 TMDB 精确匹配补全；sourceId/nativeId/kind/title 来自 media-recommendations 小组件数据条目",
+			Schema: objSchema(map[string]any{
+				"sourceId":    enumProp("来源", "tmdb", "tencent", "bilibili", "iqiyi", "mango", "migu", "cctv", "bangumi"),
+				"nativeId":    strProp("平台原生 id（条目的 nativeId）"),
+				"kind":        enumProp("分类", "movies", "tv", "variety"),
+				"title":       strProp("标题"),
+				"year":        strProp("年份（可选，帮助 TMDB 匹配）"),
+				"rating":      map[string]any{"type": "number", "description": "列表评分（可选兜底）"},
+				"voteCount":   intProp("评分人数（可选兜底）"),
+				"posterUrl":   strProp("海报代理路径（可选兜底）"),
+				"url":         strProp("原站链接（可选）"),
+				"overview":    strProp("列表简介（可选兜底）"),
+				"episodeInfo": strProp("集数信息（可选兜底）"),
+			}, "sourceId", "kind", "title"),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				var req widgets.MediaDetailRequest
+				if err := json.Unmarshal(args, &req); err != nil {
+					return nil, errors.New("参数无效")
+				}
+				return s.mediaDetail(ctx, req)
+			},
+		},
+
 		// --- service integrations config ---
 		{
 			Name: "list_services", Description: "列出服务集成配置（HA/qB/TR/Emby 的地址、启停、排序、config 与 hasAuth；凭据永不回显）",

@@ -57,6 +57,20 @@ type mediaItem struct {
 	// from （聚合视图里的角标）; IDs may collide across sources, so
 	// frontend keys combine source+id+title.
 	Source string `json:"source,omitempty"`
+	// SourceID/NativeID/Kind identify the item for the detail
+	// endpoint. NativeID is the platform's own album/season/subject
+	// id (string: several platforms use non-numeric ids); Kind is
+	// the widget tab the item was listed under
+	// (movies|tv|variety), which also disambiguates TMDB movie vs
+	// TV ids. Overview/Genres/EpisodeInfo carry whatever the list
+	// payload already knew so the detail modal can render instantly
+	// and degrade gracefully when a detail fetch fails.
+	SourceID    string   `json:"sourceId,omitempty"`
+	NativeID    string   `json:"nativeId,omitempty"`
+	Kind        string   `json:"kind,omitempty"`
+	Overview    string   `json:"overview,omitempty"`
+	Genres      []string `json:"genres,omitempty"`
+	EpisodeInfo string   `json:"episodeInfo,omitempty"`
 }
 
 // mediaSource is one switchable source tab-set. The first entry in
@@ -309,6 +323,7 @@ type tmdbResult struct {
 	VoteCount    int     `json:"vote_count"`
 	Popularity   float64 `json:"popularity"`
 	PosterPath   string  `json:"poster_path"`
+	Overview     string  `json:"overview"`
 }
 
 func fetchTMDB(ctx context.Context, deps *Deps, cfg TMDBConfig, language string, limit int, now time.Time) (movies, tv, variety []mediaItem, err error) {
@@ -347,11 +362,12 @@ func fetchTMDB(ctx context.Context, deps *Deps, cfg TMDBConfig, language string,
 		path  string
 		query url.Values
 		kind  string // movie | tv (web URL + title field)
+		tab   string // movies | tv | variety (detail kind)
 	}
 	jobs := []job{
-		{"/discover/movie", movieQ, "movie"},
-		{"/discover/tv", tvQ, "tv"},
-		{"/discover/tv", varietyQ, "tv"},
+		{"/discover/movie", movieQ, "movie", "movies"},
+		{"/discover/tv", tvQ, "tv", "tv"},
+		{"/discover/tv", varietyQ, "tv", "variety"},
 	}
 	results := make([][]mediaItem, len(jobs))
 	errs := make([]error, len(jobs))
@@ -360,7 +376,7 @@ func fetchTMDB(ctx context.Context, deps *Deps, cfg TMDBConfig, language string,
 		wg.Add(1)
 		go func(i int, j job) {
 			defer wg.Done()
-			items, err := tmdbDiscover(ctx, deps, cfg, base, j.path, j.query, j.kind, limit)
+			items, err := tmdbDiscover(ctx, deps, cfg, base, j.path, j.query, j.kind, j.tab, limit)
 			results[i] = items
 			errs[i] = err
 		}(i, j)
@@ -383,7 +399,7 @@ func cloneValues(v url.Values) url.Values {
 }
 
 func tmdbDiscover(ctx context.Context, deps *Deps, cfg TMDBConfig, base, path string,
-	query url.Values, kind string, limit int) ([]mediaItem, error) {
+	query url.Values, kind, tab string, limit int) ([]mediaItem, error) {
 	key := cfg.Key
 	q := cloneValues(query)
 	headers := map[string]string{"Accept": "application/json"}
@@ -465,6 +481,10 @@ func tmdbDiscover(ctx context.Context, deps *Deps, cfg TMDBConfig, base, path st
 			PosterURL: poster,
 			URL:       fmt.Sprintf("%s/%s/%d", tmdbWebBase, kind, r.ID),
 			Source:    "TMDB",
+			SourceID:  "tmdb",
+			NativeID:  strconv.FormatInt(r.ID, 10),
+			Kind:      tab,
+			Overview:  trimMediaText(r.Overview, 600),
 		})
 	}
 	if len(items) > limit {

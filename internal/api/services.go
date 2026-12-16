@@ -95,10 +95,13 @@ func (s *Server) registerServiceRoutes(mux *http.ServeMux) {
 	mux.Handle("PUT /api/media/tmdb/config", s.requireAuth(s.handlePutTMDBConfig))
 	mux.Handle("POST /api/media/tmdb/test", s.requireAuth(s.handleTestTMDB))
 	mux.Handle("GET /api/media/poster", s.requireAuth(s.handleTMDBPoster))
+	mux.Handle("GET /api/media/detail", s.requireAuth(s.handleMediaDetail))
 
 	mux.Handle("GET /api/magpie/config", s.requireAuth(s.handleGetMagpieConfig))
 	mux.Handle("PUT /api/magpie/config", s.requireAuth(s.handlePutMagpieConfig))
 	mux.Handle("GET /api/magpie/usage", s.requireAuth(s.handleMagpieUsage))
+
+	s.registerMoviePilotRoutes(mux)
 }
 
 // integrationView is the client-facing shape: no credential material.

@@ -9,6 +9,7 @@ import HealthCheckWidget from './HealthCheckWidget.vue'
 import ImportantDatesWidget from './ImportantDatesWidget.vue'
 import MagpieUsageWidget from './MagpieUsageWidget.vue'
 import MediaRecommendationsWidget from './MediaRecommendationsWidget.vue'
+import MoviePilotSubscriptionsWidget from './MoviePilotSubscriptionsWidget.vue'
 import NasStatusWidget from './NasStatusWidget.vue'
 import TodoSummaryWidget from './TodoSummaryWidget.vue'
 import WeatherWidget from './WeatherWidget.vue'
@@ -32,4 +33,5 @@ export const widgetComponents: Record<string, Component> = {
   weather: WeatherWidget,
   'important-dates': ImportantDatesWidget,
   'github-trending': GithubTrendingWidget,
+  'moviepilot-subscriptions': MoviePilotSubscriptionsWidget,
 }

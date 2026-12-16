@@ -27,6 +27,7 @@ const (
 	TMDBImage        = "tmdb-image"
 	MediaCN          = "media-cn"      // 国内影视源（腾讯/B站/爱奇艺/芒果/咪咕/CCTV 数据+海报）
 	MediaBangumi     = "media-bangumi" // Bangumi 每日放送数据+海报
+	MoviePilot       = "moviepilot"    // MoviePilot 订阅 API + 海报（多为内网，默认直连）
 	WeatherOpenMeteo = "weather-openmeteo"
 	WeatherGaode     = "weather-gaode"
 	WeatherQweather  = "weather-qweather"
@@ -42,7 +43,7 @@ const (
 
 // Categories in display order.
 var Categories = []string{
-	TMDBAPI, TMDBImage, MediaCN, MediaBangumi,
+	TMDBAPI, TMDBImage, MediaCN, MediaBangumi, MoviePilot,
 	WeatherOpenMeteo, WeatherGaode, WeatherQweather,
 	GitHub, Iconify, Wallpaper, Cards, Services, Magpie, Certs, Probe,
 }

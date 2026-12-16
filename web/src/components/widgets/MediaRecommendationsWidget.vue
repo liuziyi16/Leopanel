@@ -3,19 +3,10 @@
 // internal/widgets/media.go + media_sources.go），来源切换 + 分类
 // tabs，每日缓存。国内源免 Key，TMDB Key 可选（填了多一个来源）。
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import type { WidgetInstance } from '../../widget-api'
+import type { MediaItem, WidgetInstance } from '../../widget-api'
+import MediaDetailModal from './MediaDetailModal.vue'
 import WidgetShell from './WidgetShell.vue'
 
-interface MediaItem {
-  id: number
-  title: string
-  year: string
-  rating: number
-  voteCount: number
-  posterUrl: string
-  url: string
-  source?: string
-}
 interface MediaSource {
   id: string
   label: string
@@ -85,8 +76,12 @@ function scrollActiveChip() {
 onMounted(() => nextTick(scrollActiveChip))
 watch([sourceId, sources], () => nextTick(scrollActiveChip))
 
+// 点击海报打开详情弹窗（评分/剧情/演职员 + 打开原站）；
+// 旧缓存数据没有 sourceId 时退回直接外跳。
+const selected = ref<MediaItem | null>(null)
 function openItem(item: MediaItem) {
-  if (item.url) window.open(item.url, '_blank', 'noopener')
+  if (item.sourceId) selected.value = item
+  else if (item.url) window.open(item.url, '_blank', 'noopener')
 }
 </script>
 
@@ -176,6 +171,12 @@ function openItem(item: MediaItem) {
     </template>
     <div v-else class="faint small">加载中…</div>
   </WidgetShell>
+  <MediaDetailModal
+    v-if="selected"
+    :item="selected"
+    :kind="selected.kind ?? tab"
+    @close="selected = null"
+  />
 </template>
 
 <style scoped>

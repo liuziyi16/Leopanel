@@ -231,18 +231,72 @@ func (s *Server) checkOutbound(ctx context.Context, proxyFor func(string) *url.U
 	// A bogus poster path 404s on a reachable CDN — reachability is the point.
 	run(outbound.TMDBImage, single(outbound.TMDBImage, tmdbImage+"/w92/leopanel-check.jpg", nil, false))
 
-	// Domestic media sources: representative keyless endpoints
-	// (Tencent is POST-only, excluded from the GET probe).
+	// Domestic media sources: Tencent/CCTV exercise their real
+	// fetch paths (POST / business errcode); the other keyless
+	// sources keep representative endpoint probes.
 	run(outbound.MediaCN, func() outboundStatus {
-		return s.aggregateHTTP(ctx, proxyFor(outbound.MediaCN), []string{
-			"https://api.bilibili.com/pgc/season/index/result?season_type=2&page=1&pagesize=1&type=1",
-			"https://pcw-api.iqiyi.com/search/recommend/list?channel_id=1&data_type=1&mode=11&page_id=1&ret_num=1",
-			"https://pianku.api.mgtv.com/rider/list/pcweb/v3?channelId=3&page=1&pc=1",
-			"https://jadeite.migu.cn/search/v3/category?contDisplayType=1000&pageSize=1",
-			"https://api.cntv.cn/list/getCboxVideoAlbumList?serviceId=cbox&fc=%E7%94%B5%E5%BD%B1&p=1&n=1",
-		}, "无国内影视源")
+		start := time.Now()
+		client := s.checkClient(proxyFor(outbound.MediaCN), false)
+		type mediaProbe struct {
+			label string
+			run   func(context.Context) error
+		}
+		probes := []mediaProbe{
+			{"腾讯视频", func(cctx context.Context) error {
+				_, err := widgets.ProbeMediaSource(cctx, client, "tencent")
+				return err
+			}},
+			{"CCTV", func(cctx context.Context) error {
+				_, err := widgets.ProbeMediaSource(cctx, client, "cctv")
+				return err
+			}},
+		}
+		for _, target := range []struct{ label, url string }{
+			{"哔哩哔哩", "https://api.bilibili.com/pgc/season/index/result?season_type=2&page=1&pagesize=1&type=1"},
+			{"爱奇艺", "https://pcw-api.iqiyi.com/search/recommend/list?channel_id=1&data_type=1&mode=11&page_id=1&ret_num=1"},
+			{"芒果TV", "https://pianku.api.mgtv.com/rider/list/pcweb/v3?channelId=3&page=1&pc=1"},
+			{"咪咕", "https://jadeite.migu.cn/search/v3/category?contDisplayType=1000&pageSize=1"},
+		} {
+			target := target
+			probes = append(probes, mediaProbe{target.label, func(cctx context.Context) error {
+				code, err := probeHTTP(cctx, client, http.MethodGet, target.url, nil)
+				if err != nil {
+					return err
+				}
+				if code >= 500 {
+					return fmt.Errorf("上游返回 %d", code)
+				}
+				return nil
+			}})
+		}
+		okCount := 0
+		var firstErr string
+		var mu2 sync.Mutex
+		var wg2 sync.WaitGroup
+		for _, item := range probes {
+			wg2.Add(1)
+			go func(item mediaProbe) {
+				defer wg2.Done()
+				cctx, cancel := context.WithTimeout(ctx, outboundCheckTimeout)
+				defer cancel()
+				err := item.run(cctx)
+				mu2.Lock()
+				if err == nil {
+					okCount++
+				} else if firstErr == "" {
+					firstErr = item.label + "：" + err.Error()
+				}
+				mu2.Unlock()
+			}(item)
+		}
+		wg2.Wait()
+		return aggregateStatus(okCount, len(probes), time.Since(start).Milliseconds(), firstErr)
 	})
 	run(outbound.MediaBangumi, single(outbound.MediaBangumi, "https://api.bgm.tv/calendar", nil, false))
+
+	run(outbound.MoviePilot, func() outboundStatus {
+		return s.checkMoviePilot(ctx, proxyFor(outbound.MoviePilot))
+	})
 
 	run(outbound.WeatherOpenMeteo, single(outbound.WeatherOpenMeteo,
 		"https://api.open-meteo.com/v1/forecast?latitude=39.9&longitude=116.4&current=temperature_2m", nil, false))

@@ -56,7 +56,8 @@ type backupSettings struct {
 	CalendarWeekStart *string          `json:"calendarWeekStart,omitempty"`
 	TmdbApiBaseURL    *string          `json:"tmdbApiBaseUrl,omitempty"`
 	TmdbImageBaseURL  *string          `json:"tmdbImageBaseUrl,omitempty"`
-	ProxyRoutes       *map[string]bool `json:"proxyRoutes,omitempty"` // toggles only; proxy credentials never exported
+	MoviePilotURL     *string          `json:"moviepilotUrl,omitempty"` // address only; API Token never exported
+	ProxyRoutes       *map[string]bool `json:"proxyRoutes,omitempty"`   // toggles only; proxy credentials never exported
 }
 
 type backupFile struct {
@@ -119,6 +120,7 @@ func (s *Server) buildBackup() (backupFile, error) {
 			CalendarWeekStart: strPtr(view.CalendarWeekStart),
 			TmdbApiBaseURL:    strPtr(view.TmdbApiBaseURL),
 			TmdbImageBaseURL:  strPtr(view.TmdbImageBaseURL),
+			MoviePilotURL:     strPtr(s.settingOr(setMoviePilotURL, "")),
 			ProxyRoutes:       func() *map[string]bool { r := s.proxyRoutes(); return &r }(),
 		},
 	}, nil
@@ -176,6 +178,7 @@ func (s *Server) handleBackupImport(w http.ResponseWriter, r *http.Request) {
 	// the stored QWeather key — backups never carry keys, so the key
 	// is cleared and re-entered against the new host.
 	oldQweatherHost := strings.TrimSpace(s.settingOr(setQweatherHost, ""))
+	oldMoviePilotURL := strings.TrimSpace(s.settingOr(setMoviePilotURL, ""))
 	result, err := s.st.ApplyBackup(data, req.Mode == "replace")
 	if err != nil {
 		storeError(w, err)
@@ -184,6 +187,13 @@ func (s *Server) handleBackupImport(w http.ResponseWriter, r *http.Request) {
 	if newHost, ok := data.Settings[setQweatherHost]; ok &&
 		!strings.EqualFold(strings.TrimSpace(newHost), oldQweatherHost) {
 		_ = s.st.SetSetting(setQweatherKeyEnc, "")
+	}
+	// Same origin binding for MoviePilot: an imported address on a
+	// different origin (or cleared) must not inherit the stored
+	// API Token — backups never carry it.
+	if newURL, ok := data.Settings[setMoviePilotURL]; ok &&
+		!sameOrigin(oldMoviePilotURL, strings.TrimSpace(newURL)) {
+		_ = s.st.SetSetting(setMoviePilotKeyEnc, "")
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":                true,
@@ -461,6 +471,17 @@ func validateBackupSettings(in backupSettings) (map[string]string, error) {
 			return nil, err
 		}
 		out[setTMDBImageBaseURL] = base
+	}
+	if in.MoviePilotURL != nil {
+		value := strings.TrimSpace(*in.MoviePilotURL)
+		if value != "" {
+			normalized, err := validateMoviePilotURL(value)
+			if err != nil {
+				return nil, err
+			}
+			value = normalized
+		}
+		out[setMoviePilotURL] = value
 	}
 	if in.ProxyRoutes != nil {
 		routes := map[string]bool{}

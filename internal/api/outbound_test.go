@@ -39,7 +39,7 @@ func TestOutboundListDefaultsAndSave(t *testing.T) {
 	}
 	for _, want := range []string{"tmdb-api", "tmdb-image", "media-cn", "media-bangumi",
 		"weather-openmeteo", "weather-gaode",
-		"weather-qweather", "github", "iconify", "wallpaper", "cards", "services", "magpie",
+		"weather-qweather", "github", "iconify", "wallpaper", "cards", "services", "magpie", "moviepilot",
 		"certs", "probe", "browser", "docker"} {
 		if !keys[want] {
 			t.Fatalf("outbound list missing %s", want)

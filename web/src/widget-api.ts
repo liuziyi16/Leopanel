@@ -176,6 +176,54 @@ export interface ContainersResponse {
 
 export type ContainerAction = 'start' | 'stop' | 'restart'
 
+export type MediaKind = 'movies' | 'tv' | 'variety'
+
+/** 影视推荐条目（后端 mediaItem）：sourceId/nativeId/kind 供详情弹窗定位 */
+export interface MediaItem {
+  id: number
+  title: string
+  year: string
+  rating: number
+  voteCount: number
+  posterUrl: string
+  url: string
+  source?: string
+  sourceId?: string
+  nativeId?: string
+  kind?: MediaKind
+  overview?: string
+  genres?: string[]
+  episodeInfo?: string
+}
+
+/** 影视详情（后端 MediaDetail）：平台详情 + TMDB 精确匹配补全 */
+export interface MediaDetail {
+  title: string
+  originalTitle?: string
+  sourceId: string
+  source: string
+  nativeId?: string
+  kind?: MediaKind
+  year?: string
+  releaseDate?: string
+  rating?: number
+  voteCount?: number
+  posterUrl?: string
+  url?: string
+  overview?: string
+  genres?: string[]
+  directors?: string[]
+  cast?: string[]
+  runtime?: string
+  episodeInfo?: string
+  status?: string
+  enrichedBy?: string
+  note?: string
+  /** 精确匹配到的 TMDB / Bangumi ID（详情弹窗订阅 MoviePilot 用，原样回传） */
+  tmdbId?: number | string
+  bangumiId?: number | string
+}
+
 /* ---------- 请求层复用 api.ts request（401 统一处理） ---------- */
 
 function post<T>(path: string, body?: unknown): Promise<T> {
@@ -208,6 +256,26 @@ export const widgetApi = {
     request<WidgetData<T>>(
       `/api/widgets/data/${instanceId}${refresh ? '?refresh=1' : ''}`,
     ),
+
+  /** 影视详情弹窗：列表元数据作兜底参数，服务端聚合平台详情 + TMDB 补全 */
+  mediaDetail: (item: MediaItem, fallbackKind: MediaKind) => {
+    const q = new URLSearchParams({
+      sourceId: item.sourceId ?? '',
+      source: item.source ?? '',
+      nativeId: item.nativeId ?? '',
+      kind: item.kind ?? fallbackKind,
+      title: item.title,
+      year: item.year ?? '',
+      rating: String(item.rating ?? 0),
+      voteCount: String(item.voteCount ?? 0),
+      posterUrl: item.posterUrl ?? '',
+      url: item.url ?? '',
+      overview: item.overview ?? '',
+      genres: (item.genres ?? []).join(','),
+      episodeInfo: item.episodeInfo ?? '',
+    })
+    return request<MediaDetail>(`/api/media/detail?${q.toString()}`)
+  },
 
   containers: () => request<ContainersResponse>('/api/containers'),
   containerAction: (id: string, action: ContainerAction) =>

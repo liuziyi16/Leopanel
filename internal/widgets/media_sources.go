@@ -26,15 +26,19 @@ import (
 // cross-checked against the module list of MoviePilot's 聚合搜索
 // (exploreservicesselfuse) plugin and verified live where reachable.
 // All parsing code here is original to Leopanel; no plugin code was
-// copied (it carries no license). Tencent/CCTV could not be verified
-// from the development network, so their parsers walk the JSON tree
-// defensively instead of trusting an exact schema.
+// copied (it carries no license).
 //
 // Every source is failure-isolated: one dead platform only drops its
 // own tab entry (and is named in the widget note), never the card.
 
 const mediaUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
 	"AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+
+// Tencent/CCTV are sensitive to the exact browser profile their
+// public web endpoints expect; keep the newer Chrome profile used
+// by the reference implementation for those two sources.
+const mediaBrowserUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
+	"AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 type mediaSourceDef struct {
 	id       string
@@ -141,6 +145,7 @@ func fetchKeylessSources(ctx context.Context, deps *Deps, limit int, now time.Ti
 	type result struct {
 		source mediaSource
 		ok     bool
+		err    error
 	}
 	results := make([]result, len(mediaSourceDefs))
 	var wg sync.WaitGroup
@@ -162,9 +167,18 @@ func fetchKeylessSources(ctx context.Context, deps *Deps, limit int, now time.Ti
 			client := mediaSourceClient(deps, def.category)
 			movies, tv, variety, note, err := def.fetch(sctx, client, base, limit, now)
 			if err != nil || (len(movies) == 0 && len(tv) == 0 && len(variety) == 0) {
-				results[i] = result{source: mediaSource{ID: def.id, Label: def.label}}
+				if err == nil {
+					err = fmt.Errorf("无数据")
+				}
+				results[i] = result{
+					source: mediaSource{ID: def.id, Label: def.label},
+					err:    err,
+				}
 				return
 			}
+			annotateMediaItems(movies, def.id, "movies")
+			annotateMediaItems(tv, def.id, "tv")
+			annotateMediaItems(variety, def.id, "variety")
 			results[i] = result{ok: true, source: mediaSource{
 				ID: def.id, Label: def.label, Note: note,
 				Movies: nonNilItems(movies), TV: nonNilItems(tv), Variety: nonNilItems(variety),
@@ -178,11 +192,40 @@ func fetchKeylessSources(ctx context.Context, deps *Deps, limit int, now time.Ti
 		}
 		if r.ok {
 			sources = append(sources, r.source)
+		} else if r.err != nil {
+			// Safe, bounded diagnostics (HTTP status / upstream
+			// errcode / parse-empty); fetch helpers never include
+			// credentials or response bodies in these errors.
+			failed = append(failed, fmt.Sprintf("%s（%s）", r.source.Label, r.err))
 		} else {
 			failed = append(failed, r.source.Label)
 		}
 	}
 	return sources, failed
+}
+
+// ProbeMediaSource exercises one source's real fetch path for the
+// settings outbound diagnostics. This matters for Tencent (POST)
+// and CCTV (HTTP 200 can still carry a business errcode), where a
+// generic reachability probe would report a broken source as ok.
+func ProbeMediaSource(ctx context.Context, client *http.Client, id string) (string, error) {
+	for _, def := range mediaSourceDefs {
+		if def.id == id {
+			return def.label, probeMediaSource(ctx, client, def, def.base)
+		}
+	}
+	return id, fmt.Errorf("未知影视来源")
+}
+
+func probeMediaSource(ctx context.Context, client *http.Client, def mediaSourceDef, base string) error {
+	movies, tv, variety, _, err := def.fetch(ctx, client, base, 1, time.Now())
+	if err != nil {
+		return err
+	}
+	if len(movies) == 0 && len(tv) == 0 && len(variety) == 0 {
+		return fmt.Errorf("无数据")
+	}
+	return nil
 }
 
 func nonNilItems(items []mediaItem) []mediaItem {
@@ -192,14 +235,34 @@ func nonNilItems(items []mediaItem) []mediaItem {
 	return items
 }
 
+// annotateMediaItems stamps the machine source id + tab kind used by
+// the detail endpoint (parsers fill NativeID and any list-level
+// overview/genres themselves).
+func annotateMediaItems(items []mediaItem, sourceID, kind string) {
+	for i := range items {
+		if items[i].SourceID == "" {
+			items[i].SourceID = sourceID
+		}
+		if items[i].Kind == "" {
+			items[i].Kind = kind
+		}
+		items[i].Overview = trimMediaText(items[i].Overview, 600)
+		items[i].Genres = cleanMediaStrings(items[i].Genres, 8)
+	}
+}
+
 // --- shared fetch helpers ---
 
 func mediaGetJSON(ctx context.Context, client *http.Client, rawURL, referer string, out any) error {
+	return mediaGetJSONWithUA(ctx, client, rawURL, referer, mediaUserAgent, out)
+}
+
+func mediaGetJSONWithUA(ctx context.Context, client *http.Client, rawURL, referer, userAgent string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return fmt.Errorf("请求构造失败")
 	}
-	req.Header.Set("User-Agent", mediaUserAgent)
+	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "application/json")
 	if referer != "" {
 		req.Header.Set("Referer", referer)
@@ -333,95 +396,136 @@ func aggregateMediaLists(sources []mediaSource, pick func(mediaSource) []mediaIt
 
 // --- 腾讯视频 ---
 
-// fetchTencent POSTs the channel page-data endpoint the v.qq.com
-// channel pages use (电视剧 100113 / 电影 100173 / 综艺 100109) and
-// walks the response tree for card items (item_type=2), reading
-// title/pic/cid fields defensively — the exact nesting varies by
-// channel layout and could not be verified from the dev network.
+// fetchTencent POSTs the channel-list endpoint used by Tencent
+// Video's channel pages. The service name, page identifiers, app id
+// and item_params schema all matter: the older vector_layout service
+// returns ret=10401 for this request shape.
 func fetchTencent(ctx context.Context, client *http.Client, base string, limit int, _ time.Time) ([]mediaItem, []mediaItem, []mediaItem, string, error) {
 	channels := map[string]string{"movies": "100173", "tv": "100113", "variety": "100109"}
 	movies, tv, variety, err := mediaCategories(func(kind string) ([]mediaItem, error) {
-		channel := channels[kind]
 		payload := map[string]any{
 			"page_params": map[string]any{
-				"page_id": "channel", "page_type": "channel",
-				"channel_id": channel, "filter_params": "sort=75",
+				"channel_id": channels[kind],
+				"page_type":  "channel_operation",
+				"page_id":    "channel_list_second_page",
 			},
-			"page_bypass_params": map[string]any{"params": map[string]any{
-				"caller_id": "3000010", "page_id": "channel",
-				"page_type": "channel", "channel_id": channel,
-				"filter_params": "sort=75", "page_num": "0",
-				"page_context": "", "ad_context": "",
-			}},
 		}
 		raw, _ := json.Marshal(payload)
-		endpoint := base + "/trpc.vector_layout.page_view.PageService/GetPageData" +
-			"?video_appid=3000010&vplatform=2"
+		endpoint := base + "/trpc.universal_backend_service.page_server_rpc.PageServer/GetPageData" +
+			"?video_appid=1000005&vplatform=2&vversion_name=8.9.10&new_mark_label_enabled=1"
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("请求构造失败")
 		}
-		req.Header.Set("User-Agent", mediaUserAgent)
+		req.Header.Set("User-Agent", mediaBrowserUserAgent)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Referer", "https://v.qq.com/")
-		var tree any
-		if err := mediaDoJSON(client, req, &tree); err != nil {
+		var payloadResp struct {
+			Ret  any    `json:"ret"`
+			Msg  string `json:"msg"`
+			Data struct {
+				ModuleListDatas []struct {
+					ModuleDatas []struct {
+						ItemDataLists struct {
+							ItemDatas []struct {
+								ItemType   any `json:"item_type"`
+								ItemParams struct {
+									Title       string `json:"title"`
+									CID         string `json:"cid"`
+									Year        any    `json:"year"`
+									PublishDate string `json:"publish_date"`
+									NewPicVT    string `json:"new_pic_vt"`
+									PicURL      string `json:"pic_url"`
+									ImageURL    string `json:"image_url"`
+									Score       any    `json:"score"`
+									Description string `json:"description"`
+									Intro       string `json:"intro"`
+									TypeName    string `json:"type_name"`
+									Category    string `json:"category"`
+								} `json:"item_params"`
+							} `json:"item_datas"`
+						} `json:"item_data_lists"`
+					} `json:"module_datas"`
+				} `json:"module_list_datas"`
+			} `json:"data"`
+		}
+		if err := mediaDoJSON(client, req, &payloadResp); err != nil {
 			return nil, err
 		}
+		if code := mediaCodeString(payloadResp.Ret); code != "" && code != "0" {
+			return nil, mediaUpstreamError("腾讯视频", "ret", code, payloadResp.Msg)
+		}
 		items := []mediaItem{}
-		walkTencentItems(tree, &items)
+		for _, moduleList := range payloadResp.Data.ModuleListDatas {
+			for _, module := range moduleList.ModuleDatas {
+				for _, entry := range module.ItemDataLists.ItemDatas {
+					if mediaCodeString(entry.ItemType) != "2" {
+						continue
+					}
+					params := entry.ItemParams
+					title := strings.TrimSpace(params.Title)
+					cid := strings.TrimSpace(params.CID)
+					if title == "" || cid == "" {
+						continue
+					}
+					pic := firstNonEmpty(params.NewPicVT, params.PicURL, params.ImageURL)
+					pic = strings.TrimSuffix(strings.TrimSpace(pic), "/350")
+					items = append(items, mediaItem{
+						ID:        mediaTitleID("tencent", cid),
+						Title:     title,
+						Year:      mediaYear(firstNonEmpty(mediaCodeString(params.Year), params.PublishDate)),
+						Rating:    parseMediaScore(mediaCodeString(params.Score)),
+						PosterURL: mediaPosterProxyURL(pic),
+						URL:       "https://v.qq.com/x/cover/" + cid + ".html",
+						Source:    "腾讯视频",
+						NativeID:  cid,
+						Overview:  firstNonEmpty(params.Description, params.Intro),
+						Genres:    splitMediaNames(firstNonEmpty(params.TypeName, params.Category)),
+					})
+				}
+			}
+		}
 		if len(items) == 0 {
-			return nil, fmt.Errorf("腾讯视频无数据")
+			return nil, fmt.Errorf("腾讯视频无数据（响应无 item_type=2 卡片）")
 		}
 		return trimItems(items, limit), nil
 	})
 	return movies, tv, variety, "", err
 }
 
-func walkTencentItems(node any, items *[]mediaItem) {
-	switch n := node.(type) {
-	case map[string]any:
-		if item, ok := tencentItem(n); ok {
-			*items = append(*items, item)
-			return // a card's children are not more cards
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
 		}
-		for _, v := range n {
-			walkTencentItems(v, items)
-		}
-	case []any:
-		for _, v := range n {
-			walkTencentItems(v, items)
-		}
+	}
+	return ""
+}
+
+func mediaCodeString(value any) string {
+	switch v := value.(type) {
+	case nil:
+		return ""
+	case string:
+		return strings.TrimSpace(v)
+	case float64:
+		return strconv.FormatInt(int64(v), 10)
+	case json.Number:
+		return v.String()
+	default:
+		return strings.TrimSpace(fmt.Sprint(v))
 	}
 }
 
-func tencentItem(m map[string]any) (mediaItem, bool) {
-	// Card nodes carry item_type=2 (number or string); require it
-	// when present, otherwise require the cid+title+pic triple.
-	if raw, present := m["item_type"]; present {
-		if fmt.Sprint(raw) != "2" {
-			return mediaItem{}, false
-		}
+func mediaUpstreamError(source, field, code, msg string) error {
+	msg = strings.TrimSpace(msg)
+	if len([]rune(msg)) > 80 {
+		msg = string([]rune(msg)[:80])
 	}
-	title := firstString(m, "title", "name", "c_title", "video_title")
-	cid := firstString(m, "cid", "cover_id", "id")
-	pic := firstString(m, "vertical_pic", "pic", "horizontal_pic", "image", "cover", "pic_url", "img")
-	if title == "" || cid == "" || pic == "" {
-		return mediaItem{}, false
+	if msg == "" {
+		return fmt.Errorf("%s 返回 %s=%s", source, field, code)
 	}
-	// Nested params/data sub-objects sometimes hold the real fields.
-	if sub, ok := m["params"].(map[string]any); ok && pic == "" {
-		pic = firstString(sub, "pic", "image")
-	}
-	return mediaItem{
-		ID:        mediaTitleID("tencent", cid),
-		Title:     title,
-		Year:      mediaYear(firstString(m, "year", "publish_date", "date")),
-		Rating:    parseMediaScore(firstString(m, "score", "rating", "douban_score")),
-		PosterURL: mediaPosterProxyURL(pic),
-		URL:       "https://v.qq.com/x/cover/" + cid + ".html",
-		Source:    "腾讯视频",
-	}, true
+	return fmt.Errorf("%s 返回 %s=%s（%s）", source, field, code, msg)
 }
 
 func firstString(m map[string]any, keys ...string) string {
@@ -471,7 +575,10 @@ func fetchBilibili(ctx context.Context, client *http.Client, base string, limit 
 					Link      string `json:"link"`
 					Score     string `json:"score"`
 					SeasonID  int64  `json:"season_id"`
+					MediaID   int64  `json:"media_id"`
 					IndexShow string `json:"index_show"`
+					Desc      string `json:"desc"`
+					Evaluate  string `json:"evaluate"`
 				} `json:"list"`
 			} `json:"data"`
 		}
@@ -489,11 +596,14 @@ func fetchBilibili(ctx context.Context, client *http.Client, base string, limit 
 			}
 			items = append(items, mediaItem{
 				ID: r.SeasonID, Title: r.Title,
-				Year:      mediaYear(r.IndexShow),
-				Rating:    parseMediaScore(r.Score),
-				PosterURL: mediaPosterProxyURL(r.Cover),
-				URL:       r.Link,
-				Source:    "哔哩哔哩",
+				Year:        mediaYear(r.IndexShow),
+				Rating:      parseMediaScore(r.Score),
+				PosterURL:   mediaPosterProxyURL(r.Cover),
+				URL:         r.Link,
+				Source:      "哔哩哔哩",
+				NativeID:    strconv.FormatInt(r.SeasonID, 10),
+				Overview:    firstNonEmpty(r.Evaluate, r.Desc),
+				EpisodeInfo: mediaEpisodeInfo(r.IndexShow),
 			})
 		}
 		return trimItems(items, limit), nil
@@ -516,12 +626,14 @@ func fetchIqiyi(ctx context.Context, client *http.Client, base string, limit int
 			Code string `json:"code"`
 			Data struct {
 				List []struct {
-					Name     string  `json:"name"`
-					ImageURL string  `json:"imageUrl"`
-					PlayURL  string  `json:"playUrl"`
-					Score    float64 `json:"score"`
-					Period   string  `json:"period"`
-					AlbumID  int64   `json:"albumId"`
+					Name        string  `json:"name"`
+					ImageURL    string  `json:"imageUrl"`
+					PlayURL     string  `json:"playUrl"`
+					Score       float64 `json:"score"`
+					Period      string  `json:"period"`
+					AlbumID     int64   `json:"albumId"`
+					Focus       string  `json:"focus"`
+					Description string  `json:"description"`
 				} `json:"list"`
 			} `json:"data"`
 		}
@@ -544,6 +656,8 @@ func fetchIqiyi(ctx context.Context, client *http.Client, base string, limit int
 				PosterURL: mediaPosterProxyURL(r.ImageURL),
 				URL:       strings.Replace(r.PlayURL, "http://", "https://", 1),
 				Source:    "爱奇艺",
+				NativeID:  strconv.FormatInt(r.AlbumID, 10),
+				Overview:  firstNonEmpty(r.Description, r.Focus),
 			})
 		}
 		return trimItems(items, limit), nil
@@ -570,6 +684,10 @@ func fetchMango(ctx context.Context, client *http.Client, base string, limit int
 					PlayPartID string `json:"playPartId"`
 					Year       string `json:"year"`
 					ZhihuScore string `json:"zhihuScore"`
+					Desc       string `json:"desc"`
+					Story      string `json:"story"`
+					Kind       string `json:"kind"`
+					Area       string `json:"area"`
 				} `json:"hitDocs"`
 			} `json:"data"`
 		}
@@ -599,6 +717,9 @@ func fetchMango(ctx context.Context, client *http.Client, base string, limit int
 				PosterURL: mediaPosterProxyURL(r.Img),
 				URL:       link,
 				Source:    "芒果TV",
+				NativeID:  r.ClipID,
+				Overview:  firstNonEmpty(r.Story, r.Desc),
+				Genres:    splitMediaNames(firstNonEmpty(r.Kind, r.Area)),
 			})
 		}
 		return trimItems(items, limit), nil
@@ -632,6 +753,8 @@ func fetchMigu(ctx context.Context, client *http.Client, base string, limit int,
 					PID    string `json:"pID"`
 					Score  string `json:"score"`
 					Year   string `json:"year"`
+					Detail string `json:"detail"`
+					Desc   string `json:"desc"`
 					Pics   pics   `json:"pics"`
 					H5Pics pics   `json:"h5pics"`
 				} `json:"data"`
@@ -667,6 +790,8 @@ func fetchMigu(ctx context.Context, client *http.Client, base string, limit int,
 				PosterURL: mediaPosterProxyURL(poster),
 				URL:       link,
 				Source:    "咪咕",
+				NativeID:  r.PID,
+				Overview:  firstNonEmpty(r.Detail, r.Desc),
 			})
 		}
 		return trimItems(items, limit), nil
@@ -676,10 +801,10 @@ func fetchMigu(ctx context.Context, client *http.Client, base string, limit int,
 
 // --- CCTV ---
 
-// fetchCCTV uses the tv.cctv.com album-list endpoint （电影/电视剧/
-// 特别节目≈综艺）. The dev network gets errcode 1100 （拒绝访问）, so
-// parsing walks the tree for title+image objects defensively; on a
-// network CCTV accepts, the same walk finds the album entries.
+// fetchCCTV uses the current newVideoset album-list endpoint
+// （电影/电视剧/特别节目≈综艺）. The older /list/ path returns HTTP 200
+// with errcode=1100, so the path and app.cctv.com referer are both
+// part of the working request shape.
 func fetchCCTV(ctx context.Context, client *http.Client, base string, limit int, _ time.Time) ([]mediaItem, []mediaItem, []mediaItem, string, error) {
 	cats := map[string]string{"movies": "电影", "tv": "电视剧", "variety": "特别节目"}
 	movies, tv, variety, err := mediaCategories(func(kind string) ([]mediaItem, error) {
@@ -689,54 +814,53 @@ func fetchCCTV(ctx context.Context, client *http.Client, base string, limit int,
 		q.Set("p", "1")
 		q.Set("n", strconv.Itoa(limit))
 		q.Set("sort", "desc")
-		var tree any
-		endpoint := base + "/list/getCboxVideoAlbumList?" + q.Encode()
-		if err := mediaGetJSON(ctx, client, endpoint, "https://tv.cctv.com/", &tree); err != nil {
+		var payload struct {
+			ErrCode any    `json:"errcode"`
+			Msg     string `json:"msg"`
+			Data    struct {
+				Total any `json:"total"`
+				List  []struct {
+					Title   string `json:"title"`
+					Image   string `json:"image"`
+					Image2  string `json:"image2"`
+					Image3  string `json:"image3"`
+					ID      string `json:"id"`
+					VSetID  string `json:"vsetid"`
+					Channel string `json:"channel"`
+					FC      string `json:"fc"`
+					SC      string `json:"sc"`
+				} `json:"list"`
+			} `json:"data"`
+		}
+		endpoint := base + "/newVideoset/getCboxVideoAlbumList?" + q.Encode()
+		if err := mediaGetJSONWithUA(ctx, client, endpoint, "https://app.cctv.com/", mediaBrowserUserAgent, &payload); err != nil {
 			return nil, err
 		}
-		if m, ok := tree.(map[string]any); ok {
-			if code := firstString(m, "errcode"); code != "" && code != "0" {
-				return nil, fmt.Errorf("CCTV 返回 errcode=%s", code)
-			}
+		if code := mediaCodeString(payload.ErrCode); code != "" && code != "0" {
+			return nil, mediaUpstreamError("CCTV", "errcode", code, payload.Msg)
 		}
 		items := []mediaItem{}
-		walkCCTVItems(tree, &items)
+		for _, entry := range payload.Data.List {
+			title := strings.TrimSpace(strings.Trim(entry.Title, "《》"))
+			if title == "" {
+				continue
+			}
+			id := firstNonEmpty(entry.VSetID, entry.ID, title)
+			items = append(items, mediaItem{
+				ID:        mediaTitleID("cctv", id),
+				Title:     title,
+				PosterURL: mediaPosterProxyURL(firstNonEmpty(entry.Image, entry.Image2, entry.Image3)),
+				Source:    "CCTV",
+				NativeID:  id,
+				Genres:    cleanMediaStrings([]string{entry.FC, entry.SC, entry.Channel}, 4),
+			})
+		}
 		if len(items) == 0 {
-			return nil, fmt.Errorf("CCTV 无数据")
+			return nil, fmt.Errorf("CCTV 无数据（data.list 为空）")
 		}
 		return trimItems(items, limit), nil
 	})
 	return movies, tv, variety, "", err
-}
-
-func walkCCTVItems(node any, items *[]mediaItem) {
-	switch n := node.(type) {
-	case map[string]any:
-		title := firstString(n, "title", "name", "albumTitle")
-		image := firstString(n, "image", "img", "pic", "cover", "poster", "imageUrl")
-		if title != "" && image != "" {
-			link := firstString(n, "url", "link", "playUrl")
-			if link != "" && !strings.HasPrefix(link, "http") {
-				link = ""
-			}
-			*items = append(*items, mediaItem{
-				ID:        mediaTitleID("cctv", title),
-				Title:     title,
-				Year:      mediaYear(firstString(n, "year", "date", "publishDate")),
-				PosterURL: mediaPosterProxyURL(image),
-				URL:       link,
-				Source:    "CCTV",
-			})
-			return
-		}
-		for _, v := range n {
-			walkCCTVItems(v, items)
-		}
-	case []any:
-		for _, v := range n {
-			walkCCTVItems(v, items)
-		}
-	}
 }
 
 // --- Bangumi 每日放送 ---
@@ -751,12 +875,13 @@ func fetchBangumi(ctx context.Context, client *http.Client, base string, limit i
 			CN string `json:"cn"`
 		} `json:"weekday"`
 		Items []struct {
-			ID     int64  `json:"id"`
-			URL    string `json:"url"`
-			Name   string `json:"name"`
-			NameCN string `json:"name_cn"`
-			Air    string `json:"air_date"`
-			Rating struct {
+			ID      int64  `json:"id"`
+			URL     string `json:"url"`
+			Name    string `json:"name"`
+			NameCN  string `json:"name_cn"`
+			Air     string `json:"air_date"`
+			Summary string `json:"summary"`
+			Rating  struct {
 				Total int     `json:"total"`
 				Score float64 `json:"score"`
 			} `json:"rating"`
@@ -797,6 +922,8 @@ func fetchBangumi(ctx context.Context, client *http.Client, base string, limit i
 				PosterURL: mediaPosterProxyURL(r.Images.Large),
 				URL:       strings.Replace(r.URL, "http://", "https://", 1),
 				Source:    "Bangumi",
+				NativeID:  strconv.FormatInt(r.ID, 10),
+				Overview:  r.Summary,
 			})
 		}
 		note := "今日放送"
