@@ -4,6 +4,7 @@ import CalendarWidget from './CalendarWidget.vue'
 import CountdownWidget from './CountdownWidget.vue'
 import DeviceOnlineWidget from './DeviceOnlineWidget.vue'
 import DockerContainersWidget from './DockerContainersWidget.vue'
+import GithubTrendingWidget from './GithubTrendingWidget.vue'
 import HealthCheckWidget from './HealthCheckWidget.vue'
 import ImportantDatesWidget from './ImportantDatesWidget.vue'
 import MagpieUsageWidget from './MagpieUsageWidget.vue'
@@ -30,4 +31,5 @@ export const widgetComponents: Record<string, Component> = {
   'media-recommendations': MediaRecommendationsWidget,
   weather: WeatherWidget,
   'important-dates': ImportantDatesWidget,
+  'github-trending': GithubTrendingWidget,
 }

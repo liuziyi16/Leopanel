@@ -4,7 +4,7 @@ import { api } from '../../api'
 import { errorText, toast } from '../../composables/useToast'
 import { serviceApi, type TrendingItem } from '../../service-api'
 import type { GithubRepo } from '../../types'
-import { formatDate, formatStars, normalizeUrl, relativeTime } from '../../utils'
+import { formatDate, formatStars, normalizeUrl, relativeTime, storageGet, storageSet } from '../../utils'
 import ConfirmDialog from '../ConfirmDialog.vue'
 import GithubTrendingModal from '../GithubTrendingModal.vue'
 
@@ -20,6 +20,74 @@ const expandedBody = ref<Set<string>>(new Set())
 const pendingDelete = ref<GithubRepo | null>(null)
 const deleting = ref(false)
 const addingTrending = ref<string | null>(null)
+
+/* 分组折叠：发布监控 / 热门发现各自可折叠，状态持久化 */
+const monitorCollapsed = ref(storageGet('leopanel-github-monitor-collapsed') === '1')
+const trendingCollapsed = ref(storageGet('leopanel-github-trending-collapsed') === '1')
+function toggleMonitor() {
+  monitorCollapsed.value = !monitorCollapsed.value
+  storageSet('leopanel-github-monitor-collapsed', monitorCollapsed.value ? '1' : '0')
+}
+function toggleTrending() {
+  trendingCollapsed.value = !trendingCollapsed.value
+  storageSet('leopanel-github-trending-collapsed', trendingCollapsed.value ? '1' : '0')
+}
+
+/* 监控排序：拖拽（桌面）+ 上下移（触屏兜底），顺序持久化到服务端 sort */
+const dragId = ref<number | null>(null)
+const dropTarget = ref<{ id: number; pos: 'before' | 'after' } | null>(null)
+async function persistOrder() {
+  repos.value.forEach((r, i) => (r.sort = i))
+  try {
+    await api.reorderRepos(repos.value.map((r) => r.id))
+  } catch (e) {
+    toast.error(`排序保存失败：${errorText(e)}`)
+    load()
+  }
+}
+async function moveBy(repo: GithubRepo, delta: number) {
+  const list = [...repos.value]
+  const from = list.findIndex((r) => r.id === repo.id)
+  const to = from + delta
+  if (from < 0 || to < 0 || to >= list.length) return
+  const [moved] = list.splice(from, 1)
+  list.splice(to, 0, moved)
+  repos.value = list
+  await persistOrder()
+}
+function onDragStart(repo: GithubRepo, e: DragEvent) {
+  dragId.value = repo.id
+  e.dataTransfer?.setData('text/plain', `repo:${repo.id}`)
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
+}
+function onDragOver(repo: GithubRepo, e: DragEvent) {
+  if (dragId.value === null || dragId.value === repo.id) return
+  e.preventDefault()
+  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+  dropTarget.value = { id: repo.id, pos: e.clientY < rect.top + rect.height / 2 ? 'before' : 'after' }
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+}
+async function onDrop(repo: GithubRepo, e: DragEvent) {
+  e.preventDefault()
+  const draggedId = dragId.value
+  const pos = dropTarget.value?.id === repo.id ? dropTarget.value.pos : 'before'
+  dragId.value = null
+  dropTarget.value = null
+  if (draggedId === null || draggedId === repo.id) return
+  const dragged = repos.value.find((r) => r.id === draggedId)
+  if (!dragged) return
+  const list = repos.value.filter((r) => r.id !== draggedId)
+  let insertAt = list.findIndex((r) => r.id === repo.id)
+  if (insertAt < 0) insertAt = list.length
+  else if (pos === 'after') insertAt += 1
+  list.splice(insertAt, 0, dragged)
+  repos.value = list
+  await persistOrder()
+}
+function clearDrag() {
+  dragId.value = null
+  dropTarget.value = null
+}
 
 const monitored = computed(() => new Set(repos.value.map((r) => r.fullName.toLowerCase())))
 
@@ -155,16 +223,39 @@ function toggleBody(key: string) {
       <button type="button" class="btn" @click="showTrendingModal = true">★ 趋势榜</button>
     </form>
 
+    <div class="section-title-row">
+      <button class="section-title-btn" :aria-expanded="!monitorCollapsed" @click="toggleMonitor">
+        <h2>发布监控</h2>
+        <span class="chip">{{ repos.length }}</span>
+        <span class="chevron" :class="{ folded: monitorCollapsed }" aria-hidden="true">▾</span>
+      </button>
+      <span class="faint small">拖 ⠿ 或 ↑↓ 排序</span>
+    </div>
     <div v-if="loading" class="empty-state"><span class="spinner" /> 加载中…</div>
     <div v-else-if="!repos.length" class="empty-state">还没有监控的仓库</div>
-    <div v-else class="repo-list">
+    <div v-else-if="!monitorCollapsed" class="repo-list">
       <article
         v-for="repo in repos"
         :key="repo.id"
         class="repo-card glass"
-        :class="{ disabled: !repo.enabled }"
+        :class="{
+          disabled: !repo.enabled,
+          dragging: dragId === repo.id,
+          'drop-before': dropTarget?.id === repo.id && dropTarget.pos === 'before',
+          'drop-after': dropTarget?.id === repo.id && dropTarget.pos === 'after',
+        }"
+        @dragover="onDragOver(repo, $event)"
+        @drop="onDrop(repo, $event)"
       >
         <div class="repo-head" @click="toggleExpanded(repo.id)">
+          <span
+            class="drag-grip"
+            title="拖动排序"
+            draggable="true"
+            @click.stop
+            @dragstart="onDragStart(repo, $event)"
+            @dragend="clearDrag"
+          >⠿</span>
           <span v-if="repo.isNew" class="new-dot" title="有新版本" />
           <span class="repo-name mono">{{ repo.fullName }}</span>
           <span v-if="repo.latestTag" class="chip green">{{ repo.latestTag }}</span>
@@ -172,6 +263,8 @@ function toggleBody(key: string) {
             {{ formatDate(repo.latestAt) }} · {{ relativeTime(repo.latestAt) }}
           </span>
           <span class="spacer" />
+          <button class="icon-btn" title="上移" aria-label="上移" @click.stop="moveBy(repo, -1)">↑</button>
+          <button class="icon-btn" title="下移" aria-label="下移" @click.stop="moveBy(repo, 1)">↓</button>
           <button
             class="switch"
             :class="{ on: repo.enabled }"
@@ -213,10 +306,14 @@ function toggleBody(key: string) {
 
     <section class="trending">
       <div class="trending-title-row">
-        <h2>热门发现</h2>
+        <button class="section-title-btn" :aria-expanded="!trendingCollapsed" @click="toggleTrending">
+          <h2>热门发现</h2>
+          <span class="chevron" :class="{ folded: trendingCollapsed }" aria-hidden="true">▾</span>
+        </button>
         <button class="btn btn-sm" @click="showTrendingModal = true">查看趋势榜</button>
       </div>
-      <p class="faint small trending-sub">近一周新晋热门仓库，点击卡片打开趋势榜，一键加入监控</p>
+      <template v-if="!trendingCollapsed">
+      <p class="faint small trending-sub">近一周新晋热门仓库，点击卡片打开趋势榜，一键加入监控（首页也可添加「GitHub 趋势榜」小组件常驻查看）</p>
       <div v-if="trending.length" class="trending-grid">
         <article
           v-for="t in trending"
@@ -249,6 +346,7 @@ function toggleBody(key: string) {
           </button>
         </article>
       </div>
+      </template>
     </section>
 
     <GithubTrendingModal
@@ -281,6 +379,56 @@ function toggleBody(key: string) {
 .add-bar .grow {
   flex: 1;
   min-width: 240px;
+}
+.section-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.section-title-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  margin: -4px -6px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.section-title-btn h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.section-title-btn .chevron {
+  color: var(--text-3);
+  transition: transform 0.18s ease;
+}
+.section-title-btn .chevron.folded {
+  transform: rotate(-90deg);
+}
+.drag-grip {
+  flex: none;
+  color: var(--text-3);
+  cursor: grab;
+  padding: 4px 2px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.drag-grip:active {
+  cursor: grabbing;
+}
+.repo-card.dragging {
+  opacity: 0.45;
+}
+.repo-card.drop-before {
+  box-shadow: 0 -3px 0 0 var(--accent);
+}
+.repo-card.drop-after {
+  box-shadow: 0 3px 0 0 var(--accent);
 }
 .repo-list {
   display: flex;
@@ -425,5 +573,14 @@ function toggleBody(key: string) {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+@media (max-width: 760px) {
+  .repo-head .icon-btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .drag-grip {
+    display: none; /* 手机用 ↑↓ 排序 */
+  }
 }
 </style>

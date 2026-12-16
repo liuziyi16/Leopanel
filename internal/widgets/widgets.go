@@ -40,7 +40,7 @@ type Widget struct {
 	Description  string        `json:"description"`
 	RefreshSec   int           `json:"refreshSec"`
 	ParamsSchema []ParamSchema `json:"paramsSchema"`
-	DefaultSize  string        `json:"defaultSize"` // 1x1 | 2x1 | 2x2
+	DefaultSize  string        `json:"defaultSize"` // 1x1 | 2x1 | 2x2 | 4x2
 
 	Fetch func(ctx context.Context, deps *Deps, params map[string]any) (any, error) `json:"-"`
 	// ErrorCacheSec, when >0, caps how long a fetch *error* is cached
@@ -74,6 +74,9 @@ type Deps struct {
 	Weather        func(ctx context.Context) (any, error) // nil = 前端自取 /api/weather
 	TMDBBaseURL    string                                 // test hook; default api.themoviedb.org/3
 	TMDBHTTPClient *http.Client                           // test hook; default 10s timeout, TLS verified
+	// GithubTrending resolves the GitHub trending list (githubmon
+	// client, 30min cache); nil = widget shows unconfigured note.
+	GithubTrending func(ctx context.Context, period, language string) (any, error)
 	// ProxyFor resolves proxy routing for probe widgets (outbound
 	// category "probe"); nil = direct.
 	ProxyFor func(category string) *url.URL
@@ -175,12 +178,13 @@ func DefaultRegistry() *Registry {
 		mediaRecommendationsWidget(),
 		weatherWidget(),
 		importantDatesWidget(),
+		githubTrendingWidget(),
 	)
 }
 
 // ValidSize reports whether size is one of the grid sizes.
 func ValidSize(size string) bool {
-	return size == "1x1" || size == "2x1" || size == "2x2"
+	return size == "1x1" || size == "2x1" || size == "2x2" || size == "4x2"
 }
 
 // ValidateParams applies schema defaults and coerces types, dropping

@@ -250,6 +250,7 @@ export interface GithubRepo {
   id: number
   fullName: string
   enabled: boolean
+  sort: number
   isNew: boolean
   latestTag: string
   latestName: string

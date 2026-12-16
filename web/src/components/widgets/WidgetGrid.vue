@@ -317,7 +317,7 @@ async function toggleEnabled(inst: WidgetInstance) {
   }
 }
 
-const sizeCycle: WidgetSize[] = ['1x1', '2x1', '2x2']
+const sizeCycle: WidgetSize[] = ['1x1', '2x1', '2x2', '4x2']
 async function cycleSize(inst: WidgetInstance) {
   const next = sizeCycle[(sizeCycle.indexOf(inst.size) + 1) % sizeCycle.length]
   try {
@@ -711,6 +711,11 @@ function widgetName(inst: WidgetInstance): string {
   grid-column: span 2;
   grid-row: span 2;
 }
+/* 宽版（影视推荐横向拉长）：占 4 列 2 行；窄屏/手机退化为整行 */
+.widget-cell.size-4-2 {
+  grid-column: span 4;
+  grid-row: span 2;
+}
 /* 折叠的小组件只占标题行高；dense 填充让后面的组件补位不留大洞 */
 .widget-grid { grid-auto-flow: row dense; }
 .widget-cell.collapsed {
@@ -878,6 +883,10 @@ function widgetName(inst: WidgetInstance): string {
     min-height: 0;
   }
   .widget-cell.size-2-2 {
+    grid-row: auto;
+  }
+  .widget-cell.size-4-2 {
+    grid-column: span 2;
     grid-row: auto;
   }
   /* 编辑条：1x1 内 6 个控件放不下一行，改 3 列两行、每钮 40px */

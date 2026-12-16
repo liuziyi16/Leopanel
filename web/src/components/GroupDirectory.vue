@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { Group } from '../types'
 import { storageGet, storageRemove, storageSet } from '../utils'
 import PanelIcon from './PanelIcon.vue'
@@ -40,6 +40,7 @@ const COLLAPSE_DELAY = 350
 const rootEl = ref<HTMLElement | null>(null)
 const panelEl = ref<HTMLElement | null>(null)
 const expanded = ref(false)
+const hoverSuppressed = ref(false) // 点收起后抑制 CSS 悬停展开，鼠标离开后恢复
 const dragging = ref(false)
 const pos = ref<{ x: number; y: number } | null>(null)
 
@@ -94,7 +95,21 @@ let collapseTimer: number | undefined
 function expand() {
   window.clearTimeout(collapseTimer)
   collapseTimer = undefined
+  if (expanded.value || hoverSuppressed.value) return
   expanded.value = true
+  // 展开后实测面板高度，把根位置钳回视口内：避免面板向上/向下展开时
+  // 锚点列表被屏幕边缘裁掉（只剩头部「目录」可见）
+  void nextTick(() => {
+    const panel = panelEl.value
+    if (!panel || !pos.value || !expanded.value) return
+    const r = panel.getBoundingClientRect()
+    let { x, y } = pos.value
+    if (r.bottom > window.innerHeight - EDGE) y -= r.bottom - (window.innerHeight - EDGE)
+    if (r.top < EDGE) y += EDGE - r.top
+    if (r.right > window.innerWidth - EDGE) x -= r.right - (window.innerWidth - EDGE)
+    if (r.left < EDGE) x += EDGE - r.left
+    if (x !== pos.value.x || y !== pos.value.y) pos.value = clampPos(x, y)
+  })
 }
 function scheduleCollapse() {
   if (collapseTimer !== undefined) return // 已在计时，不因鼠标持续移动反复推迟
@@ -106,6 +121,8 @@ function scheduleCollapse() {
   }, COLLAPSE_DELAY)
 }
 function collapseNow() {
+  hoverSuppressed.value = true
+  window.setTimeout(() => { hoverSuppressed.value = false }, 800)
   window.clearTimeout(collapseTimer)
   collapseTimer = undefined
   expanded.value = false
@@ -227,7 +244,8 @@ onBeforeUnmount(() => {
   <nav
     ref="rootEl"
     class="group-directory"
-    :class="{ 'mobile-open': mobileOpen, expanded, dragging, 'flip-x': flipX, 'flip-y': flipY }"
+    :class="{ 'mobile-open': mobileOpen, expanded, dragging, 'flip-x': flipX, 'flip-y': flipY, 'hover-suppressed': hoverSuppressed }"
+    @mouseleave="hoverSuppressed = false"
     :style="rootStyle"
     aria-label="分组目录"
   >
@@ -240,6 +258,7 @@ onBeforeUnmount(() => {
       @click="onStripClick"
       @focus="expand"
       @pointerdown="onDragStart"
+      @mouseenter="expand"
     >
       <span
         v-for="group in groups"
@@ -262,7 +281,7 @@ onBeforeUnmount(() => {
     </button>
 
     <!-- 展开面板（桌面细条展开 / 手机悬浮面板） -->
-    <div ref="panelEl" class="dir-panel glass">
+    <div ref="panelEl" class="dir-panel glass" @mouseenter="expand">
       <div class="dir-head" title="拖动移动目录位置" @pointerdown="onDragStart">
         <span class="dir-grip" aria-hidden="true">⠿</span>
         <span class="dir-head-label">目录</span>
@@ -279,8 +298,7 @@ onBeforeUnmount(() => {
           @click="collapseNow"
         >‹</button>
       </div>
-      <template>
-        <button
+      <button
           v-for="group in groups"
           :key="group.id"
           class="dir-item"
@@ -294,8 +312,7 @@ onBeforeUnmount(() => {
             <span v-else aria-hidden="true">{{ initialOf(group) }}</span>
           </span>
           <span class="dir-name">{{ group.name }}</span>
-        </button>
-      </template>
+      </button>
     </div>
   </nav>
 </template>
@@ -306,7 +323,7 @@ onBeforeUnmount(() => {
   position: fixed;
   left: 10px;
   top: 50%;
-  z-index: 55;
+  z-index: 65;
   width: 16px;
 }
 /* 收缩态细条：半透明玻璃，只露分组圆点，几乎不挡内容 */
@@ -345,6 +362,8 @@ onBeforeUnmount(() => {
   left: 0;
   top: 0;
   width: 198px;
+  height: max-content;
+  min-height: max-content;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -363,6 +382,19 @@ onBeforeUnmount(() => {
 }
 .dir-panel::-webkit-scrollbar {
   display: none;
+}
+/* CSS 悬停兜底：不只依赖 JS 靠近检测，鼠标在细条/面板上必展开 */
+@media (hover: hover) and (min-width: 721px) {
+  .group-directory:hover:not(.hover-suppressed) .dir-panel {
+    opacity: 1;
+    visibility: visible;
+    transform: none;
+    pointer-events: auto;
+  }
+  .group-directory:hover:not(.hover-suppressed) .dir-strip {
+    opacity: 0;
+    pointer-events: none;
+  }
 }
 .group-directory.expanded .dir-panel,
 .group-directory:focus-within .dir-panel {
@@ -438,6 +470,7 @@ onBeforeUnmount(() => {
   display: none;
 }
 .dir-item {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 8px;

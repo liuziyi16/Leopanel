@@ -5,7 +5,7 @@ export type { ImportantDate }
 
 /** 小组件系统 API 契约（与后端 internal/widgets + internal/api/widgets.go 对应） */
 
-export type WidgetSize = '1x1' | '2x1' | '2x2'
+export type WidgetSize = '1x1' | '2x1' | '2x2' | '4x2'
 export type ParamType = 'text' | 'number' | 'url' | 'date'
 
 export interface ParamSchema {

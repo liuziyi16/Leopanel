@@ -192,8 +192,11 @@ func (s *Server) mcpInitialize(params json.RawMessage) map[string]any {
 		"protocolVersion": version,
 		"capabilities":    map[string]any{"tools": map[string]any{}},
 		"serverInfo":      map[string]any{"name": "leopanel", "version": "0.2.0"},
-		"instructions": "Leopanel 家庭导航面板管理接口：用 list_groups/list_cards 查看现状，" +
-			"create_card/update_card/move_card 管理导航卡片；写操作需要 write 权限的 API Token。",
+		"instructions": "Leopanel 家庭导航面板管理接口：卡片/分组（list_cards/create_card/update_card/move_card、" +
+			"健康点 get_cards_health、常用统计 get_card_usage）、小组件（list_widget_catalog/create_widget/update_widget）、" +
+			"服务集成（list_services/create_service/update_service）、设置与代理路由（get_settings/update_settings、" +
+			"get_outbound/update_outbound/check_outbound）、待办/重要日期/GitHub 监控/证书/端口/容器。" +
+			"写操作需要 write 权限的 API Token；凭据只写不回显。",
 	}
 }
 
@@ -222,6 +225,9 @@ func strProp(desc string) map[string]any {
 func intProp(desc string) map[string]any {
 	return map[string]any{"type": "integer", "description": desc}
 }
+func enumProp(desc string, values ...string) map[string]any {
+	return map[string]any{"type": "string", "description": desc, "enum": values}
+}
 
 func (s *Server) mcpTools() []mcpTool {
 	cardProps := map[string]any{
@@ -232,15 +238,15 @@ func (s *Server) mcpTools() []mcpTool {
 		"wanUrl":         strProp("外网/Tailscale 地址，可空"),
 		"note":           strProp("备注，可空"),
 		"containerName":  strProp("绑定的 Docker 容器名（显示运行状态），可空"),
-		"size":           strProp("卡片尺寸：1x1 / 1x2 / 2x2，默认 1x2"),
-		"iconStyle":      strProp("图标样式：text（文字）/ image（图片）/ online（在线抓取）/ 空（自动）"),
+		"size":           enumProp("卡片尺寸（默认 1x2）", "1x1", "1x2", "2x2"),
+		"iconStyle":      enumProp("图标样式（空=自动）", "", "text", "image", "online"),
 		"customUrl":      strProp("自定义图标图片 URL（iconStyle=image 时），可空"),
-		"openMode":       strProp("打开方式：new（新标签页）/ current（当前页）/ window（页内小窗口）/ 空（跟随全局默认）"),
+		"openMode":       enumProp("打开方式（空=跟随全局默认）", "", "new", "current", "window"),
 		"healthCheckOff": map[string]any{"type": "boolean", "description": "关闭这张卡的健康状态点探测（默认 false=开启；绑定容器的卡不探测、显示容器状态点）"},
 	}
 	tools := []mcpTool{
 		{
-			Name: "list_groups", Description: "列出全部导航分组（含 id、名称、排序 sort、是否折叠 collapsed、图标 icon/iconStyle、是否隐藏标题 hideTitle）",
+			Name: "list_groups", Description: "列出全部导航分组（含 id、名称、排序 sort、是否折叠 collapsed、图标 icon/iconStyle、是否隐藏标题 hideTitle、显示模式 displayMode card/compact）",
 			Schema: objSchema(map[string]any{}),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
 				return s.st.ListGroups()
@@ -517,7 +523,7 @@ func (s *Server) mcpTools() []mcpTool {
 			},
 		},
 		{
-			Name: "get_settings", Description: "读取面板设置（站点标题 siteTitle/Logo siteLogo、强调色 accentColor、卡片健康检查 cardHealthCheck、天气城市/服务商、主题、内网网段、壁纸来源/刷新/模糊/遮罩、TMDB API 地址 tmdbApiBaseUrl、图片地址 tmdbImageBaseUrl 与是否已设 Key/代理 hasTmdbKey/hasTmdbProxy；Key 与代理凭据只显示是否已设置，永不回显）",
+			Name: "get_settings", Description: "读取面板设置（天气城市/服务商/和风 Host、主题、内网网段 lanCidrs、壁纸来源/刷新/地址/模糊/遮罩、默认打开方式 defaultOpenMode、搜索引擎、自定义 CSS、站点标题/Logo、强调色、卡片健康检查 cardHealthCheck、布局密度、历法周起始、TMDB 地址与 hasTmdbKey/hasTmdbProxy、hasGaodeKey/hasQweatherKey；改设置用 update_settings，Key 与代理凭据只显示是否已设置，永不回显）",
 			Schema: objSchema(map[string]any{}),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
 				return s.settingsViewOf(), nil
@@ -769,7 +775,8 @@ func (s *Server) mcpTools() []mcpTool {
 			},
 		},
 	}
-	return append(tools, s.mcpExtraTools()...)
+	tools = append(tools, s.mcpExtraTools()...)
+	return append(tools, s.mcpAlignTools()...)
 }
 
 func mergeProps(base, extra map[string]any) map[string]any {

@@ -17,24 +17,35 @@ type widgetHandlers struct {
 	engine *widgets.Engine
 }
 
-// registerWidgetRoutes wires the widget system + container control routes.
-// Integrator: call s.registerWidgetRoutes(mux) from Server.Handler().
-func (s *Server) registerWidgetRoutes(mux *http.ServeMux) {
-	if err := s.st.EnsureWidgetTables(); err != nil {
-		log.Printf("widgets: ensure tables failed: %v", err)
-	}
-	h := &widgetHandlers{
+// newWidgetHandlers builds a widget engine bound to this server.
+// registerWidgetRoutes keeps one for the HTTP routes; MCP tools build
+// their own for catalog/validation/data (engine caches are per
+// instance, correctness does not depend on sharing one).
+func (s *Server) newWidgetHandlers() *widgetHandlers {
+	return &widgetHandlers{
 		s: s,
 		engine: widgets.NewEngine(&widgets.Deps{
 			DockerSocket: s.dockerSocket,
 			Store:        s.st,
 			TMDBConfig:   s.tmdbConfig,
 			ProxyFor:     s.proxyFor,
+			GithubTrending: func(ctx context.Context, period, language string) (any, error) {
+				return s.github.TrendingQuery(ctx, period, language, false), nil
+			},
 			Weather: func(ctx context.Context) (any, error) {
 				return s.weather.Get(ctx, s.weatherConfig())
 			},
 		}),
 	}
+}
+
+// registerWidgetRoutes wires the widget system + container control routes.
+// Integrator: call s.registerWidgetRoutes(mux) from Server.Handler().
+func (s *Server) registerWidgetRoutes(mux *http.ServeMux) {
+	if err := s.st.EnsureWidgetTables(); err != nil {
+		log.Printf("widgets: ensure tables failed: %v", err)
+	}
+	h := s.newWidgetHandlers()
 
 	mux.Handle("GET /api/widgets/catalog", s.requireAuth(h.handleCatalog))
 	mux.Handle("GET /api/widgets/instances", s.requireAuth(h.handleListInstances))
@@ -87,7 +98,7 @@ func (h *widgetHandlers) handleCreateInstance(w http.ResponseWriter, r *http.Req
 		size = *req.Size
 	}
 	if !widgets.ValidSize(size) {
-		writeError(w, http.StatusBadRequest, "尺寸只能是 1x1 / 2x1 / 2x2")
+		writeError(w, http.StatusBadRequest, "尺寸只能是 1x1 / 2x1 / 2x2 / 4x2")
 		return
 	}
 	enabled := true
@@ -138,7 +149,7 @@ func (h *widgetHandlers) handleUpdateInstance(w http.ResponseWriter, r *http.Req
 	}
 	if req.Size != nil {
 		if !widgets.ValidSize(*req.Size) {
-			writeError(w, http.StatusBadRequest, "尺寸只能是 1x1 / 2x1 / 2x2")
+			writeError(w, http.StatusBadRequest, "尺寸只能是 1x1 / 2x1 / 2x2 / 4x2")
 			return
 		}
 		current.Size = *req.Size

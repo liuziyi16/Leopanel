@@ -28,7 +28,7 @@
 - **magpie 用量**：控制台「用量查询」tab 对接 yetone/magpie 官方用量 API（今日/7 日/30 日/全部汇总 + 配额卡），每窗总计 token 用中文计量（万/百万/千万/亿）显示并附输入/输出明细；Gateway Key 加密存库、后端 5 分钟缓存；首页小组件同样显示各窗总计
 - **容器启停**：默认关闭，首页小组件编辑模式里开启（明示风险）；需挂 docker.sock
 - **PWA + 手机端**：manifest + service worker 离线壳（需 HTTPS/localhost 安全上下文，局域网 HTTP 下不注册；走 Tailscale serve HTTPS 后生效）；响应式布局、触屏编辑上下移按钮
-- **API Token + 内置 MCP 服务端**：给智能体/脚本长期凭据（只读/读写、可过期、可吊销），31 个 MCP 工具管理卡片/分组/待办/小组件/服务状态/用量（见下）
+- **API Token + 内置 MCP 服务端**：给智能体/脚本长期凭据（只读/读写、可过期、可吊销），82 个 MCP 工具管理卡片/分组/待办/小组件/服务集成/设置与代理路由/用量（见下）
 - **安全**：单账号登录（bcrypt + HttpOnly Cookie）、第三方凭据 AES-256-GCM 加密存库不回显、主密钥环境变量注入
 
 
@@ -123,20 +123,33 @@ curl -X POST http://<主机IP>:3003/mcp \
 
 | 工具 | 权限 | 说明 |
 |---|---|---|
-| `list_groups` / `list_cards` | 读 | 列出分组 / 卡片 |
-| `create_card` / `update_card` / `delete_card` / `move_card` | 写 | 卡片增删改、跨组移动与排序 |
-| `create_group` / `update_group` / `delete_group` | 写 | 分组增删改（删组连带删卡） |
-| `get_settings` | 读 | 面板设置（Key 只报是否已设置，永不回显） |
+| `list_groups` / `list_cards` | 读 | 列出分组（含 displayMode）/ 卡片（含尺寸、健康点开关、容器绑定、打开方式） |
+| `create_card` / `update_card` / `delete_card` / `move_card` / `duplicate_card` / `reorder_cards` | 写 | 卡片增删改、复制、跨组移动与排序 |
+| `create_group` / `update_group` / `delete_group` / `move_group` / `reorder_groups` | 写 | 分组增删改与排序（删组连带删卡） |
+| `get_card_usage` / `get_cards_health` | 读 | 最近常用统计 / 卡片健康状态点 |
+| `remove_card_usage` / `reset_card_usage` / `check_dead_links` | 写 | 常用统计清理 / 死链检测 |
+| `list_containers` / `container_action` | 读 / 写 | 容器列表与占用 / 启停重启（受面板启停开关门控，开关只能浏览器打开） |
+| `get_settings` / `update_settings` | 读 / 写 | 面板设置（Key 只写、只报是否已设置，永不回显） |
+| `get_outbound` / `update_outbound` / `check_outbound` | 读 / 写 / 写 | 外部地址清单、全局代理与逐类路由、连接状态检测（代理只回脱敏地址） |
+| `get_tmdb_config` / `update_tmdb_config` / `test_tmdb` | 读 / 写 / 写 | TMDB 地址/Key/代理配置与测试 |
+| `get_magpie_config` / `update_magpie_config` / `get_magpie_usage` | 读 / 写 / 读 | magpie 配置与用量配额 |
 | `get_weather` | 读 | 当前天气 + 3 日预报 |
-| `list_certs` / `add_cert` / `delete_cert` | 读 / 写 / 写 | HTTPS 证书监控 |
-| `list_github_repos` / `add_github_repo` / `remove_github_repo` | 读 / 写 / 写 | GitHub 发布监控 |
-| `list_ports` / `add_manual_port` / `delete_manual_port` | 读 / 写 / 写 | 端口清单与手动登记 |
-| `get_alerts` | 读 | 临期证书 + GitHub 新版提醒汇总 |
+| `list_certs` / `add_cert` / `delete_cert` / `check_cert` | 读 / 写 / 写 / 写 | HTTPS 证书监控与立即检查 |
+| `list_github_repos` / `add_github_repo` / `remove_github_repo` / `reorder_github_repos` / `set_github_repo_enabled` / `refresh_github_repos` / `mark_github_seen` | 读 / 写×6 | GitHub 发布监控、排序、启停、刷新、已看 |
+| `get_github_trending` | 读 | GitHub 趋势榜（周/月、语言过滤） |
+| `list_ports` / `block_port_container` / `unblock_port_container` / `add_manual_port` / `update_manual_port` / `delete_manual_port` | 读 / 写×5 | 端口清单、屏蔽名单与手动登记 |
+| `get_alerts` | 读 | 临期证书 + GitHub 新版 + 重要日期提醒汇总 |
 | `list_todos` | 读 | 待办列表（myday/important/planned/done/trash/list:{id}）+ 清单计数 |
-| `create_todo` / `update_todo` / `complete_todo` | 写 | 待办增改、完成/取消（重复任务生成下一条） |
-| `list_widgets` | 读 | 首页小组件实例 |
-| `get_service_status` | 读 | HA/qB/Emby 服务状态卡 |
-| `get_magpie_usage` | 读 | magpie 用量与配额 |
+| `create_todo` / `update_todo` / `complete_todo` / `delete_todo` / `restore_todo` / `purge_todo` / `reorder_todos` | 写 | 待办增改、完成/取消、回收站生命周期、排序 |
+| `create_todo_list` / `update_todo_list` / `delete_todo_list` | 写 | 待办清单增删改 |
+| `list_important_dates` / `get_upcoming_important_dates` | 读 | 重要日期规则与近期到期 |
+| `create_important_date` / `update_important_date` / `delete_important_date` / `import_important_dates` | 写 | 重要日期增删改与批量导入（农历/节气/除夕/第几个周几） |
+| `list_widget_catalog` / `list_widgets` / `get_widget_data` | 读 | 小组件类型目录 / 首页实例 / 实例数据 |
+| `create_widget` / `update_widget` / `delete_widget` / `reorder_widgets` | 写 | 小组件实例增删改（尺寸 1x1/2x1/2x2/4x2）与排序 |
+| `list_services` / `get_service_status` | 读 | 服务集成配置（凭据永不回显）/ HA/qB/TR/Emby 状态卡 |
+| `create_service` / `update_service` / `delete_service` / `reorder_services` / `test_service` | 写 | 服务集成增删改、排序与连通测试（凭据只写、绑定 origin） |
+
+不进 MCP 的（与 REST 分级一致）：改密码、Token 管理、配置备份导出/导入、书签导入、打开容器启停开关——这些只认浏览器 session；小组件/服务区/分组的折叠状态存浏览器 localStorage，无服务端接口。
 
 安全：Token 为 `leo_` 前缀 + 32 字节随机数；认证失败与登录共用 per-IP 限速；MCP 端点校验浏览器 `Origin` 防 DNS rebinding。读写 Token 等同面板管理权限，只给可信智能体，泄露后立即吊销；面板仍只应在局域网 + Tailscale 内访问。
 

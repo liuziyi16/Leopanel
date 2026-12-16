@@ -152,6 +152,10 @@ function openItem(item: MediaItem) {
   min-height: 0;
   padding-right: 2px;
 }
+/* 4x2 宽版：海报放大、一行排更多，横向拉长不留空 */
+.size-4-2 .poster-grid {
+  grid-template-columns: repeat(auto-fill, minmax(86px, 1fr));
+}
 .poster-card {
   display: flex;
   flex-direction: column;

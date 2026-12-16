@@ -163,7 +163,7 @@ func (s *Server) mcpExtraTools() []mcpTool {
 			},
 		},
 		{
-			Name: "list_widgets", Description: "列出首页小组件实例（类型、参数、排序、尺寸、启停）",
+			Name: "list_widgets", Description: "列出首页小组件实例（类型、参数、排序、尺寸 1x1/2x1/2x2/4x2、启停）",
 			Schema: objSchema(map[string]any{}),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
 				if err := s.st.EnsureWidgetTables(); err != nil {
@@ -173,7 +173,7 @@ func (s *Server) mcpExtraTools() []mcpTool {
 			},
 		},
 		{
-			Name: "get_service_status", Description: "服务集成状态卡：HA/qBittorrent/Emby 四格统计与正在播放（服务端代理+缓存）",
+			Name: "get_service_status", Description: "服务集成状态卡：HA/qBittorrent/Transmission/Emby 统计与正在播放（服务端代理+缓存；配置增删改见 list_services/create_service/update_service）",
 			Schema: objSchema(map[string]any{}),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
 				if err := s.st.EnsureServiceTables(); err != nil {

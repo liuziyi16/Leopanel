@@ -139,6 +139,7 @@ type GithubRepo struct {
 	ID         int64     `json:"id"`
 	FullName   string    `json:"fullName"`
 	Enabled    bool      `json:"enabled"`
+	Sort       int       `json:"sort"`
 	IsNew      bool      `json:"isNew"`
 	LatestTag  string    `json:"latestTag"`
 	LatestName string    `json:"latestName"`
@@ -152,14 +153,14 @@ type GithubRepo struct {
 }
 
 const repoCols = `id, full_name, enabled, releases_json, latest_tag, latest_name,
-	latest_url, latest_at, last_error, baseline_at, checked_at`
+	latest_url, latest_at, last_error, baseline_at, checked_at, sort`
 
 func scanRepo(rows interface{ Scan(...any) error }) (GithubRepo, error) {
 	var r GithubRepo
 	var enabled int
 	var releasesJSON string
 	err := rows.Scan(&r.ID, &r.FullName, &enabled, &releasesJSON, &r.LatestTag,
-		&r.LatestName, &r.LatestURL, &r.LatestAt, &r.LastError, &r.BaselineAt, &r.CheckedAt)
+		&r.LatestName, &r.LatestURL, &r.LatestAt, &r.LastError, &r.BaselineAt, &r.CheckedAt, &r.Sort)
 	if err != nil {
 		return r, err
 	}
@@ -200,7 +201,7 @@ func (s *Store) ListGithubRepos() ([]GithubRepo, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(`SELECT ` + repoCols + ` FROM github_repos ORDER BY full_name COLLATE NOCASE`)
+	rows, err := s.db.Query(`SELECT ` + repoCols + ` FROM github_repos ORDER BY sort, full_name COLLATE NOCASE`)
 	if err != nil {
 		return nil, err
 	}
@@ -231,7 +232,7 @@ func (s *Store) GetGithubRepo(id int64) (GithubRepo, error) {
 }
 
 func (s *Store) CreateGithubRepo(fullName string) (GithubRepo, error) {
-	res, err := s.db.Exec(`INSERT INTO github_repos(full_name) VALUES(?)`, fullName)
+	res, err := s.db.Exec(`INSERT INTO github_repos(full_name, sort) VALUES(?, (SELECT COALESCE(MAX(sort),-1)+1 FROM github_repos))`, fullName)
 	if err != nil {
 		return GithubRepo{}, err
 	}
@@ -263,6 +264,21 @@ func (s *Store) SetGithubRepoEnabled(id int64, enabled bool) (GithubRepo, error)
 		return GithubRepo{}, ErrNotFound
 	}
 	return s.GetGithubRepo(id)
+}
+
+// ReorderGithubRepos persists the monitor list order (ids in display order).
+func (s *Store) ReorderGithubRepos(ids []int64) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for i, id := range ids {
+		if _, err := tx.Exec(`UPDATE github_repos SET sort=? WHERE id=?`, i, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // SaveGithubSnapshot stores a fetch result. BaselineAt is set on the first

@@ -175,6 +175,20 @@ func (s *Server) handleUpdateGithubRepo(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, updated)
 }
 
+func (s *Server) handleReorderGithubRepos(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		IDs []int64 `json:"ids"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if err := s.st.ReorderGithubRepos(req.IDs); err != nil {
+		storeError(w, err)
+		return
+	}
+	writeOK(w)
+}
+
 func (s *Server) handleGithubRefresh(w http.ResponseWriter, r *http.Request) {
 	s.github.RefreshAll(r.Context())
 	writeOK(w)

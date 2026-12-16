@@ -331,7 +331,7 @@ export default defineComponent({
   props: {
     /** hero=首页常驻宽版；widget=小组件格内（按 size 收缩） */
     variant: { type: String as PropType<'hero' | 'widget'>, default: 'hero' },
-    size: { type: String as PropType<'1x1' | '2x1' | '2x2'>, default: '2x1' },
+    size: { type: String as PropType<'1x1' | '2x1' | '2x2' | '4x2'>, default: '2x1' },
     /** 外部数据（小组件后端信封）；不传/占位时用共享单例自取 */
     data: { type: Object as PropType<WeatherData | null>, default: null },
   },

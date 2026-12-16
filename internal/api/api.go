@@ -182,6 +182,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/github/repos", s.requireAuth(s.handleCreateGithubRepo))
 	mux.Handle("DELETE /api/github/repos/{id}", s.requireAuth(s.handleDeleteGithubRepo))
 	mux.Handle("PUT /api/github/repos/{id}", s.requireAuth(s.handleUpdateGithubRepo))
+	mux.Handle("POST /api/github/repos/reorder", s.requireAuth(s.handleReorderGithubRepos))
 	mux.Handle("POST /api/github/refresh", s.requireAuth(s.handleGithubRefresh))
 	mux.Handle("POST /api/github/seen", s.requireAuth(s.handleGithubSeen))
 	mux.Handle("GET /api/github/trending", s.requireAuth(s.handleGithubTrending))
