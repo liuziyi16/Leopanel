@@ -501,6 +501,9 @@ function widgetName(inst: WidgetInstance): string {
         @dragend="clearDrag"
         @click.capture="onCellClickCapture"
       >
+        <!-- 注意：下方 WidgetShell 的 v-else 必须紧跟此 v-if，
+             中间插入任何 v-if 元素（如 stale-age span）都会让 v-else
+             改绑、空壳与真组件同时渲染出重影框（2026-12-17 事故） -->
         <WidgetCollapseWrap
           v-if="inst.enabled && widgetComponents[inst.widgetId]"
           :instance-id="inst.id"
@@ -517,7 +520,6 @@ function widgetName(inst: WidgetInstance): string {
             @refresh="fetchData(inst, true)"
           />
         </WidgetCollapseWrap>
-        <span v-if="staleLabel(inst)" class="stale-age">{{ staleLabel(inst) }}</span>
         <WidgetShell
           v-else
           :title="widgetName(inst)"
@@ -527,6 +529,7 @@ function widgetName(inst: WidgetInstance): string {
               : `未知小组件（${inst.widgetId}），可删除`
           "
         />
+        <span v-if="staleLabel(inst)" class="stale-age">{{ staleLabel(inst) }}</span>
 
         <div v-if="editMode" class="edit-bar">
           <button class="icon-btn dyn-btn" style="--dyn-w: 2.2em" aria-label="上移" @click="moveBy(inst, -1)">
