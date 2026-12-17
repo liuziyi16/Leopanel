@@ -1,6 +1,9 @@
 package widgets
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // --- moviepilot-subscriptions (MoviePilot 订阅) ---
 // Homepage list of MoviePilot subscriptions with episode progress.
@@ -16,11 +19,13 @@ import "context"
 
 func moviePilotSubscriptionsWidget() *Widget {
 	return &Widget{
-		ID:          "moviepilot-subscriptions",
-		Name:        "MoviePilot 订阅",
-		Description: "MoviePilot 订阅列表与集数进度（需先在设置里配置 MoviePilot 地址与 API Token）。",
-		RefreshSec:  300,
-		DefaultSize: "2x2",
+		ID:            "moviepilot-subscriptions",
+		Name:          "MoviePilot 订阅",
+		Description:   "MoviePilot 订阅列表与集数进度（需先在设置里配置 MoviePilot 地址与 API Token）。",
+		RefreshSec:    300,
+		FetchTimeout:  25 * time.Second, // active+history parallel, MP can be slow
+		ErrorCacheSec: 60,
+		DefaultSize:   "2x2",
 		ParamsSchema: []ParamSchema{
 			{Key: "limit", Label: "显示条数（已忽略，全部滚动显示）", Type: "number", Default: 0},
 			{Key: "type", Label: "类型过滤（all=全部 / movie=电影 / tv=剧集含综艺）", Type: "text", Default: "all"},

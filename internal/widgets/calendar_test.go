@@ -15,7 +15,7 @@ func TestCalendarWidgetCatalogAndParams(t *testing.T) {
 	if !ok {
 		t.Fatal("calendar widget not in catalog")
 	}
-	if w.Name != "日历" || w.DefaultSize != "2x2" || w.RefreshSec != 3600 {
+	if w.Name != "日历" || w.DefaultSize != "2x2" || w.RefreshSec != 300 {
 		t.Errorf("calendar metadata = %+v", w)
 	}
 	params, err := ValidateParams(w, nil)

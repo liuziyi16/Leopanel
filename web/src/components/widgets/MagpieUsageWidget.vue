@@ -260,6 +260,7 @@ onBeforeUnmount(endDrag)
             </div>
             <span class="foot faint small">
               详情见控制台用量 tab
+              <span v-if="data.stale">· 数据可能已过期</span>
               <span v-if="data.fetchedAt">· 更新于 {{ relativeTime(data.fetchedAt) }}</span>
             </span>
           </div>

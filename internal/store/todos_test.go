@@ -313,3 +313,31 @@ func TestTodoUpdatePartialAndListMove(t *testing.T) {
 		t.Fatalf("update missing err = %v, want ErrNotFound", err)
 	}
 }
+
+// Home TodoWidget summary and todo-summary widget must agree on 今日:
+// due-today (no myDay) counts as today; myDay-today + due-yesterday
+// counts only as overdue.
+func TestTodoSummaryMatchesWidgetDefinition(t *testing.T) {
+	st := openTodoStore(t)
+	now := time.Now()
+	today := now.Format("2006-01-02")
+	dueToday := time.Date(now.Year(), now.Month(), now.Day(), 9, 0, 0, 0, now.Location()).UTC().Format(time.RFC3339)
+	dueYesterday := time.Date(now.Year(), now.Month(), now.Day(), 9, 0, 0, 0, now.Location()).AddDate(0, 0, -1).UTC().Format(time.RFC3339)
+	mustCreate(t, st, TodoCreate{Title: "今天截止", DueAt: dueToday})
+	mustCreate(t, st, TodoCreate{Title: "我的一天但已逾期", MyDayDate: today, DueAt: dueYesterday})
+	sum, err := st.TodoHomeSummaryData(today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	widget, err := st.WidgetTodoSummary(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.MyDayCount != widget.TodayCount || sum.OverdueCount != widget.OverdueCount {
+		t.Fatalf("home summary today/overdue = %d/%d, widget = %d/%d",
+			sum.MyDayCount, sum.OverdueCount, widget.TodayCount, widget.OverdueCount)
+	}
+	if sum.MyDayCount != 1 || sum.OverdueCount != 1 {
+		t.Fatalf("counts = %+v, want today 1 overdue 1", sum)
+	}
+}

@@ -177,6 +177,30 @@ function envelopeOf(inst: WidgetInstance): WidgetData | undefined {
   return dataById.value[inst.id]
 }
 
+/* 数据年龄外显：信封 fetchedAt 超过 2 个刷新周期+60s 仍未更新
+ * （后端不可达/上游持续失败时引擎保留旧数据），卡片角落标注，
+ * 旧数据不再冒充当前。nowTick 每 30s 推进以便年龄自行出现。 */
+const nowTick = ref(Date.now())
+const nowTimer = window.setInterval(() => { nowTick.value = Date.now() }, 30000)
+onUnmounted(() => window.clearInterval(nowTimer))
+function staleLabel(inst: WidgetInstance): string {
+  const env = envelopeOf(inst)
+  if (!env?.ok || !env.fetchedAt) return ''
+  const ageSec = (nowTick.value - Date.parse(env.fetchedAt)) / 1000
+  if (!Number.isFinite(ageSec) || ageSec < refreshSecOf(inst) * 2 + 60) return ''
+  const mins = Math.floor(ageSec / 60)
+  return mins >= 60 ? `数据 ${Math.floor(mins / 60)} 小时前` : `数据 ${mins} 分钟前`
+}
+/* 回前台立即补一轮取数，不等下一个周期 */
+function onVisibility() {
+  if (document.hidden || disposed) return
+  for (const inst of instances.value) {
+    if (shouldPoll(inst)) void fetchData(inst)
+  }
+}
+onMounted(() => document.addEventListener('visibilitychange', onVisibility))
+onUnmounted(() => document.removeEventListener('visibilitychange', onVisibility))
+
 /* ---------- 容器启停开关（仅 session 可改，开启需确认） ---------- */
 const controlEnabled = ref(false)
 const controlEpoch = ref(0) // 变化时重挂 Docker 卡片以重读开关状态
@@ -493,6 +517,7 @@ function widgetName(inst: WidgetInstance): string {
             @refresh="fetchData(inst, true)"
           />
         </WidgetCollapseWrap>
+        <span v-if="staleLabel(inst)" class="stale-age">{{ staleLabel(inst) }}</span>
         <WidgetShell
           v-else
           :title="widgetName(inst)"
@@ -921,5 +946,17 @@ function widgetName(inst: WidgetInstance): string {
     min-height: 44px;
     font-size: 16px; /* 防 iOS 聚焦自动放大 */
   }
+}
+.stale-age {
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
+  z-index: 3;
+  font-size: 10.5px;
+  color: var(--amber, #d97706);
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  padding: 1px 6px;
+  border-radius: 999px;
+  pointer-events: none;
 }
 </style>

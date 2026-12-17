@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"regexp"
@@ -12,6 +13,7 @@ import (
 	"github.com/liuziyi16/leopanel/internal/dockerports"
 	"github.com/liuziyi16/leopanel/internal/githubmon"
 	"github.com/liuziyi16/leopanel/internal/store"
+	"github.com/liuziyi16/leopanel/internal/widgets"
 )
 
 // --- certs ---
@@ -103,18 +105,66 @@ func (s *Server) handleCheckCert(w http.ResponseWriter, r *http.Request) {
 
 // --- github ---
 
+// enrichGithubRepos fills CurrentVersion/CurrentSource/LagCount for
+// repos with a manual override or a container binding. Docker being
+// unavailable (or the container gone) leaves the version unknown
+// rather than failing the list.
+func (s *Server) enrichGithubRepos(ctx context.Context, repos []store.GithubRepo) []store.GithubRepo {
+	needDocker := false
+	for _, r := range repos {
+		if r.VersionOverride == "" && r.ContainerName != "" {
+			needDocker = true
+			break
+		}
+	}
+	byName := map[string]widgets.Container{}
+	if needDocker {
+		if containers, err := widgets.ListContainers(ctx, s.dockerSocket); err == nil {
+			for _, c := range containers {
+				byName[strings.ToLower(c.Name)] = c
+			}
+		}
+	}
+	labelsByImage := map[string]map[string]string{}
+	for i := range repos {
+		r := &repos[i]
+		imageRef := ""
+		var labels map[string]string
+		if r.VersionOverride == "" && r.ContainerName != "" {
+			if c, ok := byName[strings.ToLower(r.ContainerName)]; ok {
+				imageRef = c.Image
+				if cached, seen := labelsByImage[imageRef]; seen {
+					labels = cached
+				} else {
+					labels, _ = widgets.ImageLabels(ctx, s.dockerSocket, imageRef)
+					labelsByImage[imageRef] = labels
+				}
+			}
+		}
+		r.CurrentVersion, r.CurrentSource = githubmon.ResolveCurrentVersion(
+			r.VersionOverride, imageRef, labels)
+		if count, known, capped := githubmon.Lag(r.Releases, r.CurrentVersion); known {
+			r.LagCount = &count
+			r.LagCapped = capped
+		}
+	}
+	return repos
+}
+
 func (s *Server) handleListGithubRepos(w http.ResponseWriter, r *http.Request) {
 	repos, err := s.st.ListGithubRepos()
 	if err != nil {
 		storeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, repos)
+	writeJSON(w, http.StatusOK, s.enrichGithubRepos(r.Context(), repos))
 }
 
 func (s *Server) handleCreateGithubRepo(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		FullName string `json:"fullName"`
+		FullName        string `json:"fullName"`
+		ContainerName   string `json:"containerName"`
+		VersionOverride string `json:"versionOverride"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -135,13 +185,19 @@ func (s *Server) handleCreateGithubRepo(w http.ResponseWriter, r *http.Request) 
 		storeError(w, err)
 		return
 	}
+	if cn, vo := strings.TrimSpace(req.ContainerName), strings.TrimSpace(req.VersionOverride); cn != "" || vo != "" {
+		if _, err := s.st.UpdateGithubRepoBinding(created.ID, &cn, &vo); err != nil {
+			storeError(w, err)
+			return
+		}
+	}
 	s.github.RefreshRepo(r.Context(), created)
 	updated, err := s.st.GetGithubRepo(created.ID)
 	if err != nil {
 		storeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, updated)
+	writeJSON(w, http.StatusOK, s.enrichGithubRepos(r.Context(), []store.GithubRepo{updated})[0])
 }
 
 func (s *Server) handleDeleteGithubRepo(w http.ResponseWriter, r *http.Request) {
@@ -162,17 +218,31 @@ func (s *Server) handleUpdateGithubRepo(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var req struct {
-		Enabled bool `json:"enabled"`
+		Enabled         *bool   `json:"enabled"`
+		ContainerName   *string `json:"containerName"`
+		VersionOverride *string `json:"versionOverride"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	updated, err := s.st.SetGithubRepoEnabled(id, req.Enabled)
+	if req.Enabled != nil {
+		if _, err := s.st.SetGithubRepoEnabled(id, *req.Enabled); err != nil {
+			storeError(w, err)
+			return
+		}
+	}
+	if req.ContainerName != nil {
+		*req.ContainerName = strings.TrimSpace(*req.ContainerName)
+	}
+	if req.VersionOverride != nil {
+		*req.VersionOverride = strings.TrimSpace(*req.VersionOverride)
+	}
+	updated, err := s.st.UpdateGithubRepoBinding(id, req.ContainerName, req.VersionOverride)
 	if err != nil {
 		storeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, updated)
+	writeJSON(w, http.StatusOK, s.enrichGithubRepos(r.Context(), []store.GithubRepo{updated})[0])
 }
 
 func (s *Server) handleReorderGithubRepos(w http.ResponseWriter, r *http.Request) {
@@ -190,8 +260,8 @@ func (s *Server) handleReorderGithubRepos(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleGithubRefresh(w http.ResponseWriter, r *http.Request) {
-	s.github.RefreshAll(r.Context())
-	writeOK(w)
+	refreshed := s.github.RefreshAll(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "refreshed": refreshed})
 }
 
 func (s *Server) handleGithubSeen(w http.ResponseWriter, r *http.Request) {
@@ -458,7 +528,7 @@ func (s *Server) alertsOf() (alertsView, error) {
 	}
 	githubNew := []githubAlert{}
 	for _, repo := range repos {
-		if repo.IsNew {
+		if repo.Enabled && repo.IsNew {
 			githubNew = append(githubNew, githubAlert{
 				FullName: repo.FullName, LatestTag: repo.LatestTag,
 			})

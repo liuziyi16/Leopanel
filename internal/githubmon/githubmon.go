@@ -121,18 +121,19 @@ func pickLatestRelease(releases []store.Release) *store.Release {
 
 // RefreshAll polls every enabled repo with bounded concurrency.
 // Manual refreshes are throttled to one round per minute; the
-// 4-hourly poller is unaffected in practice.
-func (c *Client) RefreshAll(ctx context.Context) {
+// 4-hourly poller is unaffected in practice. Returns false when
+// throttled so callers don't report a refresh that never ran.
+func (c *Client) RefreshAll(ctx context.Context) bool {
 	c.mu.Lock()
 	if !c.lastRefresh.IsZero() && c.nowTime().Sub(c.lastRefresh) < time.Minute {
 		c.mu.Unlock()
-		return
+		return false
 	}
 	c.lastRefresh = c.nowTime()
 	c.mu.Unlock()
 	repos, err := c.st.ListGithubRepos()
 	if err != nil {
-		return
+		return false
 	}
 	sem := make(chan struct{}, 4)
 	var wg sync.WaitGroup
@@ -149,48 +150,66 @@ func (c *Client) RefreshAll(ctx context.Context) {
 		}(r)
 	}
 	wg.Wait()
+	return true
 }
 
+// ReleaseRetention is how many published releases are kept per repo.
+// The window doubles as the lag-count horizon (see Lag), so it is far
+// wider than the handful the UI lists; bodies are only kept for the
+// newest few to bound snapshot size.
+const ReleaseRetention = 50
+
+const releaseBodyRetention = 5
+
 func (c *Client) fetchReleases(ctx context.Context, fullName string) ([]store.Release, error) {
-	// per_page=10 then filter drafts, keep 5 published.
-	u := c.base() + "/repos/" + fullName + "/releases?per_page=10"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", userAgent)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := c.httpClient().Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GitHub API %d: %s", resp.StatusCode, apiMessage(body))
-	}
-	var raw []ghRelease
-	if err := json.Unmarshal(body, &raw); err != nil {
-		return nil, err
-	}
 	out := []store.Release{}
-	for _, r := range raw {
-		if r.Draft {
-			continue
+	// Paginate until the retention window fills (drafts/prereleases
+	// eat slots); 3 pages bounds unauthenticated rate-limit burn.
+	for page := 1; page <= 3 && len(out) < ReleaseRetention; page++ {
+		u := fmt.Sprintf("%s/repos/%s/releases?per_page=100&page=%d", c.base(), fullName, page)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err != nil {
+			return nil, err
 		}
-		out = append(out, store.Release{
-			Tag:         r.TagName,
-			Name:        r.Name,
-			URL:         r.HTMLURL,
-			PublishedAt: r.PublishedAt,
-			Prerelease:  r.Prerelease,
-			Body:        truncateRunes(r.Body, 8000),
-		})
-		if len(out) == 5 {
-			break
+		req.Header.Set("User-Agent", userAgent)
+		req.Header.Set("Accept", "application/vnd.github+json")
+		resp, err := c.httpClient().Do(req)
+		if err != nil {
+			return nil, err
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+		resp.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("GitHub API %d: %s", resp.StatusCode, apiMessage(body))
+		}
+		var raw []ghRelease
+		if err := json.Unmarshal(body, &raw); err != nil {
+			return nil, err
+		}
+		for _, r := range raw {
+			if r.Draft {
+				continue
+			}
+			rel := store.Release{
+				Tag:         r.TagName,
+				Name:        r.Name,
+				URL:         r.HTMLURL,
+				PublishedAt: r.PublishedAt,
+				Prerelease:  r.Prerelease,
+			}
+			if len(out) < releaseBodyRetention {
+				rel.Body = truncateRunes(r.Body, 8000)
+			}
+			out = append(out, rel)
+			if len(out) == ReleaseRetention {
+				break
+			}
+		}
+		if len(raw) < 100 {
+			break // last page
 		}
 	}
 	return out, nil

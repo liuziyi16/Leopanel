@@ -600,20 +600,28 @@ func (s *Server) mcpTools() []mcpTool {
 			},
 		},
 		{
-			Name: "list_github_repos", Description: "列出 GitHub 发布监控仓库（最新版本、是否有新版）",
+			Name: "list_github_repos", Description: "列出 GitHub 发布监控仓库（最新版本、是否有新版、绑定容器与当前运行版本 currentVersion/currentSource、落后正式版数 lagCount，null=无法确定）",
 			Schema: objSchema(map[string]any{}),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
-				return s.st.ListGithubRepos()
+				repos, err := s.st.ListGithubRepos()
+				if err != nil {
+					return nil, err
+				}
+				return s.enrichGithubRepos(ctx, repos), nil
 			},
 		},
 		{
-			Name: "add_github_repo", Description: "添加 GitHub 仓库到发布监控并立即拉取一次", Write: true,
+			Name: "add_github_repo", Description: "添加 GitHub 仓库到发布监控并立即拉取一次（可绑定容器/手动当前版本做落后对比）", Write: true,
 			Schema: objSchema(map[string]any{
-				"fullName": strProp("仓库全名 owner/repo（也可传 GitHub URL）"),
+				"fullName":        strProp("仓库全名 owner/repo（也可传 GitHub URL）"),
+				"containerName":   strProp("可选：绑定的 Docker 容器名，当前版本从其镜像 tag/OCI label 解析"),
+				"versionOverride": strProp("可选：手动当前版本（如 2.0.2），优先于容器解析"),
 			}, "fullName"),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
 				var a struct {
-					FullName string `json:"fullName"`
+					FullName        string `json:"fullName"`
+					ContainerName   string `json:"containerName"`
+					VersionOverride string `json:"versionOverride"`
 				}
 				if err := json.Unmarshal(args, &a); err != nil {
 					return nil, errors.New("参数无效: " + err.Error())
@@ -629,8 +637,17 @@ func (s *Server) mcpTools() []mcpTool {
 					}
 					return nil, err
 				}
+				if cn, vo := strings.TrimSpace(a.ContainerName), strings.TrimSpace(a.VersionOverride); cn != "" || vo != "" {
+					if _, err := s.st.UpdateGithubRepoBinding(created.ID, &cn, &vo); err != nil {
+						return nil, err
+					}
+				}
 				s.github.RefreshRepo(ctx, created)
-				return s.st.GetGithubRepo(created.ID)
+				updated, err := s.st.GetGithubRepo(created.ID)
+				if err != nil {
+					return nil, err
+				}
+				return s.enrichGithubRepos(ctx, []store.GithubRepo{updated})[0], nil
 			},
 		},
 		{

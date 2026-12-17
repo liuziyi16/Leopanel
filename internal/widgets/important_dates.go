@@ -19,7 +19,7 @@ func importantDatesWidget() *Widget {
 		ID:          "important-dates",
 		Name:        "重要日期",
 		Description: "生日 / 纪念日 / 节日等重要日期的下一次到来与剩余天数（支持农历、节气、除夕、第几个周几；条目含 who/tip）。在「重要日期」里维护。",
-		RefreshSec:  3600,
+		RefreshSec:  300, // cheap local calc; 3600 crossed midnight/edits stale
 		DefaultSize: "2x2",
 		ParamsSchema: []ParamSchema{
 			{Key: "limit", Label: "最多显示条数", Type: "number", Default: 5},

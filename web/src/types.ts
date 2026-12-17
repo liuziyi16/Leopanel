@@ -258,6 +258,18 @@ export interface GithubRepo {
   latestAt: string
   lastError: string
   releases: GithubRelease[]
+  /** 绑定的 Docker 容器名（空=未绑定） */
+  containerName: string
+  /** 手动填写的当前版本（空=自动解析） */
+  versionOverride: string
+  /** 解析出的当前运行版本（空=无法确定） */
+  currentVersion: string
+  /** manual | image-tag | image-label | revision | '' */
+  currentSource: string
+  /** 落后的正式版数，null=无法确定 */
+  lagCount: number | null
+  /** 落后数已达保留窗口上限，实际可能更多 */
+  lagCapped: boolean
 }
 
 export interface TrendingRepo {

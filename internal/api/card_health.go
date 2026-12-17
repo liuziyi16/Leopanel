@@ -33,7 +33,7 @@ import (
 // description to prefill the card editor, same guards/client.
 
 const (
-	healthCacheTTL     = 60 * time.Second
+	healthCacheTTL     = 50 * time.Second // < 60s frontend poll, else TTL stacking doubles age
 	healthProbeTimeout = 3 * time.Second
 	healthBatchBudget  = 10 * time.Second
 	// healthWaitBudget caps how long one request waits for fresh

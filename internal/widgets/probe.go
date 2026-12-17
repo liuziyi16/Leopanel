@@ -55,7 +55,7 @@ func healthCheckWidget() *Widget {
 				data.Error = err.Error()
 				return data, nil
 			}
-			data.OK = true
+			data.OK = status < 500 // align card-health verdict; 404 still alive
 			return data, nil
 		},
 	}
@@ -161,7 +161,7 @@ func briefingLinkWidget() *Widget {
 				data.Error = err.Error()
 				return data, nil
 			}
-			data.OK = true
+			data.OK = status < 500 // align card-health verdict; 404 still alive
 			return data, nil
 		},
 	}

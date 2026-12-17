@@ -103,7 +103,7 @@ const rows = computed<PortRow[]>(() => {
           proto: p.proto,
           hostNetwork: isHost,
           source: p.source ?? '',
-          conflict: conflicts.has(p.hostPort),
+          conflict: c.state === 'running' && conflicts.has(p.hostPort),
         })
       }
     }

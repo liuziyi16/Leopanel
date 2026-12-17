@@ -104,9 +104,13 @@ func (d mediaData) CacheTTLSeconds() int {
 		return 60
 	}
 	if strings.Contains(d.Note, "部分来源暂不可用") {
-		return 1800 // retry failed sources within the day
+		return 300 // retry failed sources within the day
 	}
-	return 86400
+	// NOT a day: the fetcher already caches per calendar day +
+	// config fingerprint. An equal engine TTL stacks on top, so
+	// yesterday's payload (or pre-config-edit sources) could serve
+	// all day; 300s re-checks the fetcher cache cheaply.
+	return 300
 }
 
 func emptyMediaData() mediaData {
@@ -128,7 +132,7 @@ func mediaRecommendationsWidget() *Widget {
 		ID:          "media-recommendations",
 		Name:        "影视推荐",
 		Description: "近期热门电影 / 电视剧 / 综艺，多源聚合（腾讯/B站/爱奇艺/芒果/咪咕/CCTV/Bangumi，每日更新）；TMDB Key 可选，填了多一个来源。",
-		RefreshSec:  86400,
+		RefreshSec:  300, // fetcher caches daily; see CacheTTLSeconds
 		DefaultSize: "2x2",
 		ParamsSchema: []ParamSchema{
 			{Key: "language", Label: "语言（如 zh-CN）", Type: "text", Default: "zh-CN"},

@@ -22,7 +22,7 @@ func countdownWidget() *Widget {
 		ID:          "countdown",
 		Name:        "倒数日",
 		Description: "某个日期还剩多少天，可添加多个实例（如生日、假期）。",
-		RefreshSec:  3600,
+		RefreshSec:  300, // cheap local calc; 3600 crossed midnight/edits stale
 		DefaultSize: "1x1",
 		ParamsSchema: []ParamSchema{
 			{Key: "title", Label: "标题", Type: "text", Default: "倒数日"},
@@ -87,22 +87,27 @@ func todoSummaryWidget() *Widget {
 
 // --- magpie-usage ---
 //
-// Alignment note for the integrator: this widget only reads the
-// magpie_cache(key, value, fetched_at) table owned by the usage/console
-// module; it never calls magpie directly (that needs the Gateway Key).
-// Until that module writes cache rows, data is {configured:false} and the
-// card points at the console usage tab. If the module instead keeps usage
-// in memory only, either persist snapshots to magpie_cache or rewire this
-// fetch to the module's cache accessor.
+// The widget resolves usage through deps.MagpieUsage — the exact same
+// server cache/fetch path as the console usage tab — so the two surfaces
+// always show identical numbers. (Previously it only read the persisted
+// magpie_cache snapshot, which was refreshed solely when the console tab
+// fetched; the widget could lag hours behind the console.) The snapshot
+// remains as fallback when no resolver is wired (tests) or magpie is down.
 
 func magpieUsageWidget() *Widget {
 	return &Widget{
 		ID:          "magpie-usage",
 		Name:        "magpie 用量",
-		Description: "AI 网关用量概览（读控制台用量缓存）。未配置时显示占位，详情见控制台用量 tab。",
-		RefreshSec:  300,
+		Description: "AI 网关用量概览（与控制台用量同源）。未配置时显示占位，详情见控制台用量 tab。",
+		// 60s, not 300: the shared magpie cache is already 5min; an
+		// equal widget-engine TTL stacks and the widget can lag the
+		// console tab by another 5min despite the single source.
+		RefreshSec: 60,
 		DefaultSize: "2x1",
-		Fetch: func(_ context.Context, deps *Deps, _ map[string]any) (any, error) {
+		Fetch: func(ctx context.Context, deps *Deps, _ map[string]any) (any, error) {
+			if deps.MagpieUsage != nil {
+				return deps.MagpieUsage(ctx)
+			}
 			if deps.Store == nil {
 				return map[string]any{"configured": false, "fetchedAt": "",
 					"entries": map[string]any{},

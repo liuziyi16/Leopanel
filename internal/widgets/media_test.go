@@ -172,7 +172,7 @@ func TestMediaRecommendationsBearerTokenAndBadKey(t *testing.T) {
 func TestMediaWidgetInCatalog(t *testing.T) {
 	reg := DefaultRegistry()
 	w, ok := reg.Get("media-recommendations")
-	if !ok || w.DefaultSize != "2x2" || w.RefreshSec != 86400 {
+	if !ok || w.DefaultSize != "2x2" || w.RefreshSec != 300 {
 		t.Errorf("catalog widget = %+v ok=%v", w, ok)
 	}
 }

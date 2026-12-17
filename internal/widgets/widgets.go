@@ -46,6 +46,10 @@ type Widget struct {
 	// ErrorCacheSec, when >0, caps how long a fetch *error* is cached
 	// (daily widgets must not pin a transient failure for a day).
 	ErrorCacheSec int `json:"-"`
+	// FetchTimeout overrides the engine's 8s fetch cap for widgets
+	// whose upstream legitimately needs longer (MoviePilot list +
+	// history). Zero = engine default.
+	FetchTimeout time.Duration `json:"-"`
 }
 
 // cacheTTLer lets a widget's data shorten its own cache entry (e.g.
@@ -92,6 +96,15 @@ type Deps struct {
 	// list (api layer owns config/credentials); nil = widget shows
 	// an unconfigured note. typeFilter is all/movie/tv.
 	MoviePilotSubscriptions func(ctx context.Context, limit int, typeFilter string) (any, error)
+	// MagpieUsage resolves magpie usage through the SAME cache/fetch
+	// path as the console usage tab (api layer owns config/credentials),
+	// so widget and console can never show different numbers. nil =
+	// fall back to the persisted snapshot only.
+	MagpieUsage func(ctx context.Context) (any, error)
+	// Containers resolves the container list through the SAME 5s
+	// cache as GET /api/containers (bound cards), so widget and
+	// cards never show different states. nil = direct socket list.
+	Containers func(ctx context.Context) ([]Container, error)
 	// ProxyFor resolves proxy routing for probe widgets (outbound
 	// category "probe"); nil = direct.
 	ProxyFor func(category string) *url.URL
@@ -424,7 +437,11 @@ func (e *Engine) Data(ctx context.Context, inst store.WidgetInstance, force bool
 // cancellation must not poison the cache with a cancelled error) and
 // publishes the result to the cache and any waiting callers.
 func (e *Engine) runFetch(flight *widgetFlight, key string, w *Widget, params map[string]any, ctx context.Context) {
-	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), e.timeout)
+	fetchTimeout := e.timeout
+	if w.FetchTimeout > 0 {
+		fetchTimeout = w.FetchTimeout
+	}
+	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fetchTimeout)
 	data, fetchErr := w.Fetch(fetchCtx, e.deps, params)
 	cancelled := fetchCtx.Err() == context.Canceled
 	cancel()
@@ -465,7 +482,23 @@ func (e *Engine) runFetch(flight *widgetFlight, key string, w *Widget, params ma
 		}
 	}
 	e.mu.Lock()
-	if !cancelled {
+	if fetchErr != nil {
+		// Serve the last good payload stale instead of blanking the
+		// card on a transient upstream timeout; keep its FetchedAt
+		// so the UI can show data age, and retry after ErrorCacheSec
+		// (or 60s). Only when the stale entry itself was a success.
+		if entry, hit := e.cache[key]; hit && entry.result.Ok {
+			stale := entry.result
+			retry := 60 * time.Second
+			if w.ErrorCacheSec > 0 {
+				retry = time.Duration(w.ErrorCacheSec) * time.Second
+			}
+			e.cache[key] = cacheEntry{result: stale, expires: now.Add(retry)}
+			result = stale
+		} else if !cancelled {
+			e.cache[key] = cacheEntry{result: result, expires: now.Add(time.Duration(ttl) * time.Second)}
+		}
+	} else if !cancelled {
 		e.cache[key] = cacheEntry{result: result, expires: now.Add(time.Duration(ttl) * time.Second)}
 	}
 	delete(e.flights, key)

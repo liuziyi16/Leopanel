@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { api } from '../../api'
 import { errorText, toast } from '../../composables/useToast'
 import { serviceApi, type TrendingItem } from '../../service-api'
+import { widgetApi } from '../../widget-api'
 import type { GithubRepo } from '../../types'
 import { formatDate, formatStars, normalizeUrl, relativeTime, storageGet, storageSet } from '../../utils'
 import ConfirmDialog from '../ConfirmDialog.vue'
@@ -20,6 +21,9 @@ const expandedBody = ref<Set<string>>(new Set())
 const pendingDelete = ref<GithubRepo | null>(null)
 const deleting = ref(false)
 const addingTrending = ref<string | null>(null)
+const containerNames = ref<string[]>([])
+const bindingDraft = ref<Record<number, { containerName: string; versionOverride: string }>>({})
+const savingBinding = ref<number | null>(null)
 
 /* 分组折叠：发布监控 / 热门发现各自可折叠，状态持久化 */
 const monitorCollapsed = ref(storageGet('leopanel-github-monitor-collapsed') === '1')
@@ -103,6 +107,10 @@ async function load() {
     ])
     repos.value = r
     trending.value = t
+    widgetApi
+      .containers()
+      .then((res) => (containerNames.value = res.containers.map((c) => c.name).sort()))
+      .catch(() => {})
   } catch (e) {
     toast.error(errorText(e))
   } finally {
@@ -116,9 +124,10 @@ onMounted(load)
 async function refreshAll() {
   refreshing.value = true
   try {
-    await api.refreshGithub()
+    const r = await api.refreshGithub()
     repos.value = await api.listRepos()
-    toast.success('已刷新')
+    if (r.refreshed) toast.success('已刷新')
+    else toast.info('刚刷新过，1 分钟内不重复拉取')
   } catch (e) {
     toast.error(errorText(e))
   } finally {
@@ -193,6 +202,45 @@ async function confirmDelete() {
   }
 }
 
+function lagText(repo: GithubRepo): string {
+  if (!repo.currentVersion) return ''
+  const cur = `当前 ${repo.currentVersion}`
+  if (repo.currentSource === 'revision') return `${cur} · 上游参考`
+  if (repo.lagCount === null) return `${cur} · 落后无法确定`
+  if (repo.lagCount === 0) return `${cur} · 已最新`
+  return `${cur} · 落后 ${repo.lagCapped ? '≥' : ''}${repo.lagCount} 版`
+}
+
+function draftOf(repo: GithubRepo) {
+  if (!bindingDraft.value[repo.id]) {
+    bindingDraft.value[repo.id] = {
+      containerName: repo.containerName ?? '',
+      versionOverride: repo.versionOverride ?? '',
+    }
+  }
+  return bindingDraft.value[repo.id]
+}
+
+async function saveBinding(repo: GithubRepo) {
+  const draft = draftOf(repo)
+  savingBinding.value = repo.id
+  try {
+    const updated = await api.updateRepoBinding(
+      repo.id,
+      draft.containerName,
+      draft.versionOverride.trim(),
+    )
+    const idx = repos.value.findIndex((r) => r.id === repo.id)
+    if (idx >= 0) repos.value[idx] = updated
+    delete bindingDraft.value[repo.id]
+    toast.success('已保存版本绑定')
+  } catch (e) {
+    toast.error(errorText(e))
+  } finally {
+    savingBinding.value = null
+  }
+}
+
 function toggleExpanded(id: number) {
   const s = new Set(expanded.value)
   if (s.has(id)) s.delete(id)
@@ -259,6 +307,12 @@ function toggleBody(key: string) {
           <span v-if="repo.isNew" class="new-dot" title="有新版本" />
           <span class="repo-name mono">{{ repo.fullName }}</span>
           <span v-if="repo.latestTag" class="chip green">{{ repo.latestTag }}</span>
+          <span
+            v-if="lagText(repo)"
+            class="chip"
+            :class="repo.lagCount && repo.lagCount > 0 ? 'amber' : ''"
+            :title="repo.containerName ? `绑定容器 ${repo.containerName}` : '手动填写的当前版本'"
+          >{{ lagText(repo) }}</span>
           <span v-if="repo.latestAt" class="faint small">
             {{ formatDate(repo.latestAt) }} · {{ relativeTime(repo.latestAt) }}
           </span>
@@ -279,8 +333,29 @@ function toggleBody(key: string) {
         <p v-if="repo.lastError" class="repo-error">拉取失败：{{ repo.lastError }}</p>
 
         <div v-if="expanded.has(repo.id)" class="releases">
+          <div class="binding-row">
+            <label class="binding-field">
+              <span class="faint small">绑定容器（解析当前版本）</span>
+              <select v-model="draftOf(repo).containerName">
+                <option value="">未绑定</option>
+                <option
+                  v-if="draftOf(repo).containerName && !containerNames.includes(draftOf(repo).containerName)"
+                  :value="draftOf(repo).containerName"
+                >{{ draftOf(repo).containerName }}（不存在）</option>
+                <option v-for="name in containerNames" :key="name" :value="name">{{ name }}</option>
+              </select>
+            </label>
+            <label class="binding-field">
+              <span class="faint small">手动当前版本（优先）</span>
+              <input v-model="draftOf(repo).versionOverride" placeholder="如 2.0.2，留空自动" class="mono" />
+            </label>
+            <button class="btn btn-sm" :disabled="savingBinding === repo.id" @click="saveBinding(repo)">
+              <span v-if="savingBinding === repo.id" class="spinner" />
+              保存
+            </button>
+          </div>
           <div v-if="!repo.releases.length" class="faint small">暂无 Release 记录</div>
-          <div v-for="rel in repo.releases" :key="rel.tag" class="release">
+          <div v-for="rel in repo.releases.slice(0, 10)" :key="rel.tag" class="release">
             <div class="release-head">
               <a :href="normalizeUrl(rel.url) || undefined" target="_blank" rel="noopener" class="mono rel-tag">
                 {{ rel.tag }}
@@ -473,6 +548,22 @@ function toggleBody(key: string) {
   margin: 10px 0 0;
   color: var(--red);
   font-size: 13px;
+}
+.binding-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 0 4px;
+}
+.binding-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.binding-field select,
+.binding-field input {
+  min-width: 180px;
 }
 .releases {
   margin-top: 12px;

@@ -17,10 +17,8 @@ type widgetHandlers struct {
 	engine *widgets.Engine
 }
 
-// newWidgetHandlers builds a widget engine bound to this server.
-// registerWidgetRoutes keeps one for the HTTP routes; MCP tools build
-// their own for catalog/validation/data (engine caches are per
-// instance, correctness does not depend on sharing one).
+// newWidgetHandlers returns handlers over the server-shared widget
+// engine (homepage routes and MCP tools alike).
 // widgetDeps is the shared dependency set for widget data and
 // media detail resolution (TMDB config + outbound proxy routing).
 func (s *Server) widgetDeps() *widgets.Deps {
@@ -33,6 +31,8 @@ func (s *Server) widgetDeps() *widgets.Deps {
 			return s.github.TrendingQuery(ctx, period, language, false), nil
 		},
 		MoviePilotSubscriptions: s.moviePilotWidgetData,
+		MagpieUsage:             s.magpieWidgetData,
+		Containers:              s.listContainersCached,
 		Weather: func(ctx context.Context) (any, error) {
 			return s.weather.Get(ctx, s.weatherConfig())
 		},
@@ -40,7 +40,12 @@ func (s *Server) widgetDeps() *widgets.Deps {
 }
 
 func (s *Server) newWidgetHandlers() *widgetHandlers {
-	return &widgetHandlers{s: s, engine: widgets.NewEngine(s.widgetDeps())}
+	s.widgetEngineMu.Lock()
+	defer s.widgetEngineMu.Unlock()
+	if s.widgetEngine == nil {
+		s.widgetEngine = widgets.NewEngine(s.widgetDeps())
+	}
+	return &widgetHandlers{s: s, engine: s.widgetEngine}
 }
 
 // registerWidgetRoutes wires the widget system + container control routes.

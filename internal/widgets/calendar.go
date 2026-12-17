@@ -23,7 +23,7 @@ func calendarWidget() *Widget {
 		ID:          "calendar",
 		Name:        "日历",
 		Description: "月历视图：农历、节假日与待办标记；周起始可跟随全局设置或单独指定。",
-		RefreshSec:  3600,
+		RefreshSec:  300, // cheap local calc; 3600 crossed midnight/edits stale
 		DefaultSize: "2x2",
 		ParamsSchema: []ParamSchema{
 			{Key: "weekStart", Label: "周起始（monday/sunday，空=跟随设置）", Type: "text", Default: ""},

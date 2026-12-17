@@ -190,7 +190,7 @@ func newMPClient(base, key string, proxy *url.URL, timeout time.Duration) *mpCli
 }
 
 func (s *Server) mpClient(base, key string) *mpClient {
-	return newMPClient(base, key, s.proxyFor(outbound.MoviePilot), 10*time.Second)
+	return newMPClient(base, key, s.proxyFor(outbound.MoviePilot), 15*time.Second)
 }
 
 var errMPNotFound = errors.New("moviepilot: not found")
@@ -710,13 +710,35 @@ func (s *Server) moviePilotHistory(ctx context.Context, base, key string) (mpHis
 	s.mpHistoryMu.Unlock()
 
 	client := s.mpClient(base, key)
-	movies, movieTotal, err := mpFetchHistoryType(ctx, client, "电影", "movie")
-	if err != nil {
-		return mpHistoryResult{}, err
+	type histRes struct {
+		items []moviePilotItem
+		total int
+		err   error
 	}
-	tv, tvTotal, err := mpFetchHistoryType(ctx, client, "电视剧", "tv")
-	if err != nil {
-		return mpHistoryResult{}, err
+	movieCh, tvCh := make(chan histRes, 1), make(chan histRes, 1)
+	go func() {
+		items, total, err := mpFetchHistoryType(ctx, client, "电影", "movie")
+		movieCh <- histRes{items, total, err}
+	}()
+	go func() {
+		items, total, err := mpFetchHistoryType(ctx, client, "电视剧", "tv")
+		tvCh <- histRes{items, total, err}
+	}()
+	mr, tr := <-movieCh, <-tvCh
+	movies, movieTotal, tv, tvTotal := mr.items, mr.total, tr.items, tr.total
+	if mr.err != nil || tr.err != nil {
+		// Serve stale history rather than blanking 已完成 on a
+		// transient timeout (cache may be past TTL but same config).
+		s.mpHistoryMu.Lock()
+		stale, hit := s.mpHistoryCache, s.mpHistoryCache.key == cacheKey
+		s.mpHistoryMu.Unlock()
+		if hit {
+			return stale.result, nil
+		}
+		if mr.err != nil {
+			return mpHistoryResult{}, mr.err
+		}
+		return mpHistoryResult{}, tr.err
 	}
 	items := append(movies, tv...)
 	sort.SliceStable(items, func(i, j int) bool {
@@ -751,6 +773,12 @@ func (s *Server) mpFindInHistory(ctx context.Context, base, key,
 	return nil, nil
 }
 
+type mpActiveCacheEntry struct {
+	key   string
+	at    time.Time
+	items []moviePilotItem
+}
+
 func (s *Server) moviePilotSubscriptions(ctx context.Context) moviePilotListResult {
 	base, key, keyErr := s.moviePilotStored()
 	result := moviePilotListResult{Items: []moviePilotItem{}}
@@ -765,10 +793,26 @@ func (s *Server) moviePilotSubscriptions(ctx context.Context) moviePilotListResu
 	}
 	result.Configured = true
 	items, err := mpFetchSubscriptions(ctx, s.mpClient(base, key))
+	fp := fmt.Sprintf("%x", sha256.Sum256([]byte(key)))[:12]
+	cacheKey := base + "|" + fp
 	if err != nil {
+		// Transient timeout/unreachable: serve last good list stale
+		// (note flags it) instead of blanking the widget.
+		s.mpActiveMu.Lock()
+		stale, hit := s.mpActiveCache, s.mpActiveCache.key == cacheKey
+		s.mpActiveMu.Unlock()
+		if hit {
+			result.Ok = true
+			result.Items = stale.items
+			result.Error = "MoviePilot 暂时不可达，显示上次数据（" + err.Error() + "）"
+			return result
+		}
 		result.Error = err.Error()
 		return result
 	}
+	s.mpActiveMu.Lock()
+	s.mpActiveCache = mpActiveCacheEntry{key: cacheKey, at: time.Now(), items: items}
+	s.mpActiveMu.Unlock()
 	result.Ok = true
 	result.Items = items
 	return result
@@ -833,6 +877,23 @@ func mpWidgetSlice(items []moviePilotItem, limit int, typeFilter string) (map[st
 // failure degrades to history.error without blanking the active
 // list. MCP widget-data passthrough carries both modes.
 func (s *Server) moviePilotWidgetData(ctx context.Context, limit int, typeFilter string) (any, error) {
+	// Active list and history in parallel: sequential fetches (each
+	// up to the 15s client timeout) blew the widget fetch budget
+	// and surfaced as 连接超时 even when MP was merely slow.
+	type histOutcome struct {
+		history mpHistoryResult
+		err     error
+		ok      bool
+	}
+	histCh := make(chan histOutcome, 1)
+	if base, key, keyErr := s.moviePilotStored(); keyErr == nil && moviePilotConfigured(base, key, nil) {
+		go func() {
+			h, err := s.moviePilotHistory(ctx, base, key)
+			histCh <- histOutcome{h, err, true}
+		}()
+	} else {
+		histCh <- histOutcome{}
+	}
 	result := s.moviePilotSubscriptions(ctx)
 	counts, items := mpWidgetSlice(result.Items, limit, typeFilter)
 	total := counts["all"]
@@ -859,9 +920,8 @@ func (s *Server) moviePilotWidgetData(ctx context.Context, limit int, typeFilter
 	case result.Ok && total == 0:
 		out["note"] = "暂无订阅"
 	}
-	if result.Configured && result.Ok {
-		base, key, _ := s.moviePilotStored()
-		history, err := s.moviePilotHistory(ctx, base, key)
+	if outcome := <-histCh; result.Configured && result.Ok && outcome.ok {
+		history, err := outcome.history, outcome.err
 		if err != nil {
 			out["history"] = map[string]any{
 				"counts": map[string]int{"all": 0, "movie": 0, "tv": 0},

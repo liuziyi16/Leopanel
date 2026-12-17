@@ -147,20 +147,35 @@ type GithubRepo struct {
 	LatestAt   string    `json:"latestAt"`
 	LastError  string    `json:"lastError"`
 	Releases   []Release `json:"releases"`
+	// ContainerName optionally binds the repo to a Docker container
+	// whose image identifies the running version; VersionOverride is
+	// a manual current-version that wins over image detection.
+	ContainerName   string `json:"containerName"`
+	VersionOverride string `json:"versionOverride"`
+	// Computed at read time by the API layer (not stored): the
+	// resolved running version, where it came from
+	// (manual|image-tag|image-label|revision), and how many formal
+	// releases are newer (nil = cannot determine).
+	CurrentVersion string `json:"currentVersion"`
+	CurrentSource  string `json:"currentSource"`
+	LagCount       *int   `json:"lagCount"`
+	LagCapped      bool   `json:"lagCapped"`
 
 	BaselineAt string `json:"-"`
-	CheckedAt  string `json:"-"`
+	CheckedAt  string `json:"checkedAt"`
 }
 
 const repoCols = `id, full_name, enabled, releases_json, latest_tag, latest_name,
-	latest_url, latest_at, last_error, baseline_at, checked_at, sort`
+	latest_url, latest_at, last_error, baseline_at, checked_at, sort,
+	container_name, version_override`
 
 func scanRepo(rows interface{ Scan(...any) error }) (GithubRepo, error) {
 	var r GithubRepo
 	var enabled int
 	var releasesJSON string
 	err := rows.Scan(&r.ID, &r.FullName, &enabled, &releasesJSON, &r.LatestTag,
-		&r.LatestName, &r.LatestURL, &r.LatestAt, &r.LastError, &r.BaselineAt, &r.CheckedAt, &r.Sort)
+		&r.LatestName, &r.LatestURL, &r.LatestAt, &r.LastError, &r.BaselineAt, &r.CheckedAt, &r.Sort,
+		&r.ContainerName, &r.VersionOverride)
 	if err != nil {
 		return r, err
 	}
@@ -262,6 +277,24 @@ func (s *Store) SetGithubRepoEnabled(id int64, enabled bool) (GithubRepo, error)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return GithubRepo{}, ErrNotFound
+	}
+	return s.GetGithubRepo(id)
+}
+
+// UpdateGithubRepoBinding sets the container binding and/or manual
+// version override; nil leaves a field unchanged, "" clears it.
+func (s *Store) UpdateGithubRepoBinding(id int64, containerName, versionOverride *string) (GithubRepo, error) {
+	if containerName != nil {
+		if _, err := s.db.Exec(`UPDATE github_repos SET container_name=? WHERE id=?`,
+			*containerName, id); err != nil {
+			return GithubRepo{}, err
+		}
+	}
+	if versionOverride != nil {
+		if _, err := s.db.Exec(`UPDATE github_repos SET version_override=? WHERE id=?`,
+			*versionOverride, id); err != nil {
+			return GithubRepo{}, err
+		}
 	}
 	return s.GetGithubRepo(id)
 }

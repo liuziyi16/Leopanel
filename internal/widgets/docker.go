@@ -344,7 +344,13 @@ func dockerContainersWidget() *Widget {
 			{Key: "refreshSec", Label: "刷新间隔（秒）", Type: "number", Default: 10},
 		},
 		Fetch: func(ctx context.Context, deps *Deps, _ map[string]any) (any, error) {
-			containers, err := ListContainersWithStats(ctx, deps.DockerSocket)
+			var containers []Container
+			var err error
+			if deps.Containers != nil {
+				containers, err = deps.Containers(ctx)
+			} else {
+				containers, err = ListContainersWithStats(ctx, deps.DockerSocket)
+			}
 			if err != nil {
 				// Degrade as data, not an envelope error: the card explains
 				// the missing socket instead of looking broken.
@@ -380,4 +386,44 @@ func containerRank(state string) int {
 	default:
 		return 2
 	}
+}
+
+// ImageLabels returns the OCI labels of an image (GET /images/{name}/json).
+// The container list only carries container labels, so version/revision
+// identification needs the image itself. Missing image -> error.
+func ImageLabels(ctx context.Context, socketPath, image string) (map[string]string, error) {
+	if err := checkSocket(socketPath); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(image) == "" {
+		return nil, fmt.Errorf("镜像名为空")
+	}
+	// Image refs contain slashes/colons the daemon expects verbatim.
+	endpoint := "http://docker/images/" +
+		strings.NewReplacer("?", "%3F", "#", "%23", " ", "%20").Replace(image) + "/json"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := dockerClient(socketPath, 5*time.Second).Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("docker API 请求失败: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		return nil, fmt.Errorf("docker 镜像查询返回 %d", resp.StatusCode)
+	}
+	var payload struct {
+		Config struct {
+			Labels map[string]string `json:"Labels"`
+		} `json:"Config"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&payload); err != nil {
+		return nil, fmt.Errorf("解析 docker 镜像响应失败: %w", err)
+	}
+	if payload.Config.Labels == nil {
+		return map[string]string{}, nil
+	}
+	return payload.Config.Labels, nil
 }

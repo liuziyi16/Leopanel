@@ -495,8 +495,10 @@ export const api = {
   deleteRepo: (id: number) => del<{ ok: boolean }>(`/api/github/repos/${id}`),
   setRepoEnabled: (id: number, enabled: boolean) =>
     put<GithubRepo>(`/api/github/repos/${id}`, { enabled }),
+  updateRepoBinding: (id: number, containerName: string, versionOverride: string) =>
+    put<GithubRepo>(`/api/github/repos/${id}`, { containerName, versionOverride }),
   reorderRepos: (ids: number[]) => post<{ ok: boolean }>('/api/github/repos/reorder', { ids }),
-  refreshGithub: () => post<{ ok: boolean }>('/api/github/refresh'),
+  refreshGithub: () => post<{ ok: boolean; refreshed: boolean }>('/api/github/refresh'),
   seenGithub: () => post<{ ok: boolean }>('/api/github/seen'),
   trending: () => request<TrendingRepo[]>('/api/github/trending'),
 

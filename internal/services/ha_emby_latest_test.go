@@ -33,13 +33,23 @@ func mockHAEnergy(t *testing.T, historyHits *atomic.Int32, historyStatus int) *h
 				w.WriteHeader(historyStatus)
 				return
 			}
-			if got := r.URL.Query().Get("filter_entity_id"); got != "sensor.power" {
-				t.Errorf("filter_entity_id = %q", got)
-			}
 			now := time.Now().UTC()
 			point := func(at time.Time, state string) string {
 				return fmt.Sprintf(`{"state":%q,"last_changed":%q}`,
 					state, at.Format(time.RFC3339))
+			}
+			if got := r.URL.Query().Get("filter_entity_id"); got == "sensor.today_energy" {
+				// Daily-reset energy sensor: yesterday peaked, reset
+				// after midnight, today at 12.34 kWh.
+				midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+				fmt.Fprintf(w, `[[%s,%s,%s,%s]]`,
+					point(midnight.Add(-2*time.Hour), "20"),
+					point(midnight.Add(30*time.Minute), "0.5"),
+					point(midnight.Add(2*time.Hour), "12.34"),
+					point(now, "12.34"))
+				return
+			} else if got != "sensor.power" {
+				t.Errorf("filter_entity_id = %q", got)
 			}
 			// Power unit is kW in states, so history values are kW too.
 			fmt.Fprintf(w, `[[%s,%s,%s]]`,
@@ -95,8 +105,8 @@ func TestFetchHAEnergy(t *testing.T) {
 
 	// Second fetch: history served from the 5-minute cache.
 	Fetch(context.Background(), TypeHA, srv.URL, Auth{Token: "hatok"}, cfg)
-	if hits.Load() != 1 {
-		t.Errorf("history hits = %d, want 1 (cached)", hits.Load())
+	if hits.Load() != 2 {
+		t.Errorf("history hits = %d, want 2 (power+energy, then cached)", hits.Load())
 	}
 }
 
@@ -131,8 +141,10 @@ func TestFetchHAEnergyHistoryFailureDegrades(t *testing.T) {
 	if energy.Error == "" || len(energy.Series24h) != 0 {
 		t.Errorf("energy = %+v, want error + empty series", energy)
 	}
-	if energy.PowerW == nil || energy.TodayKwh == nil {
-		t.Errorf("current values should survive history failure: %+v", energy)
+	// Power survives; TodayKwh is dropped — without history the raw
+	// energy state may be a lifetime cumulative total, not today.
+	if energy.PowerW == nil || energy.TodayKwh != nil {
+		t.Errorf("power survives, today dropped on history failure: %+v", energy)
 	}
 }
 

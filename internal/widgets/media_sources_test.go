@@ -157,8 +157,8 @@ func TestMediaOneSourceFailsOthersSucceed(t *testing.T) {
 		}
 	}
 	// Partial round retries sooner than the daily cache.
-	if md.CacheTTLSeconds() != 1800 {
-		t.Errorf("partial TTL = %d, want 1800", md.CacheTTLSeconds())
+	if md.CacheTTLSeconds() != 300 {
+		t.Errorf("partial TTL = %d, want 300", md.CacheTTLSeconds())
 	}
 }
 

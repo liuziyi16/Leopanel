@@ -48,3 +48,18 @@ func TestApplyBlocklistAndConflicts(t *testing.T) {
 		t.Errorf("conflicts unblocked = %v, want [8080]", c)
 	}
 }
+
+func TestConflictsProtoAndIPAware(t *testing.T) {
+	containers := []Container{
+		{Name: "a", State: "running", Ports: []PortMapping{{HostPort: 53, Proto: "tcp", HostIP: "0.0.0.0"}}},
+		{Name: "b", State: "running", Ports: []PortMapping{{HostPort: 53, Proto: "udp", HostIP: "0.0.0.0"}}},
+		{Name: "c", State: "running", Ports: []PortMapping{{HostPort: 8080, Proto: "tcp", HostIP: "127.0.0.1"}}},
+		{Name: "d", State: "running", Ports: []PortMapping{{HostPort: 8080, Proto: "tcp", HostIP: "192.168.1.2"}}},
+		{Name: "e", State: "running", Ports: []PortMapping{{HostPort: 9000, Proto: "tcp", HostIP: "0.0.0.0"}}},
+		{Name: "f", State: "running", Ports: []PortMapping{{HostPort: 9000, Proto: "tcp", HostIP: "192.168.1.2"}}},
+	}
+	got := conflicts(containers, nil)
+	if len(got) != 1 || got[0] != 9000 {
+		t.Fatalf("conflicts = %v, want [9000] only", got)
+	}
+}

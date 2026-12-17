@@ -101,7 +101,9 @@ CREATE TABLE IF NOT EXISTS github_repos (
 	last_error    TEXT NOT NULL DEFAULT '',
 	baseline_at   TEXT NOT NULL DEFAULT '',
 	checked_at    TEXT NOT NULL DEFAULT '',
-	sort          INTEGER NOT NULL DEFAULT 0
+	sort          INTEGER NOT NULL DEFAULT 0,
+	container_name   TEXT NOT NULL DEFAULT '',
+	version_override TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS manual_ports (
 	id    INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -252,6 +254,8 @@ var additiveColumns = []struct{ table, column, decl string }{
 	{"widget_instances", "enabled", "INTEGER NOT NULL DEFAULT 1"},
 	{"widget_instances", "size", "TEXT NOT NULL DEFAULT '1x1'"},
 	{"github_repos", "sort", "INTEGER NOT NULL DEFAULT 0"},
+	{"github_repos", "container_name", "TEXT NOT NULL DEFAULT ''"},
+	{"github_repos", "version_override", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // addMissingColumns applies additiveColumns for the given tables

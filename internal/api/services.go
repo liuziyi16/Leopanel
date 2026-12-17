@@ -29,7 +29,9 @@ import (
 // plus, in main: st.EnsureServiceTables() and
 // go srv.StartServicePoller(ctx) for cache warming + Emby history.
 
-var statusCache = services.NewCache[services.Result](30 * time.Second)
+// 20s < 30s poller/frontend cadence: equal TTL+period stacks
+// (cache written at fetch completion) and halves refresh rate.
+var statusCache = services.NewCache[services.Result](20 * time.Second)
 
 // serviceFlights coalesces concurrent fetches for the same cache key
 // (status poller + homepage poll + detail drawer can all ask at once).
@@ -70,6 +72,7 @@ var downloaderStatusCache = services.NewCache[services.Result](2 * time.Second)
 var downloaderDetailCache = services.NewCache[services.DownloaderDetail](2 * time.Second)
 
 func clearStatusCaches() {
+	services.ClearHAHistoryCache()
 	statusCache.Clear()
 	downloaderStatusCache.Clear()
 	downloaderDetailCache.Clear()

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -83,34 +84,36 @@ func (s *Server) handlePutMagpieConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMagpieUsage(w http.ResponseWriter, r *http.Request) {
+	usage, _ := s.magpieUsage(r.Context())
+	writeJSON(w, http.StatusOK, usage)
+}
+
+// magpieUsage is the single source for magpie usage: console tab and
+// home widget both resolve through here (same 5-min cache, same
+// upstream fetch), so their numbers can never diverge. configured
+// reports whether a magpie address is set at all.
+func (s *Server) magpieUsage(ctx context.Context) (services.MagpieUsage, bool) {
+	empty := func(msg string) services.MagpieUsage {
+		return services.MagpieUsage{
+			OK: false, Error: msg,
+			FetchedAt: time.Now().UTC().Format(time.RFC3339),
+			Usage:     map[string]json.RawMessage{},
+			Quotas:    json.RawMessage("[]"),
+		}
+	}
 	url := s.settingOr(setMagpieURL, "")
 	if url == "" {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"ok": false, "error": "未配置 magpie 地址",
-			"fetchedAt": time.Now().UTC().Format(time.RFC3339),
-			"usage":     map[string]any{}, "quotas": []any{},
-		})
-		return
+		return empty("未配置 magpie 地址"), false
 	}
 	key := ""
 	if enc, _ := s.st.Setting(setMagpieKeyEnc); enc != "" {
 		if s.box == nil {
-			writeJSON(w, http.StatusOK, map[string]any{
-				"ok": false, "error": "未设置主密钥，无法解密 magpie Gateway Key",
-				"fetchedAt": time.Now().UTC().Format(time.RFC3339),
-				"usage":     map[string]any{}, "quotas": []any{},
-			})
-			return
+			return empty("未设置主密钥，无法解密 magpie Gateway Key"), true
 		}
 		plain, err := s.box.Decrypt(enc)
 		if err != nil {
 			log.Printf("magpie: key decrypt failed: %v", err)
-			writeJSON(w, http.StatusOK, map[string]any{
-				"ok": false, "error": "magpie Gateway Key 解密失败（主密钥可能已变更），请重新填写",
-				"fetchedAt": time.Now().UTC().Format(time.RFC3339),
-				"usage":     map[string]any{}, "quotas": []any{},
-			})
-			return
+			return empty("magpie Gateway Key 解密失败（主密钥可能已变更），请重新填写"), true
 		}
 		key = plain
 	}
@@ -120,20 +123,19 @@ func (s *Server) handleMagpieUsage(w http.ResponseWriter, r *http.Request) {
 		// Negative results are cached briefly too: a down magpie
 		// must not be re-fetched (5 upstream calls) on every poll.
 		if cached, ok := magpieCache.Get(cacheKey); ok {
-			writeJSON(w, http.StatusOK, cached)
-			return
+			return cached, true
 		}
 		flight, leader := joinServiceFlight("magpie|" + cacheKey)
 		if !leader {
 			select {
 			case <-flight:
 				continue
-			case <-r.Context().Done():
-				return
+			case <-ctx.Done():
+				return empty("请求已取消"), true
 			}
 		}
-		usage := services.FetchMagpie(r.Context(), url, key)
-		if r.Context().Err() == nil {
+		usage := services.FetchMagpie(ctx, url, key)
+		if ctx.Err() == nil {
 			if usage.OK {
 				magpieCache.Set(cacheKey, usage)
 				// Persist a snapshot for the magpie-usage home widget.
@@ -145,7 +147,33 @@ func (s *Server) handleMagpieUsage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		finishServiceFlight("magpie|"+cacheKey, flight)
-		writeJSON(w, http.StatusOK, usage)
-		return
+		return usage, true
 	}
+}
+
+// magpieWidgetData adapts magpieUsage to the widget payload shape.
+// On upstream failure it falls back to the persisted snapshot marked
+// stale, instead of blanking the card.
+func (s *Server) magpieWidgetData(ctx context.Context) (any, error) {
+	usage, configured := s.magpieUsage(ctx)
+	if !configured {
+		return map[string]any{"configured": false, "fetchedAt": "",
+			"stale": false, "entries": map[string]any{},
+			"note": "用量详情见控制台用量 tab"}, nil
+	}
+	if !usage.OK {
+		if cache, err := s.st.WidgetMagpieCache(); err == nil && cache.Configured {
+			return map[string]any{"configured": true,
+				"fetchedAt": cache.FetchedAt, "stale": true,
+				"entries": cache.Entries,
+				"note":    "用量详情见控制台用量 tab"}, nil
+		}
+	}
+	return map[string]any{
+		"configured": true, "fetchedAt": usage.FetchedAt, "stale": false,
+		"entries": map[string]any{
+			"usage": map[string]any{"value": usage, "fetchedAt": usage.FetchedAt},
+		},
+		"note": "用量详情见控制台用量 tab",
+	}, nil
 }

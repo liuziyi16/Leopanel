@@ -2,6 +2,8 @@ package services
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"math"
 	"net/http"
 	"net/url"
@@ -124,11 +126,19 @@ type haHistoryResult struct {
 
 var haHistoryCache = NewCache[haHistoryResult](5 * time.Minute)
 
+// ClearHAHistoryCache drops cached HA history (config edits).
+func ClearHAHistoryCache() { haHistoryCache.Clear() }
+
+func tokenFingerprint(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:6])
+}
+
 // fetchHAHistory returns an entity's numeric history for the last
 // `days` days (step-hold semantics: each point holds until the next
 // change), values normalized by convert (power→W, energy→kWh).
 func fetchHAHistory(ctx context.Context, base, token, entityID, unit string, now time.Time, days int, convert func(float64, string) float64) haHistoryResult {
-	key := base + "|" + entityID + "|" + strconv.Itoa(days)
+	key := base + "|" + entityID + "|" + strconv.Itoa(days) + "|" + unit + "|" + tokenFingerprint(token)
 	if cached, ok := haHistoryCache.Get(key); ok {
 		return cached
 	}
@@ -274,12 +284,12 @@ func buildEnergy(ctx context.Context, base, token string, cfg Config,
 			data.TodayKwh = &kwh
 		}
 	}
-	// Per-day mode: energy entity present but no usable power reading
-	// (none configured, or configured but unavailable). Aggregate the
-	// energy history into daily kWh; today's tile then comes from the
-	// aggregation too, so a cumulative sensor doesn't show its lifetime
-	// total as "today".
-	if energyID != "" && data.PowerW == nil {
+	// Always aggregate the energy history when an energy entity is
+	// configured — even with a live power reading. The raw state may
+	// be a lifetime cumulative total; showing it as "today" (the old
+	// power-present shortcut) flips the tile between lifetime and
+	// real today as the power sensor drops in/out.
+	if energyID != "" {
 		unit := ""
 		if st, ok := states[energyID]; ok {
 			unit = st.Attributes.Unit
@@ -288,8 +298,10 @@ func buildEnergy(ctx context.Context, base, token string, cfg Config,
 		switch {
 		case hist.err != "":
 			data.Error = "每日电量" + hist.err
+			data.TodayKwh = nil // raw state may be lifetime cumulative
 		case len(hist.points) == 0:
 			data.Error = "电量实体暂无历史数据（recorder 可能未记录该实体）"
+			data.TodayKwh = nil
 		default:
 			points := hist.points
 			// Fold the live state in so today's bar/tile are current

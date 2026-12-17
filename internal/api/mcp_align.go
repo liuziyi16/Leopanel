@@ -31,6 +31,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/liuziyi16/leopanel/internal/certs"
@@ -661,11 +662,40 @@ func (s *Server) mcpAlignTools() []mcpTool {
 			},
 		},
 		{
+			Name: "update_github_repo", Description: "更新 GitHub 监控仓库的容器绑定/手动当前版本（传空字符串清除；未传不改）", Write: true,
+			Schema: objSchema(map[string]any{
+				"id":              intProp("监控记录 id（见 list_github_repos）"),
+				"containerName":   strProp("绑定的 Docker 容器名，空字符串=解绑"),
+				"versionOverride": strProp("手动当前版本（如 2.0.2），空字符串=清除、改走容器解析"),
+			}, "id"),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				var a struct {
+					ID              int64   `json:"id"`
+					ContainerName   *string `json:"containerName"`
+					VersionOverride *string `json:"versionOverride"`
+				}
+				if err := json.Unmarshal(args, &a); err != nil || a.ID <= 0 {
+					return nil, errors.New("参数无效: id 必填")
+				}
+				if a.ContainerName != nil {
+					*a.ContainerName = strings.TrimSpace(*a.ContainerName)
+				}
+				if a.VersionOverride != nil {
+					*a.VersionOverride = strings.TrimSpace(*a.VersionOverride)
+				}
+				updated, err := s.st.UpdateGithubRepoBinding(a.ID, a.ContainerName, a.VersionOverride)
+				if err != nil {
+					return nil, err
+				}
+				return s.enrichGithubRepos(ctx, []store.GithubRepo{updated})[0], nil
+			},
+		},
+		{
 			Name: "refresh_github_repos", Description: "立即刷新全部 GitHub 发布监控（拉取最新 release）", Write: true,
 			Schema: objSchema(map[string]any{}),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
-				s.github.RefreshAll(ctx)
-				return map[string]any{"ok": true}, nil
+				refreshed := s.github.RefreshAll(ctx)
+				return map[string]any{"ok": true, "refreshed": refreshed}, nil
 			},
 		},
 		{

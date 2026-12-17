@@ -1305,9 +1305,11 @@ func (s *Store) ListTodos(view string, listID int64, today string) ([]Todo, erro
 	return roots, nil
 }
 
-// TodoHomeSummaryData feeds the home widget: My Day + overdue counts and
-// up to 5 unfinished tasks (overdue first by due date, then My Day
-// tasks, important first). Overdue = due date before local today.
+// TodoHomeSummaryData feeds the home widget: today + overdue counts and
+// up to 5 unfinished tasks (overdue first by due date, then today
+// tasks, important first). "Today" matches WidgetTodoSummary exactly:
+// myDay=today OR due=today, excluding overdue — the two home surfaces
+// must never show different 今日 numbers.
 func (s *Store) TodoHomeSummaryData(today string) (TodoHomeSummary, error) {
 	all, err := s.loadAllTodos()
 	if err != nil {
@@ -1323,19 +1325,21 @@ func (s *Store) TodoHomeSummaryData(today string) (TodoHomeSummary, error) {
 		if t.DeletedAt != "" || t.DoneAt != "" {
 			continue
 		}
-		overdue := false
+		dueDay := ""
 		if t.DueAt != "" {
 			if due, err := time.Parse(time.RFC3339, t.DueAt); err == nil {
-				overdue = due.Local().Format("2006-01-02") < today
+				dueDay = due.Local().Format("2006-01-02")
 			}
 		}
+		overdue := dueDay != "" && dueDay < today
+		isToday := t.MyDayDate == today || dueDay == today
 		if overdue {
 			sum.OverdueCount++
 		}
-		if t.MyDayDate == today {
+		if isToday && !overdue {
 			sum.MyDayCount++
 		}
-		if overdue || t.MyDayDate == today {
+		if overdue || isToday {
 			cands = append(cands, cand{t, overdue})
 		}
 	}

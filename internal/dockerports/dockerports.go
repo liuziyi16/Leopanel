@@ -247,22 +247,22 @@ func networkModeFromNetworks(networks map[string]json.RawMessage) string {
 	return "bridge"
 }
 
-// conflicts returns host ports claimed by more than one distinct source.
-// Only running containers count (a stopped container's declared mapping
-// does not actually hold the port); manual entries always count. The same
-// container mapping one port for both tcp and udp is not a conflict.
-// Host-network ports count too (listen/declared), except env guesses,
-// which are too speculative to raise a conflict.
+// conflicts returns host ports claimed by more than one distinct source
+// on the same protocol with overlapping bind IPs (tcp/53 vs udp/53, or
+// 127.0.0.1:8080 vs 192.168.x:8080, do not conflict). Only running
+// containers count; manual entries always count (bind IP unknown =
+// overlaps everything). Env guesses never raise a conflict.
 func conflicts(containers []Container, manual []store.ManualPort) []int {
-	sources := map[int]map[string]bool{}
-	add := func(port int, source string) {
+	type claim struct{ source, proto, ip string }
+	claims := map[int][]claim{}
+	add := func(port int, c claim) {
 		if port <= 0 {
 			return
 		}
-		if sources[port] == nil {
-			sources[port] = map[string]bool{}
+		if c.proto == "" {
+			c.proto = "tcp"
 		}
-		sources[port][source] = true
+		claims[port] = append(claims[port], c)
 	}
 	for _, c := range containers {
 		if c.State != "running" || c.Blocked {
@@ -272,15 +272,30 @@ func conflicts(containers []Container, manual []store.ManualPort) []int {
 			if p.Source == SourceEnv {
 				continue
 			}
-			add(p.HostPort, "container:"+c.Name)
+			add(p.HostPort, claim{"container:" + c.Name, strings.ToLower(p.Proto), p.HostIP})
 		}
 	}
 	for _, m := range manual {
-		add(m.Port, fmt.Sprintf("manual:%d", m.ID))
+		add(m.Port, claim{fmt.Sprintf("manual:%d", m.ID), strings.ToLower(m.Proto), ""})
+	}
+	wildcard := func(ip string) bool {
+		return ip == "" || ip == "0.0.0.0" || ip == "::" || ip == "[::]"
 	}
 	out := []int{}
-	for port, srcs := range sources {
-		if len(srcs) > 1 {
+	for port, cs := range claims {
+		conflict := false
+		for i := 0; i < len(cs) && !conflict; i++ {
+			for j := i + 1; j < len(cs); j++ {
+				if cs[i].source == cs[j].source || cs[i].proto != cs[j].proto {
+					continue
+				}
+				if wildcard(cs[i].ip) || wildcard(cs[j].ip) || cs[i].ip == cs[j].ip {
+					conflict = true
+					break
+				}
+			}
+		}
+		if conflict {
 			out = append(out, port)
 		}
 	}

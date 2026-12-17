@@ -163,6 +163,7 @@ export interface ImportantDatesData {
 export interface MagpieUsageData {
   configured: boolean
   fetchedAt: string
+  stale?: boolean
   entries: Record<string, { value: unknown; fetchedAt: string }>
   note: string
 }

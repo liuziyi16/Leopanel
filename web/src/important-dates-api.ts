@@ -180,11 +180,13 @@ export function ruleSummary(item: ImportantDate): string {
     case 'nth_weekday': {
       if (
         !inRange(item.month, 1, 12) ||
-        !inRange(item.nth, 1, 5) ||
+        !(item.nth === -1 || inRange(item.nth, 1, 5)) ||
         !inRange(item.weekday, 0, 6)
       )
         return ''
-      return `${item.month}月第${item.nth}个${WEEKDAY_NAMES[item.weekday]}`
+      return item.nth === -1
+        ? `${item.month}月最后一个${WEEKDAY_NAMES[item.weekday]}`
+        : `${item.month}月第${item.nth}个${WEEKDAY_NAMES[item.weekday]}`
     }
     case 'chuxi':
       return '除夕'
@@ -342,7 +344,7 @@ function normalize(raw: unknown): ImportantDate | null {
     lunarDay,
     lunarLeap,
     weekday: intIn(r.weekday, 0, 6, 6),
-    nth: intIn(r.nth, 1, 5, 1),
+    nth: num(r.nth) === -1 ? -1 : intIn(r.nth, 1, 5, 1),
     jieqiName: str(r.jieqiName),
     note: str(r.note),
     tip: str(r.tip),

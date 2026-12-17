@@ -45,7 +45,7 @@ function open() {
       <template v-if="data">
         <div class="main">
           <span class="state" :class="{ bad: !data.ok }">
-            {{ data.ok ? '已更新' : '未响应' }}
+            {{ data.ok ? '可达' : '未响应' }}
           </span>
           <span class="muted small">点击打开 ↗</span>
         </div>

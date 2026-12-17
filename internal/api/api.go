@@ -48,6 +48,9 @@ type Server struct {
 	// MoviePilot history cache (5m; see moviepilot.go).
 	mpHistoryMu    sync.Mutex
 	mpHistoryCache mpHistoryCacheEntry
+	// MoviePilot active-list stale cache (serve last good on timeout).
+	mpActiveMu    sync.Mutex
+	mpActiveCache mpActiveCacheEntry
 
 	// Card health-dot probe cache (see card_health.go).
 	healthMu       sync.Mutex
@@ -65,6 +68,12 @@ type Server struct {
 	bingBaseURL     string
 	randomImageURL  string
 	nowFunc         func() time.Time
+
+	// Shared widget engine (homepage + MCP): one cache/registry, so
+	// MCP get_widget_data sees the same payload as the homepage and
+	// daily media fetch budget is not bypassed per call.
+	widgetEngineMu sync.Mutex
+	widgetEngine   *widgets.Engine
 }
 
 func New(st *store.Store, box *secret.Box, dockerSocket string) *Server {
