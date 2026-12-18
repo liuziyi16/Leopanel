@@ -272,7 +272,7 @@ function toggleBody(key: string) {
       <button type="button" class="btn" @click="showTrendingModal = true">★ 趋势榜</button>
     </form>
 
-    <div class="section-title-row">
+    <div class="section-title-row text-panel">
       <button class="section-title-btn" :aria-expanded="!monitorCollapsed" @click="toggleMonitor">
         <h2>发布监控</h2>
         <span class="chip">{{ repos.length }}</span>
@@ -381,7 +381,7 @@ function toggleBody(key: string) {
     </div>
 
     <section class="trending">
-      <div class="trending-title-row">
+      <div class="trending-title-row text-panel">
         <button class="section-title-btn" :aria-expanded="!trendingCollapsed" @click="toggleTrending">
           <h2>热门发现</h2>
           <span class="chevron" :class="{ folded: trendingCollapsed }" aria-hidden="true">▾</span>
@@ -389,7 +389,7 @@ function toggleBody(key: string) {
         <button class="btn btn-sm" @click="showTrendingModal = true">查看趋势榜</button>
       </div>
       <template v-if="!trendingCollapsed">
-      <p class="faint small trending-sub">近一周新晋热门仓库，点击卡片打开趋势榜，一键加入监控（首页也可添加「GitHub 趋势榜」小组件常驻查看）</p>
+      <p class="faint small trending-sub text-panel">近一周新晋热门仓库，点击卡片打开趋势榜，一键加入监控（首页也可添加「GitHub 趋势榜」小组件常驻查看）</p>
       <div v-if="trending.length" class="trending-grid">
         <article
           v-for="t in trending"

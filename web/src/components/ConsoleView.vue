@@ -40,6 +40,7 @@ const tabs: { value: ConsoleTab; label: string }[] = [
 
 <template>
   <div>
+    <div class="console-head text-panel">
     <h1 class="page-title">控制台</h1>
     <div class="tab-bar">
       <button
@@ -51,6 +52,7 @@ const tabs: { value: ConsoleTab; label: string }[] = [
       >
         {{ t.label }}
       </button>
+    </div>
     </div>
     <div v-if="tabError" class="tab-error glass">
       <p>该页签渲染出错：{{ tabError }}</p>
@@ -67,9 +69,13 @@ const tabs: { value: ConsoleTab; label: string }[] = [
 </template>
 
 <style scoped>
+.console-head {
+  padding: 4px 16px 0;
+  margin-bottom: 20px;
+}
 .page-title {
   font-size: 24px;
-  margin: 10px 0 16px;
+  margin: 10px 0 8px;
 }
 .tab-error {
   padding: 22px;
@@ -88,12 +94,12 @@ const tabs: { value: ConsoleTab; label: string }[] = [
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
   border-bottom: 1px solid var(--border);
-  margin-bottom: 20px;
 }
 .tab-btn {
   border: none;
   background: transparent;
-  color: var(--text-2);
+  color: color-mix(in srgb, var(--text) 72%, transparent);
+  font-weight: 550;
   font-size: 15px;
   padding: 9px 16px;
   min-height: 44px;

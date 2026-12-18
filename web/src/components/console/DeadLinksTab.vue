@@ -295,7 +295,7 @@ async function confirmDelete() {
 
 <template>
   <div>
-    <div class="toolbar">
+    <div class="toolbar text-panel">
       <div class="kind-checks">
         <label v-for="k in kindOptions" :key="k.value" class="kind-check">
           <input
@@ -312,7 +312,7 @@ async function confirmDelete() {
       </button>
     </div>
 
-    <div v-if="groups.length > 1" class="group-filter">
+    <div v-if="groups.length > 1" class="group-filter text-panel">
       <span class="faint small">检测分组：</span>
       <button
         class="chip chip-btn"

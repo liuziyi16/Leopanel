@@ -313,7 +313,7 @@ async function confirmDelete() {
 
 <template>
   <div>
-    <div class="toolbar">
+    <div class="toolbar text-panel">
       <input v-model="search" placeholder="搜索容器 / 镜像 / 端口" class="search-input" />
       <button class="btn" @click="load(true)">↻ 刷新</button>
     </div>
@@ -422,7 +422,7 @@ async function confirmDelete() {
       </template>
 
       <section v-if="data.blocked?.length" class="manual">
-        <div class="manual-head">
+        <div class="manual-head text-panel">
           <h2>已屏蔽</h2>
           <span class="faint small">这些容器不出现在端口清单，也不计入冲突；恢复后重新显示</span>
         </div>
@@ -493,7 +493,7 @@ async function confirmDelete() {
       </section>
 
       <section class="manual">
-        <div class="manual-head">
+        <div class="manual-head text-panel">
           <h2>手动登记</h2>
           <span class="faint small">非容器进程的端口，如 DSM 5000/5001</span>
           <span class="spacer" />

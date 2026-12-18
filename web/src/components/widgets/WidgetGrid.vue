@@ -433,7 +433,7 @@ function widgetName(inst: WidgetInstance): string {
   <section class="widget-section">
     <div class="section-head">
       <button
-        class="section-title-btn"
+        class="section-title-btn text-panel"
         :aria-expanded="!sectionCollapsed"
         :aria-label="sectionCollapsed ? '展开小组件' : '折叠小组件'"
         :title="sectionCollapsed ? '展开小组件' : '折叠小组件'"

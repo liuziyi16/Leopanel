@@ -402,6 +402,41 @@ textarea:disabled {
   transform: translateX(17px);
 }
 
+/* 文字衬底：壁纸模式下给裸露的标题/页签/工具栏一层磨砂玻璃，
+ * 浅色壁纸配深色主题（或反之）时文字不再被背景吃掉。
+ * 无壁纸时完全透明，不多出盒子。 */
+.text-panel {
+  padding: 8px 14px;
+  border-radius: var(--radius);
+  border: 1px solid transparent;
+}
+:root[data-wallpaper='on'] #app .text-panel {
+  padding: 8px 14px;
+  background: var(--readable-bg);
+  border-color: var(--border);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(16px) saturate(1.5);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+}
+:root[data-theme='light'] { --readable-bg: rgba(255, 255, 255, 0.62); }
+:root[data-theme='dark'] { --readable-bg: rgba(18, 18, 22, 0.55); }
+/* 壁纸上次级文字提一档对比（原 text-3 在浅色雪景上几乎消失） */
+:root[data-wallpaper='on'][data-theme='light'] {
+  --text-2: #45403a;
+  --text-3: #6b655c;
+}
+:root[data-wallpaper='on'][data-theme='dark'] {
+  --text-2: #d8d2c6;
+  --text-3: #a89f92;
+}
+:root[data-wallpaper='on'] .empty-state {
+  background: var(--readable-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  backdrop-filter: blur(16px) saturate(1.5);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+}
+
 /* 玻璃卡片 */
 .glass {
   background: var(--surface);

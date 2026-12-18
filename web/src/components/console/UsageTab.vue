@@ -432,7 +432,7 @@ function barColor(pct: number | null, knownUsed: boolean): string {
 
 <template>
   <div>
-    <div class="usage-head">
+    <div class="usage-head text-panel">
       <p class="faint small" style="margin: 0">
         <template v-if="usage?.fetchedAt">
           magpie 用量 · 更新于 {{ formatDateTime(usage.fetchedAt) }}

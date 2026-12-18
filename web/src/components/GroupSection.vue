@@ -53,7 +53,7 @@ const emit = defineEmits<{
         ⠿
       </span>
       <button
-        class="group-title"
+        class="group-title text-panel"
         :aria-expanded="!collapsed"
         :aria-label="`${group.name}（${collapsed ? '展开分组' : '折叠分组'}）`"
         :title="showTitle ? (collapsed ? '展开分组' : '折叠分组') : group.name"

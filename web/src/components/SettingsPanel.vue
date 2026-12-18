@@ -1222,7 +1222,7 @@ const themes: { value: ThemeMode; label: string }[] = [
 
 <template>
   <div class="settings">
-    <h1 class="page-title">设置</h1>
+    <h1 class="page-title text-panel">设置</h1>
     <div v-if="loading" class="empty-state"><span class="spinner" /> 加载中…</div>
 
     <template v-else-if="loaded">
@@ -2432,6 +2432,8 @@ const themes: { value: ThemeMode; label: string }[] = [
 .page-title {
   font-size: 24px;
   margin: 10px 0 20px;
+  width: fit-content;
+  padding: 4px 14px;
 }
 .panel {
   padding: 20px 22px;

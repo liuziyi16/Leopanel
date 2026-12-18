@@ -648,7 +648,7 @@ const smartItems = computed(() => [
 
     <!-- 中：主列表 -->
     <section class="todo-main">
-      <header class="main-head">
+      <header class="main-head text-panel">
         <h2>
           <span
             v-if="currentList"

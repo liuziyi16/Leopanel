@@ -371,7 +371,7 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
   <section v-if="cards.length" class="service-section" :class="{ collapsed }">
     <header class="service-head">
       <button
-        class="service-title"
+        class="service-title text-panel"
         :aria-expanded="!collapsed"
         :aria-label="`服务（${collapsed ? '展开服务' : '折叠服务'}）`"
         :title="collapsed ? '展开服务' : '折叠服务'"
