@@ -166,7 +166,9 @@ type Registry struct {
 }
 
 func NewRegistry(list ...*Widget) *Registry {
-	r := &Registry{byID: map[string]*Widget{}}
+	// order starts non-nil so an empty registry's Catalog marshals
+	// as [] ({"widgets":[]}), never null.
+	r := &Registry{byID: map[string]*Widget{}, order: []*Widget{}}
 	for _, w := range list {
 		if w.ParamsSchema == nil {
 			w.ParamsSchema = []ParamSchema{}
@@ -189,7 +191,13 @@ func (r *Registry) Get(id string) (*Widget, bool) {
 }
 
 // Catalog returns widget definitions in registration order (no Fetch).
-func (r *Registry) Catalog() []*Widget { return r.order }
+// Always non-nil: it is serialized as {"widgets":[...]} by REST + MCP.
+func (r *Registry) Catalog() []*Widget {
+	if r.order == nil {
+		return []*Widget{}
+	}
+	return r.order
+}
 
 // DefaultRegistry is the built-in widget set.
 func DefaultRegistry() *Registry {

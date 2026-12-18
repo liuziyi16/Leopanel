@@ -1,4 +1,4 @@
-import { request } from './api'
+import { asArray, request } from './api'
 
 /** MoviePilot 集成 API 契约（与后端 /api/moviepilot/* 对应）：
  * 设置页配置/测试、影视详情弹窗一键订阅、订阅小组件共用。
@@ -101,9 +101,15 @@ export const moviepilotApi = {
   test: (input: { url?: string; key?: string }) =>
     post<MoviePilotTestResult>('/api/moviepilot/test', input),
   subscriptions: () =>
-    request<{ ok: boolean; error?: string; configured: boolean; items: MoviePilotSubscription[] }>(
-      '/api/moviepilot/subscriptions',
-    ),
+    request<{
+      ok: boolean
+      error?: string
+      configured: boolean
+      items: MoviePilotSubscription[]
+    }>('/api/moviepilot/subscriptions').then((r) => ({
+      ...r,
+      items: asArray(r?.items),
+    })),
   subscribe: (input: MoviePilotSubscribeInput) =>
     post<MoviePilotSubscribeResult>('/api/moviepilot/subscribe', input),
   subscribeStatus: (input: {

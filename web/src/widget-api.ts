@@ -1,4 +1,4 @@
-import { request } from './api'
+import { asArray, request } from './api'
 import type { ImportantDate } from './important-dates-api'
 
 export type { ImportantDate }
@@ -238,17 +238,48 @@ function put<T>(path: string, body: unknown): Promise<T> {
   return request<T>(path, { method: 'PUT', body: JSON.stringify(body) })
 }
 
+/* null 数组/params 归一化（见 api.ts asArray 说明）：
+ * params 为 null 时 WidgetGrid 读 inst.params.refreshSec 会崩，
+ * 一并在摄入点补 {}。 */
+function normInstance(i: WidgetInstance): WidgetInstance {
+  return { ...i, params: i?.params ?? {} }
+}
+
+/** 小组件 data 形状随 widget 而异（信封内任意结构）：递归把已知
+ * 数组字段的 null 换成 []，其余 null（cpuPercent 等）原样保留。
+ * 这是 widget 数据唯一的摄入点，组件层不再逐处防御。 */
+const WIDGET_ARRAY_KEYS = new Set([
+  'items', 'containers', 'ports', 'sources', 'movies', 'tv', 'variety',
+  'loadAvg', 'genres', 'directors', 'cast', 'topics', 'releases',
+  'children', 'daily', 'hourly', 'stats', 'nowPlaying', 'latest',
+  'series24h', 'series7d',
+])
+function normWidgetData<T>(value: T): T {
+  if (Array.isArray(value)) {
+    for (const v of value) normWidgetData(v)
+  } else if (value && typeof value === 'object') {
+    const obj = value as Record<string, unknown>
+    for (const [k, v] of Object.entries(obj)) {
+      if (v === null && WIDGET_ARRAY_KEYS.has(k)) obj[k] = []
+      else normWidgetData(v)
+    }
+  }
+  return value
+}
+
 export const widgetApi = {
   catalog: () =>
-    request<{ widgets: CatalogWidget[] }>('/api/widgets/catalog').then((r) => r.widgets),
+    request<{ widgets: CatalogWidget[] }>('/api/widgets/catalog').then((r) =>
+      asArray(r?.widgets).map((w) => ({ ...w, paramsSchema: asArray(w?.paramsSchema) })),
+    ),
   instances: () =>
-    request<{ instances: WidgetInstance[] }>('/api/widgets/instances').then(
-      (r) => r.instances,
+    request<{ instances: WidgetInstance[] }>('/api/widgets/instances').then((r) =>
+      asArray(r?.instances).map(normInstance),
     ),
   createInstance: (input: WidgetInstanceInput) =>
-    post<WidgetInstance>('/api/widgets/instances', input),
+    post<WidgetInstance>('/api/widgets/instances', input).then(normInstance),
   updateInstance: (id: number, input: WidgetInstanceInput) =>
-    put<WidgetInstance>(`/api/widgets/instances/${id}`, input),
+    put<WidgetInstance>(`/api/widgets/instances/${id}`, input).then(normInstance),
   deleteInstance: (id: number) =>
     request<{ ok: boolean }>(`/api/widgets/instances/${id}`, { method: 'DELETE' }),
   reorderInstances: (ids: number[]) =>
@@ -256,7 +287,7 @@ export const widgetApi = {
   data: <T = Record<string, unknown>>(instanceId: number, refresh = false) =>
     request<WidgetData<T>>(
       `/api/widgets/data/${instanceId}${refresh ? '?refresh=1' : ''}`,
-    ),
+    ).then((r) => ({ ...r, data: r?.data ? normWidgetData(r.data) : r?.data })),
 
   /** 影视详情弹窗：列表元数据作兜底参数，服务端聚合平台详情 + TMDB 补全 */
   mediaDetail: (item: MediaItem, fallbackKind: MediaKind) => {
@@ -275,10 +306,22 @@ export const widgetApi = {
       genres: (item.genres ?? []).join(','),
       episodeInfo: item.episodeInfo ?? '',
     })
-    return request<MediaDetail>(`/api/media/detail?${q.toString()}`)
+    return request<MediaDetail>(`/api/media/detail?${q.toString()}`).then((r) => ({
+      ...r,
+      genres: asArray(r?.genres),
+      directors: asArray(r?.directors),
+      cast: asArray(r?.cast),
+    }))
   },
 
-  containers: () => request<ContainersResponse>('/api/containers'),
+  containers: () =>
+    request<ContainersResponse>('/api/containers').then((r) => ({
+      ...r,
+      containers: asArray(r?.containers).map((c) => ({
+        ...c,
+        ports: asArray(c?.ports),
+      })),
+    })),
   containerAction: (id: string, action: ContainerAction) =>
     post<{ ok: boolean; id: string; action: ContainerAction }>(
       `/api/containers/${encodeURIComponent(id)}/${action}`,

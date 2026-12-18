@@ -425,15 +425,17 @@ async function confirmDelete() {
         <div class="manual-head">
           <h2>已屏蔽</h2>
           <span class="faint small">这些容器不出现在端口清单，也不计入冲突；恢复后重新显示</span>
-          <span class="spacer" />
-          <button
-            v-if="selectedBlocked.size"
-            class="btn btn-sm"
-            :disabled="batchBusy"
-            @click="batchUnblock"
-          >
+        </div>
+        <!-- 已屏蔽批量恢复条：与上方批量屏蔽条同款吸顶，勾选滚动时
+             恢复/清除始终可点（原按钮在区头，列表长时滚走） -->
+        <div v-if="selectedBlocked.size" class="batch-bar glass">
+          <span>已选 {{ selectedBlocked.size }} 个已屏蔽容器</span>
+          <button class="btn btn-sm btn-primary" :disabled="batchBusy" @click="batchUnblock">
             <span v-if="batchBusy" class="spinner" />
-            批量恢复（{{ selectedBlocked.size }}）
+            批量恢复
+          </button>
+          <button class="btn btn-sm btn-ghost" @click="selectedBlocked = new Set()">
+            清除选择
           </button>
         </div>
         <div class="table-wrap glass">
@@ -692,6 +694,12 @@ tr.conflict td {
   cursor: pointer;
 }
 .batch-bar {
+  /* 吸顶：贴在顶栏正下方（--topbar-height 由 TopBar 实测发布，
+     桌面/手机/安全区自动跟随），滚动勾选时批量屏蔽/清除始终可点，
+     不用滚回顶部。z-index 低于顶栏 60、高于表格内容。 */
+  position: sticky;
+  top: calc(var(--topbar-height, 57px) + 8px);
+  z-index: 40;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -700,5 +708,19 @@ tr.conflict td {
   margin-bottom: 10px;
   border-radius: var(--radius-sm);
   font-size: 13.5px;
+  /* 吸顶时下方表格滚动穿过：实底 + 强阴影保证文字/按钮可读，
+     不被透出内容干扰（.glass 的半透底在静止时好看、吸顶时发糊） */
+  background: var(--surface-solid);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+@media (max-width: 720px) {
+  .batch-bar {
+    top: calc(var(--topbar-height, 63px) + 6px);
+    gap: 8px;
+    padding: 8px 12px;
+  }
+  .batch-bar .btn {
+    min-height: 40px;
+  }
 }
 </style>

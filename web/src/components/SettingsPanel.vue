@@ -969,13 +969,15 @@ const outboundDirty = computed(
     (outboundSnapshot() !== outboundBaseline.value || !!outboundProxyInput.value.trim()),
 )
 function applyOutbound(r: OutboundView) {
-  outboundItems.value = r.items
+  // null 数组归一化：items 为 null 时 .length/for-of 会崩（见 api.ts asArray）
+  const items = r.items ?? []
+  outboundItems.value = items
   outboundHasProxy.value = r.hasProxy
   outboundProxyDisplay.value = r.proxyDisplay || ''
   for (const k of Object.keys(outboundRoutes)) delete outboundRoutes[k]
   Object.assign(outboundRoutes, r.routes)
   for (const k of Object.keys(outboundEdits)) delete outboundEdits[k]
-  for (const item of r.items) {
+  for (const item of items) {
     if (item.editable) outboundEdits[item.editable] = item.editValue ?? ''
   }
   outboundBaseline.value = outboundSnapshot()
@@ -1007,7 +1009,7 @@ async function checkOutbound() {
         addresses: { ...outboundEdits },
       }),
     })
-    outboundStatuses.value = r.statuses
+    outboundStatuses.value = r.statuses ?? {}
     outboundCheckedSnapshot.value = outboundSnapshot()
   } catch (e) {
     toast.error(`连接检测失败：${errorText(e)}`)

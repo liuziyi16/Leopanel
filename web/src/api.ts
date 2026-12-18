@@ -368,6 +368,32 @@ function del<T>(path: string): Promise<T> {
   return request<T>(path, { method: 'DELETE' })
 }
 
+/* ---------- null 数组归一化（摄入边界防御） ----------
+ * Go nil 切片 JSON 序列化为 null（曾因 ports:null 整页白屏）。
+ * 后端已在修，但前端在每个 API 摄入点把「应为数组」的字段统一
+ * 归一化为 []，组件层 .length/.map/v-for 不再需要逐处防御。
+ * 各子 API 模块（widget/service/todo/moviepilot）共用 asArray。 */
+export function asArray<T>(v: T[] | null | undefined): T[] {
+  return Array.isArray(v) ? v : []
+}
+
+function normCert(c: Cert): Cert {
+  return { ...c, san: asArray(c?.san) }
+}
+
+function normRepo(r: GithubRepo): GithubRepo {
+  return { ...r, releases: asArray(r?.releases) }
+}
+
+function normBookmarkTree(
+  nodes: BookmarkPreview['tree'],
+): BookmarkPreview['tree'] {
+  return asArray(nodes).map((n) => ({
+    ...n,
+    children: normBookmarkTree(n?.children),
+  }))
+}
+
 export const api = {
   // auth
   authStatus: () => request<AuthStatus>('/api/auth/status'),
@@ -380,7 +406,7 @@ export const api = {
   network: () => request<NetworkInfo>('/api/network'),
 
   // groups / cards
-  listGroups: () => request<Group[]>('/api/groups'),
+  listGroups: () => request<Group[]>('/api/groups').then(asArray),
   createGroup: (input: {
     name: string
     icon: string
@@ -402,21 +428,23 @@ export const api = {
   deleteGroup: (id: number) => del<{ ok: boolean }>(`/api/groups/${id}`),
   reorderGroups: (ids: number[]) => post<{ ok: boolean }>('/api/groups/reorder', { ids }),
 
-  listCards: () => request<Card[]>('/api/cards'),
+  listCards: () => request<Card[]>('/api/cards').then(asArray),
   createCard: (input: CardInput) => post<Card>('/api/cards', input),
   updateCard: (id: number, input: CardInput) => put<Card>(`/api/cards/${id}`, input),
   deleteCard: (id: number) => del<{ ok: boolean }>(`/api/cards/${id}`),
   duplicateCard: (id: number) => post<Card>(`/api/cards/${id}/duplicate`),
   /** 最近常用统计（已排序）；记录点击 fire-and-forget，keepalive 保证
    *  「当前页打开」跳转时请求也能发出 */
-  cardUsage: () => request<CardUsage[]>('/api/cards/usage'),
+  cardUsage: () => request<CardUsage[]>('/api/cards/usage').then(asArray),
   recordCardClick: (id: number) =>
     request<CardUsage>(`/api/cards/${id}/click`, { method: 'POST', keepalive: true }),
   resetCardUsage: () => del<{ ok: boolean }>('/api/cards/usage'),
   removeCardUsage: (id: number) => del<{ ok: boolean }>(`/api/cards/${id}/usage`),
   /** 非容器卡片健康状态批量结果（后端缓存约 60s） */
   cardsHealth: () =>
-    request<{ enabled: boolean; items: CardHealth[] }>('/api/cards/health'),
+    request<{ enabled: boolean; items: CardHealth[] }>('/api/cards/health').then(
+      (r) => ({ ...r, items: asArray(r?.items) }),
+    ),
   /** 抓页面标题/描述，用于添加卡片自动填充 */
   siteMeta: (url: string) =>
     post<{ title: string; description: string; finalUrl: string; statusCode: number }>(
@@ -436,31 +464,57 @@ export const api = {
     })
   },
   /** 图库：已上传 / 已缓存的卡片图标列表 */
-  listCardIcons: () => request<{ icons: CardIcon[] }>('/api/card-icons'),
+  listCardIcons: () =>
+    request<{ icons: CardIcon[] }>('/api/card-icons').then((r) => ({
+      ...r,
+      icons: asArray(r?.icons),
+    })),
   /** Iconify 在线图标搜索（后端代理 + 缓存，离线时报错） */
   iconifySearch: (q: string) =>
     request<{ icons: IconifyIcon[]; total: number }>(
       `/api/iconify/search?q=${encodeURIComponent(q)}`,
-    ),
+    ).then((r) => ({ ...r, icons: asArray(r?.icons) })),
 
   // Docker 一键建卡向导
-  dockerWizard: () => request<DockerWizardData>('/api/docker/wizard'),
+  dockerWizard: () =>
+    request<DockerWizardData>('/api/docker/wizard').then((r) => ({
+      ...r,
+      items: asArray(r?.items).map((i) => ({ ...i, ports: asArray(i?.ports) })),
+    })),
   dockerWizardCreate: (input: DockerWizardCreateInput) =>
-    post<DockerWizardCreateResult>('/api/docker/wizard/create', input),
+    post<DockerWizardCreateResult>('/api/docker/wizard/create', input).then(
+      (r) => ({ ...r, created: asArray(r?.created), skipped: asArray(r?.skipped) }),
+    ),
   /** 同名未绑定卡片预览（卡片名与容器名完全一致） */
-  dockerAutobindPreview: () => request<AutobindPreview>('/api/docker/autobind'),
+  dockerAutobindPreview: () =>
+    request<AutobindPreview>('/api/docker/autobind').then((r) => ({
+      ...r,
+      matches: asArray(r?.matches),
+      skipped: asArray(r?.skipped),
+    })),
   dockerAutobindApply: (cardIds?: number[]) =>
-    post<{ bound: Card[]; count: number }>('/api/docker/autobind', { cardIds }),
+    post<{ bound: Card[]; count: number }>('/api/docker/autobind', { cardIds }).then(
+      (r) => ({ ...r, bound: asArray(r?.bound) }),
+    ),
 
   // 死链检测（手动检测不受全局健康开关影响）
   checkDeadLinks: (input: { cardIds?: number[]; kinds?: DeadLinkKind[] }) =>
-    post<DeadLinkCheckResponse>('/api/cards/deadlinks/check', input),
+    post<DeadLinkCheckResponse>('/api/cards/deadlinks/check', input).then(
+      (r) => ({ ...r, results: asArray(r?.results) }),
+    ),
 
   // 浏览器书签 HTML 导入（仅 session）
   previewBookmarks: (file: File) => {
     const body = new FormData()
     body.append('file', file)
-    return request<BookmarkPreview>('/api/bookmarks/preview', { method: 'POST', body })
+    return request<BookmarkPreview>('/api/bookmarks/preview', {
+      method: 'POST',
+      body,
+    }).then((r) => ({
+      ...r,
+      folders: asArray(r?.folders),
+      tree: normBookmarkTree(r?.tree),
+    }))
   },
   importBookmarks: (file: File, mode: 'compact' | 'card', dedupe: boolean) => {
     const body = new FormData()
@@ -473,37 +527,62 @@ export const api = {
   // settings / weather / alerts
   getSettings: () => request<Settings>('/api/settings'),
   putSettings: (input: SettingsInput) => put<Settings>('/api/settings', input),
-  weather: () => request<WeatherResponse>('/api/weather'),
+  weather: () =>
+    request<WeatherResponse>('/api/weather').then((r) =>
+      r && 'daily' in r
+        ? { ...r, daily: asArray(r.daily), hourly: asArray(r.hourly) }
+        : r,
+    ),
   /** 强制抓取站点 favicon 并缓存，返回可存进卡片 icon 字段的地址 */
   fetchSiteIcon: (url: string) =>
     post<{ iconUrl: string; sourceUrl: string; contentType: string; stale: boolean }>(
       '/api/site-icon/fetch',
       { url },
     ),
-  alerts: () => request<Alerts>('/api/alerts'),
+  alerts: () =>
+    request<Alerts>('/api/alerts').then((r) => ({
+      ...r,
+      certExpiring: asArray(r?.certExpiring),
+      githubNew: asArray(r?.githubNew),
+      importantDates: asArray(r?.importantDates),
+    })),
 
   // certs
-  listCerts: () => request<Cert[]>('/api/certs'),
+  listCerts: () => request<Cert[]>('/api/certs').then((r) => asArray(r).map(normCert)),
   createCert: (domain: string, label: string, port?: number) =>
-    post<Cert>('/api/certs', { domain, label, port }),
+    post<Cert>('/api/certs', { domain, label, port }).then(normCert),
   deleteCert: (id: number) => del<{ ok: boolean }>(`/api/certs/${id}`),
-  checkCert: (id: number) => post<Cert>(`/api/certs/${id}/check`),
+  checkCert: (id: number) => post<Cert>(`/api/certs/${id}/check`).then(normCert),
 
   // github
-  listRepos: () => request<GithubRepo[]>('/api/github/repos'),
-  createRepo: (fullName: string) => post<GithubRepo>('/api/github/repos', { fullName }),
+  listRepos: () =>
+    request<GithubRepo[]>('/api/github/repos').then((r) => asArray(r).map(normRepo)),
+  createRepo: (fullName: string) =>
+    post<GithubRepo>('/api/github/repos', { fullName }).then(normRepo),
   deleteRepo: (id: number) => del<{ ok: boolean }>(`/api/github/repos/${id}`),
   setRepoEnabled: (id: number, enabled: boolean) =>
-    put<GithubRepo>(`/api/github/repos/${id}`, { enabled }),
+    put<GithubRepo>(`/api/github/repos/${id}`, { enabled }).then(normRepo),
   updateRepoBinding: (id: number, containerName: string, versionOverride: string) =>
-    put<GithubRepo>(`/api/github/repos/${id}`, { containerName, versionOverride }),
+    put<GithubRepo>(`/api/github/repos/${id}`, { containerName, versionOverride }).then(
+      normRepo,
+    ),
   reorderRepos: (ids: number[]) => post<{ ok: boolean }>('/api/github/repos/reorder', { ids }),
   refreshGithub: () => post<{ ok: boolean; refreshed: boolean }>('/api/github/refresh'),
   seenGithub: () => post<{ ok: boolean }>('/api/github/seen'),
-  trending: () => request<TrendingRepo[]>('/api/github/trending'),
+  trending: () => request<TrendingRepo[]>('/api/github/trending').then(asArray),
 
   // ports
-  ports: () => request<PortsData>('/api/ports'),
+  ports: () =>
+    request<PortsData>('/api/ports').then((r) => ({
+      ...r,
+      containers: asArray(r?.containers).map((c) => ({
+        ...c,
+        ports: asArray(c?.ports),
+      })),
+      blocked: asArray(r?.blocked),
+      manual: asArray(r?.manual),
+      conflicts: asArray(r?.conflicts),
+    })),
   createManualPort: (input: ManualPortInput) => post<ManualPort>('/api/ports/manual', input),
   updateManualPort: (id: number, input: ManualPortInput) =>
     put<ManualPort>(`/api/ports/manual/${id}`, input),
@@ -513,11 +592,13 @@ export const api = {
   unblockPortContainer: (name: string) =>
     del<{ ok: boolean; unblocked: string }>(`/api/ports/block/${encodeURIComponent(name)}`),
   blockPortContainers: (names: string[]) =>
-    post<{ ok: boolean; blocked: string[]; count: number }>('/api/ports/block/batch', { names }),
+    post<{ ok: boolean; blocked: string[]; count: number }>('/api/ports/block/batch', {
+      names,
+    }).then((r) => ({ ...r, blocked: asArray(r?.blocked) })),
   unblockPortContainers: (names: string[]) =>
     post<{ ok: boolean; unblocked: string[]; count: number }>('/api/ports/unblock/batch', {
       names,
-    }),
+    }).then((r) => ({ ...r, unblocked: asArray(r?.unblocked) })),
 
   // 数据备份（仅 session；导出不含密钥/Token/密码）
   exportBackup: async (): Promise<{ blob: Blob; filename: string }> => {
@@ -536,7 +617,7 @@ export const api = {
     ),
 
   // API tokens（仅 session 可管理；明文只在创建时返回一次）
-  listTokens: () => request<ApiToken[]>('/api/tokens'),
+  listTokens: () => request<ApiToken[]>('/api/tokens').then(asArray),
   createToken: (name: string, scope: TokenScope, expiresIn: number) =>
     post<CreatedToken>('/api/tokens', { name, scope, expiresIn }),
   deleteToken: (id: number) => del<{ ok: boolean }>(`/api/tokens/${id}`),

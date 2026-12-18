@@ -83,7 +83,7 @@ func FetchMagpie(ctx context.Context, baseURL, gatewayKey string) MagpieUsage {
 		if res.period == "" {
 			out.Quotas = normalizeQuotas(res.raw)
 		} else {
-			out.Usage[res.period] = res.raw
+			out.Usage[res.period] = normalizeUsagePeriod(res.raw)
 		}
 	}
 	out.OK = len(out.Usage) > 0 || string(out.Quotas) != "[]"
@@ -98,6 +98,9 @@ func FetchMagpie(ctx context.Context, baseURL, gatewayKey string) MagpieUsage {
 
 // normalizeQuotas passes a JSON array through untouched; an object with
 // a "cards" array is unwrapped, anything else is wrapped in an array.
+// The result is always a JSON array, never null: the frontend reads
+// quotas.length, and {"cards":null} used to pass the raw "null"
+// through verbatim (len > 0), white-screening like the ports bug.
 func normalizeQuotas(raw json.RawMessage) json.RawMessage {
 	trimmed := strings.TrimSpace(string(raw))
 	if strings.HasPrefix(trimmed, "[") {
@@ -107,10 +110,27 @@ func normalizeQuotas(raw json.RawMessage) json.RawMessage {
 		Cards json.RawMessage `json:"cards"`
 	}
 	if err := json.Unmarshal(raw, &obj); err == nil && len(obj.Cards) > 0 {
-		return obj.Cards
+		// Only a real array unwraps; cards:null / cards:{...} /
+		// cards:"x" are not the array the contract promises.
+		if strings.HasPrefix(strings.TrimSpace(string(obj.Cards)), "[") {
+			return obj.Cards
+		}
+		return json.RawMessage("[]")
 	}
 	if trimmed == "" || trimmed == "null" {
 		return json.RawMessage("[]")
 	}
 	return json.RawMessage("[" + trimmed + "]")
+}
+
+// normalizeUsagePeriod keeps a period summary an object: an upstream
+// 200 with body "null" would otherwise surface as
+// "usage":{"today":null} and break frontend field reads. Other
+// payloads pass through untouched (raw passthrough by design).
+func normalizeUsagePeriod(raw json.RawMessage) json.RawMessage {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return json.RawMessage("{}")
+	}
+	return raw
 }

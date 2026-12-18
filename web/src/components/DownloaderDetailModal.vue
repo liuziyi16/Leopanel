@@ -391,6 +391,9 @@ function stateCls(state: TorrentState): string {
         </div>
 
         <h4 class="section-h">任务管理</h4>
+        <!-- 搜索/筛选吸顶：种子列表长（手机端整弹窗滚动）时不用
+             滚回任务区顶部；top 略小于弹窗吸顶头高，工具栏滑入
+             头下方被遮住一截，不留透出内容的缝 -->
         <div class="task-toolbar">
           <label class="search-field">
             <span class="faint small">搜索种子</span>
@@ -755,6 +758,15 @@ function stateCls(state: TorrentState): string {
   align-items: flex-end;
   flex-wrap: wrap;
   margin-bottom: 12px;
+  position: sticky;
+  top: 54px;
+  z-index: 5;
+  /* 负边距吃掉弹窗 padding，实底铺满卡宽 */
+  margin-left: -24px;
+  margin-right: -24px;
+  padding: 8px 24px;
+  background: var(--surface-solid);
+  box-shadow: 0 10px 18px -14px rgba(0, 0, 0, 0.35);
 }
 .search-field {
   flex: 1;
@@ -971,6 +983,10 @@ function stateCls(state: TorrentState): string {
   }
   .task-toolbar {
     gap: 10px;
+    top: 52px;
+    margin-left: -16px;
+    margin-right: -16px;
+    padding: 8px 16px;
   }
   .search-field {
     flex: 1 1 100%;

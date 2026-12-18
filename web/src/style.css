@@ -412,6 +412,27 @@ textarea:disabled {
   -webkit-backdrop-filter: blur(14px) saturate(1.4);
 }
 
+/* 页面级吸顶操作条（长列表的批量/筛选/添加操作不用滚回顶部）：
+ * 贴在顶栏正下方，--topbar-height 由 TopBar 实测发布（桌面/手机/
+ * 安全区自动跟随）；z-index 低于顶栏 60、高于列表内容。
+ * 实底 + 强阴影：吸顶时下方内容滚动穿过，半透 .glass 会发糊。
+ * 组件只补自己的 flex/间距，吸顶几何统一走这里（PortsTab
+ * batch-bar 是先行实现，同几何，保留原样未迁移）。 */
+.sticky-bar {
+  position: sticky;
+  top: calc(var(--topbar-height, 57px) + 8px);
+  z-index: 40;
+  background: var(--surface-solid);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+@media (max-width: 720px) {
+  .sticky-bar {
+    top: calc(var(--topbar-height, 63px) + 6px);
+  }
+}
+
 .muted {
   color: var(--text-2);
 }
@@ -521,7 +542,16 @@ table.data tbody tr:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 16px;
+  /* 吸顶：长弹窗（卡片编辑/下载器详情等）滚动时标题与关闭钮常驻，
+   * 不用滚回顶部关。负边距吃掉 .modal-card 的 padding，让实底
+   * 铺满卡宽、内容从其下滚过不透出；top:0 即贴卡片上沿。 */
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  margin: -22px -24px 16px;
+  padding: 22px 24px 12px;
+  background: var(--surface-solid);
+  box-shadow: 0 10px 18px -14px rgba(0, 0, 0, 0.35);
 }
 .modal-head h3 {
   margin: 0;
@@ -532,7 +562,17 @@ table.data tbody tr:hover {
   display: flex;
   justify-content: flex-end;
   gap: 10px;
-  margin-top: 20px;
+  /* 吸底：长弹窗滚动到中段时保存/取消/导入等主操作常驻底部，
+   * 不用滚到最底（卡片编辑、Docker 向导、书签导入、重要日期）。
+   * 负边距吃掉 .modal-card 的 padding 实底铺满卡宽，bottom:0
+   * 贴卡片下沿，按钮与下沿的距离 = 原 padding-bottom。 */
+  position: sticky;
+  bottom: 0;
+  z-index: 6;
+  margin: 20px -24px -22px;
+  padding: 12px 24px 22px;
+  background: var(--surface-solid);
+  box-shadow: 0 -10px 18px -14px rgba(0, 0, 0, 0.35);
 }
 .form-row {
   display: grid;
@@ -600,6 +640,15 @@ table.data tbody tr:hover {
   .modal-card {
     padding: 18px 16px;
     max-height: calc(100dvh - 24px);
+  }
+  /* 吸顶头/吸底脚的负边距跟随手机端 padding（18/16） */
+  .modal-head {
+    margin: -18px -16px 14px;
+    padding: 18px 16px 10px;
+  }
+  .modal-foot {
+    margin: 18px -16px -18px;
+    padding: 10px 16px 18px;
   }
   /* 弹窗关闭等图标按钮触控目标 >=40px（视觉字形不变） */
   .icon-btn {

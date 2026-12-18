@@ -1,6 +1,6 @@
 // 待办模块类型 + API 封装（与 internal/api/todos.go 契约对应）。
 // 复用 api.ts 的 request，401 统一跳登录页。
-import { request } from './api'
+import { asArray, request } from './api'
 
 export interface TodoList {
   id: number
@@ -92,8 +92,17 @@ function del<T>(path: string): Promise<T> {
   return request<T>(path, { method: 'DELETE' })
 }
 
+/* null 数组归一化（见 api.ts asArray 说明）：children 递归补 []，
+ * TodoView 的 t.children.length/filter 不再崩。 */
+function normTodo(t: Todo): Todo {
+  return { ...t, children: asArray(t?.children).map(normTodo) }
+}
+
 export const todoApi = {
-  lists: () => request<{ lists: TodoList[]; smart: SmartCounts }>('/api/todos/lists'),
+  lists: () =>
+    request<{ lists: TodoList[]; smart: SmartCounts }>('/api/todos/lists').then(
+      (r) => ({ ...r, lists: asArray(r?.lists) }),
+    ),
   createList: (name: string, color: string) =>
     post<TodoList>('/api/todos/lists', { name, color }),
   updateList: (id: number, name: string, color: string) =>
@@ -101,16 +110,26 @@ export const todoApi = {
   deleteList: (id: number) => del<{ ok: boolean }>(`/api/todos/lists/${id}`),
 
   list: (view: TodoView) =>
-    request<{ todos: Todo[] }>(`/api/todos?view=${encodeURIComponent(view)}`),
-  create: (input: TodoCreateInput) => post<Todo>('/api/todos', input),
-  update: (id: number, input: TodoUpdateInput) => put<Todo>(`/api/todos/${id}`, input),
+    request<{ todos: Todo[] }>(`/api/todos?view=${encodeURIComponent(view)}`).then(
+      (r) => ({ ...r, todos: asArray(r?.todos).map(normTodo) }),
+    ),
+  create: (input: TodoCreateInput) => post<Todo>('/api/todos', input).then(normTodo),
+  update: (id: number, input: TodoUpdateInput) =>
+    put<Todo>(`/api/todos/${id}`, input).then(normTodo),
   toggle: (id: number) =>
-    post<{ todo: Todo; next: Todo | null }>(`/api/todos/${id}/toggle`),
+    post<{ todo: Todo; next: Todo | null }>(`/api/todos/${id}/toggle`).then((r) => ({
+      todo: r?.todo ? normTodo(r.todo) : r?.todo,
+      next: r?.next ? normTodo(r.next) : (r?.next ?? null),
+    })),
   remove: (id: number) => del<{ ok: boolean }>(`/api/todos/${id}`),
-  restore: (id: number) => post<Todo>(`/api/todos/${id}/restore`),
+  restore: (id: number) => post<Todo>(`/api/todos/${id}/restore`).then(normTodo),
   purge: (id: number) => del<{ ok: boolean }>(`/api/todos/${id}/purge`),
   reorder: (ids: number[]) => post<{ ok: boolean }>('/api/todos/reorder', { ids }),
-  summary: () => request<TodoSummary>('/api/todos/summary'),
+  summary: () =>
+    request<TodoSummary>('/api/todos/summary').then((r) => ({
+      ...r,
+      items: asArray(r?.items),
+    })),
 }
 
 /* ---------- 日期小工具（本地时区口径） ---------- */

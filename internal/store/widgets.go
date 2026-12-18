@@ -355,6 +355,9 @@ func (s *Store) WidgetMagpieCache() (MagpieCacheData, error) {
 		if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
 			parsed = raw
 		}
+		if key == "usage" {
+			parsed = normalizeMagpieSnapshot(parsed)
+		}
 		out.Entries[key] = MagpieCacheEntry{Value: parsed, FetchedAt: fetchedAt}
 		if fetchedAt > out.FetchedAt {
 			out.FetchedAt = fetchedAt
@@ -371,4 +374,33 @@ func (s *Store) WidgetMagpieCache() (MagpieCacheData, error) {
 		}
 	}
 	return out, nil
+}
+
+// normalizeMagpieSnapshot repairs a persisted magpie usage snapshot
+// written before the fetch path guaranteed non-null quotas/usage:
+// a stale fallback must not keep serving "quotas":null (frontend
+// .length crash) just because magpie is down and nothing overwrites
+// the row. quotas becomes [] and null usage periods become {}.
+func normalizeMagpieSnapshot(parsed any) any {
+	obj, ok := parsed.(map[string]any)
+	if !ok {
+		if parsed == nil {
+			return map[string]any{"usage": map[string]any{}, "quotas": []any{}}
+		}
+		return parsed
+	}
+	if _, isArray := obj["quotas"].([]any); !isArray {
+		obj["quotas"] = []any{}
+	}
+	usage, ok := obj["usage"].(map[string]any)
+	if !ok {
+		obj["usage"] = map[string]any{}
+		return obj
+	}
+	for period, value := range usage {
+		if value == nil {
+			usage[period] = map[string]any{}
+		}
+	}
+	return obj
 }

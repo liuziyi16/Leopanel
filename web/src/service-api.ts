@@ -1,6 +1,6 @@
 // 服务集成（HA / qBittorrent / Transmission / Emby）+ magpie 用量 + Emby 播放记录
 // + GitHub 趋势榜的类型与 API。与后端契约对应；请求复用 api.ts（401 统一）。
-import { request } from './api'
+import { asArray, request } from './api'
 
 export type ServiceType = 'ha' | 'qb' | 'transmission' | 'emby'
 
@@ -317,45 +317,97 @@ function del<T>(path: string): Promise<T> {
   return request<T>(path, { method: 'DELETE' })
 }
 
+/* null 数组归一化（见 api.ts asArray 说明） */
+function normIntegration(i: ServiceIntegration): ServiceIntegration {
+  return i?.config
+    ? { ...i, config: { ...i.config, entities: asArray(i.config.entities) } }
+    : i
+}
+
 export const serviceApi = {
   listServices: async (): Promise<ServiceIntegration[]> => {
     const res = await request<{ integrations: ServiceIntegration[] | null }>('/api/services')
-    return res.integrations ?? []
+    return asArray(res?.integrations).map(normIntegration)
   },
-  createService: (input: ServiceInput) => post<ServiceIntegration>('/api/services', input),
+  createService: (input: ServiceInput) =>
+    post<ServiceIntegration>('/api/services', input).then(normIntegration),
   updateService: (id: number, input: ServiceInput) =>
-    put<ServiceIntegration>(`/api/services/${id}`, input),
+    put<ServiceIntegration>(`/api/services/${id}`, input).then(normIntegration),
   deleteService: (id: number) => del<{ ok: boolean }>(`/api/services/${id}`),
   reorderServices: (ids: number[]) => post<{ ok: boolean }>('/api/services/reorder', { ids }),
   testService: (input: ServiceTestInput) => post<ServiceTestResult>('/api/services/test', input),
 
   serviceStatus: async (): Promise<ServiceStatusCard[]> => {
     const res = await request<{ cards: ServiceStatusCard[] | null }>('/api/services/status')
-    return res.cards ?? []
+    return asArray(res?.cards).map((c) => {
+      const extra = c?.extra as
+        | (NonNullable<ServiceStatusCard['extra']> & {
+            energy?: { series24h?: unknown; series7d?: unknown; daily?: unknown } | null
+            latest?: unknown
+          })
+        | null
+        | undefined
+      return {
+        ...c,
+        stats: asArray(c?.stats),
+        extra: extra
+          ? {
+              ...extra,
+              nowPlaying: asArray(extra.nowPlaying),
+              latest: asArray(extra.latest as unknown[]),
+              energy: extra.energy
+                ? {
+                    ...extra.energy,
+                    series24h: asArray(extra.energy.series24h as unknown[]),
+                    series7d: asArray(extra.energy.series7d as unknown[]),
+                    daily: asArray(extra.energy.daily as unknown[]),
+                  }
+                : extra.energy,
+            }
+          : c?.extra,
+      } as ServiceStatusCard
+    })
   },
 
   /** 下载器详情（qb / transmission）；离线时 online=false + error，仍 200 返回 */
   downloaderDetail: (id: number) =>
-    request<DownloaderDetail>(`/api/services/${id}/downloader`),
+    request<DownloaderDetail>(`/api/services/${id}/downloader`).then((r) => ({
+      ...r,
+      torrents: asArray(r?.torrents),
+    })),
 
   /** GitHub 趋势榜：period week|month，language 空 = 全部语言，refresh 强制回源 */
   githubTrending: (period: TrendingPeriod, language = '', refresh = false) => {
     const qs = new URLSearchParams({ period })
     if (language) qs.set('language', language)
     if (refresh) qs.set('refresh', '1')
-    return request<TrendingResponse>(`/api/github/trending?${qs.toString()}`)
+    return request<TrendingResponse>(`/api/github/trending?${qs.toString()}`).then(
+      (r) => ({
+        ...r,
+        items: asArray(r?.items).map((i) => ({ ...i, topics: asArray(i?.topics) })),
+      }),
+    )
   },
 
   /** 仓库详情（简介/Star/Topics/最新正式版/是否已监控） */
   githubRepoDetail: (fullName: string) =>
-    request<GithubRepoDetail>(`/api/github/repo?fullName=${encodeURIComponent(fullName)}`),
+    request<GithubRepoDetail>(
+      `/api/github/repo?fullName=${encodeURIComponent(fullName)}`,
+    ).then((r) => ({ ...r, topics: asArray(r?.topics) })),
 
   embyHistory: (days = 30) =>
-    request<EmbyHistory>(`/api/services/emby/history?days=${days}`),
+    request<EmbyHistory>(`/api/services/emby/history?days=${days}`).then((r) => ({
+      ...r,
+      items: asArray(r?.items),
+    })),
 
   getMagpieConfig: () => request<MagpieConfig>('/api/magpie/config'),
   /** key 留空 = 沿用已存值 */
   putMagpieConfig: (url: string, key: string) =>
     put<MagpieConfig>('/api/magpie/config', { url, key }),
-  magpieUsage: () => request<MagpieUsage>('/api/magpie/usage'),
+  magpieUsage: () =>
+    request<MagpieUsage>('/api/magpie/usage').then((r) => ({
+      ...r,
+      quotas: asArray(r?.quotas),
+    })),
 }

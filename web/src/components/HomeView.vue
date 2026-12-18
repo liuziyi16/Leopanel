@@ -1008,8 +1008,23 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
       @reset="frequentResetOpen = true"
     />
 
+    <!-- 编辑操作条吸顶：卡片列表很长时新建分组/卡片、Docker 建卡、
+         导入书签不用滚到页面底部（底部按钮行保留，见 add-group-row） -->
+    <div v-if="editMode" class="edit-bar sticky-bar">
+      <span class="edit-bar-label">编辑模式</span>
+      <button class="btn btn-sm" @click="openGroupEditor(null)">＋ 新建分组</button>
+      <button
+        v-if="groups.length"
+        class="btn btn-sm"
+        @click="openCardEditor(null, groups[0].id)"
+      >
+        ＋ 新建卡片
+      </button>
+      <button class="btn btn-sm" @click="dockerWizardOpen = true">🐳 Docker 一键建卡</button>
+      <button class="btn btn-sm" @click="bookmarkImportOpen = true">🔖 导入浏览器书签</button>
+    </div>
     <p v-if="editMode" class="edit-hint faint small">
-      编辑模式：拖拽卡片排序（可跨组），拖分组标题旁的 ⠿ 排分组；触屏可用卡片/分组上的 ↑↓ 按钮排序；点击卡片编辑；分组标题旁 ☰/▦ 切换紧凑书签/普通卡片，页面底部可 Docker 一键建卡 / 导入浏览器书签。
+      编辑模式：拖拽卡片排序（可跨组），拖分组标题旁的 ⠿ 排分组；触屏可用卡片/分组上的 ↑↓ 按钮排序；点击卡片编辑；分组标题旁 ☰/▦ 切换紧凑书签/普通卡片，上方操作条与页面底部均可 Docker 一键建卡 / 导入浏览器书签。
     </p>
 
     <div
@@ -1372,6 +1387,29 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
   flex: 1;
   min-width: 220px;
 }
+.edit-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-top: 12px;
+  /* 手机端一排横滚，不换行挤占纵向空间（按钮触控高见下方媒体查询） */
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.edit-bar::-webkit-scrollbar {
+  display: none;
+}
+.edit-bar .btn {
+  flex: none;
+}
+.edit-bar-label {
+  flex: none;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--accent);
+}
 .edit-hint {
   margin: 10px 2px 0;
 }
@@ -1459,6 +1497,14 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
   .add-group-row .btn {
     flex: 1 1 140px;
     min-height: 46px;
+  }
+  .edit-bar {
+    padding: 7px 10px;
+    gap: 6px;
+  }
+  .edit-bar .btn {
+    min-height: 40px;
+    padding: 6px 10px;
   }
 }
 </style>

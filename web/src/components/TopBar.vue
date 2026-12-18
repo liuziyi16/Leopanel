@@ -82,6 +82,27 @@ function onDocumentPointerDown(e: PointerEvent) {
 onMounted(() => document.addEventListener('pointerdown', onDocumentPointerDown))
 onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPointerDown))
 
+/* 把顶栏实际高度发布为 --topbar-height：页面内吸顶工具条
+   （如端口清单批量操作栏）据此贴在顶栏正下方，桌面/手机
+   两行/安全区高度变化都自动跟随，不写死像素。 */
+const topbarEl = ref<HTMLElement | null>(null)
+let topbarObserver: ResizeObserver | null = null
+onMounted(() => {
+  if (!topbarEl.value || typeof ResizeObserver === 'undefined') return
+  const publish = () => {
+    if (topbarEl.value) {
+      document.documentElement.style.setProperty(
+        '--topbar-height',
+        `${topbarEl.value.offsetHeight}px`,
+      )
+    }
+  }
+  publish()
+  topbarObserver = new ResizeObserver(publish)
+  topbarObserver.observe(topbarEl.value)
+})
+onBeforeUnmount(() => topbarObserver?.disconnect())
+
 /** 高亮片段：按查询词切分，模板里 <mark> 渲染（不用 v-html） */
 function highlightParts(text: string): { text: string; hit: boolean }[] {
   const q = search.value.trim()
@@ -128,7 +149,7 @@ function onSearchKeydown(e: KeyboardEvent) {
 </script>
 
 <template>
-  <header class="topbar">
+  <header ref="topbarEl" class="topbar">
     <div class="topbar-inner">
       <button
         class="brand tip tip-left"

@@ -368,7 +368,10 @@ async function confirmDelete() {
     </div>
 
     <template v-else>
-      <div class="summary-row">
+      <!-- 汇总/筛选吸顶：结果表很长时切换全部/仅死链、重新检测
+           不用滚回顶部（上方类型/分组选择是检测前设置，不吸顶，
+           避免两层吸顶条叠压） -->
+      <div class="summary-row sticky-bar">
         <span class="chip">共 {{ summary.total }} 个地址</span>
         <span class="chip green">正常 {{ summary.ok }}</span>
         <span v-if="summary.down" class="chip red">无法访问 {{ summary.down }}</span>
@@ -379,6 +382,14 @@ async function confirmDelete() {
             仅死链
           </button>
         </div>
+        <button
+          class="btn btn-sm btn-primary"
+          :disabled="checking || loadingCards"
+          @click="checkAll"
+        >
+          <span v-if="checking" class="spinner" />
+          重新检测
+        </button>
       </div>
 
       <div v-if="!checking && !groupResults.length" class="empty-state">
@@ -535,6 +546,7 @@ async function confirmDelete() {
   gap: 8px;
   flex-wrap: wrap;
   margin-bottom: 14px;
+  padding: 8px 12px;
 }
 .filter-seg {
   margin-left: auto;
@@ -626,6 +638,19 @@ async function confirmDelete() {
   }
   .filter-seg {
     margin-left: 0;
+  }
+  /* 吸顶汇总条手机端：chips 与筛选/重新检测两行内排完，
+     按钮触控高 >=40px */
+  .summary-row {
+    padding: 7px 10px;
+    gap: 6px;
+  }
+  .summary-row .btn {
+    min-height: 40px;
+    margin-left: auto;
+  }
+  .filter-seg button {
+    min-height: 40px;
   }
 }
 </style>

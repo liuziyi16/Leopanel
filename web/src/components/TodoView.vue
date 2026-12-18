@@ -661,7 +661,8 @@ const smartItems = computed(() => [
         <p v-if="viewSubtitle" class="muted small">{{ viewSubtitle }}</p>
       </header>
 
-      <div v-if="!isTrash && !isDoneView" class="quick-add glass">
+      <!-- 快速添加吸顶：任务列表很长时添加不用滚回顶部 -->
+      <div v-if="!isTrash && !isDoneView" class="quick-add sticky-bar">
         <span class="quick-plus" aria-hidden="true">＋</span>
         <input
           v-model="quickAdd"
@@ -1005,7 +1006,9 @@ const smartItems = computed(() => [
 .todo-nav {
   padding: 12px 10px;
   position: sticky;
-  top: 76px;
+  /* 与吸顶条同一口径：顶栏实测高 + 间距（原写死 76px，顶栏
+     高度变化/安全区时会错位） */
+  top: calc(var(--topbar-height, 57px) + 16px);
 }
 .nav-item {
   display: flex;
@@ -1158,6 +1161,8 @@ const smartItems = computed(() => [
   gap: 8px;
   padding: 6px 14px;
   margin: 16px 0 14px;
+  /* 吸顶几何/实底走全局 .sticky-bar；这里只留布局。
+     输入框在手机端字号须 >=16px 防 iOS 聚焦缩放，见下方媒体查询。 */
 }
 .quick-add input {
   border: none;
@@ -1165,6 +1170,15 @@ const smartItems = computed(() => [
   box-shadow: none;
   padding: 8px 2px;
   font-size: 15px;
+}
+@media (max-width: 720px) {
+  .quick-add {
+    padding: 4px 12px;
+  }
+  .quick-add input {
+    font-size: 16px;
+    min-height: 40px;
+  }
 }
 .quick-plus {
   color: var(--accent);
@@ -1335,8 +1349,8 @@ const smartItems = computed(() => [
 .todo-detail {
   padding: 16px 18px;
   position: sticky;
-  top: 76px;
-  max-height: calc(100vh - 96px);
+  top: calc(var(--topbar-height, 57px) + 16px);
+  max-height: calc(100vh - var(--topbar-height, 57px) - 32px);
   overflow-y: auto;
 }
 .detail-head {

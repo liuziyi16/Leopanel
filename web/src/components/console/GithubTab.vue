@@ -258,7 +258,8 @@ function toggleBody(key: string) {
 
 <template>
   <div>
-    <form class="add-bar glass" @submit.prevent="addRepo(newRepo)">
+    <!-- 添加/全部刷新/趋势榜吸顶：仓库列表很长时不用滚回顶部 -->
+    <form class="add-bar sticky-bar" @submit.prevent="addRepo(newRepo)">
       <input v-model="newRepo" placeholder="添加仓库，格式 owner/repo，如 vuejs/core" class="grow mono" />
       <button type="submit" class="btn btn-primary" :disabled="adding">
         <span v-if="adding" class="spinner" />
@@ -666,6 +667,25 @@ function toggleBody(key: string) {
   overflow: hidden;
 }
 @media (max-width: 760px) {
+  /* 吸顶条手机端紧凑化：输入框整行 + 三按钮等分一行，
+     总高约 96px，避免吸顶占太多纵向空间；触控高仍 >=40px */
+  .add-bar {
+    padding: 8px;
+    gap: 6px;
+    margin-bottom: 14px;
+  }
+  .add-bar .grow {
+    flex: 1 1 100%;
+    min-width: 0;
+    min-height: 40px;
+    font-size: 16px; /* 防 iOS 聚焦缩放 */
+  }
+  .add-bar .btn {
+    flex: 1;
+    min-height: 40px;
+    padding: 6px 4px;
+    font-size: 13px;
+  }
   .repo-head .icon-btn {
     min-width: 40px;
     min-height: 40px;
