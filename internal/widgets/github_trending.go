@@ -12,7 +12,7 @@ func githubTrendingWidget() *Widget {
 	return &Widget{
 		ID:          "github-trending",
 		Name:        "GitHub 趋势榜",
-		Description: "近一周/一月新晋热门仓库（按 Star 排序），点击打开仓库。可在控制台 GitHub 页加入发布监控。",
+		Description: "近一周/一月新晋热门仓库（按 Star 排序），点击打开详情弹窗，可进入项目首页或加入发布监控。",
 		// 60s, not 1800: githubmon already caches 30min upstream; an
 		// equal widget-engine TTL stacks and the widget can lag the
 		// console trending list (incl. its manual refresh) by 30min.

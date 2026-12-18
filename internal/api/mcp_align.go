@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/liuziyi16/leopanel/internal/certs"
+	"github.com/liuziyi16/leopanel/internal/githubmon"
 	"github.com/liuziyi16/leopanel/internal/store"
 	"github.com/liuziyi16/leopanel/internal/widgets"
 )
@@ -723,6 +724,32 @@ func (s *Server) mcpAlignTools() []mcpTool {
 				}
 				_ = json.Unmarshal(args, &a)
 				return s.github.TrendingQuery(ctx, a.Period, a.Language, a.Refresh), nil
+			},
+		},
+		{
+			Name: "get_github_repo_detail", Description: "GitHub 仓库详情（简介/Star/Fork/语言/Topics/最近更新/最新正式版与发布说明摘要，含是否已在发布监控 monitored；30 分钟缓存）",
+			Schema: objSchema(map[string]any{
+				"fullName": strProp("仓库全名 owner/repo"),
+			}, "fullName"),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				var a struct {
+					FullName string `json:"fullName"`
+				}
+				_ = json.Unmarshal(args, &a)
+				fullName := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(a.FullName), "https://github.com/"), "/")
+				if !githubmon.ValidFullName(fullName) {
+					return nil, errors.New("仓库格式应为 owner/repo")
+				}
+				detail := s.github.RepoDetail(ctx, fullName)
+				if repos, err := s.st.ListGithubRepos(); err == nil {
+					for _, repo := range repos {
+						if strings.EqualFold(repo.FullName, fullName) {
+							detail.Monitored = true
+							break
+						}
+					}
+				}
+				return detail, nil
 			},
 		},
 

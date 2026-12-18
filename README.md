@@ -29,7 +29,7 @@
 - **magpie 用量**：控制台「用量查询」tab 对接 yetone/magpie 官方用量 API（今日/7 日/30 日/全部汇总 + 配额卡），每窗总计 token 用中文计量（万/百万/千万/亿）显示并附输入/输出明细；Gateway Key 加密存库、后端 5 分钟缓存；首页小组件同样显示各窗总计
 - **容器启停**：默认关闭，首页小组件编辑模式里开启（明示风险）；需挂 docker.sock
 - **PWA + 手机端**：manifest + service worker 离线壳（需 HTTPS/localhost 安全上下文，局域网 HTTP 下不注册；走 Tailscale serve HTTPS 后生效）；响应式布局、触屏编辑上下移按钮
-- **API Token + 内置 MCP 服务端**：给智能体/脚本长期凭据（只读/读写、可过期、可吊销），90 个 MCP 工具管理卡片/分组/待办/小组件/服务集成/设置与代理路由/用量（见下）
+- **API Token + 内置 MCP 服务端**：给智能体/脚本长期凭据（只读/读写、可过期、可吊销），91 个 MCP 工具管理卡片/分组/待办/小组件/服务集成/设置与代理路由/用量（见下）
 - **安全**：单账号登录（bcrypt + HttpOnly Cookie）、第三方凭据 AES-256-GCM 加密存库不回显、主密钥环境变量注入
 
 
@@ -138,6 +138,7 @@ curl -X POST http://<主机IP>:3003/mcp \
 | `list_certs` / `add_cert` / `delete_cert` / `check_cert` | 读 / 写 / 写 / 写 | HTTPS 证书监控与立即检查 |
 | `list_github_repos` / `add_github_repo` / `remove_github_repo` / `reorder_github_repos` / `set_github_repo_enabled` / `update_github_repo` / `refresh_github_repos` / `mark_github_seen` | 读 / 写×7 | GitHub 发布监控、排序、启停、容器绑定与当前版本/落后版数、刷新、已看 |
 | `get_github_trending` | 读 | GitHub 趋势榜（周/月、语言过滤） |
+| `get_github_repo_detail` | 读 | GitHub 仓库详情（简介/Star/Topics/最新正式版，含是否已监控） |
 | `list_ports` / `block_port_container` / `unblock_port_container` / `add_manual_port` / `update_manual_port` / `delete_manual_port` | 读 / 写×5 | 端口清单、屏蔽名单与手动登记 |
 | `get_alerts` | 读 | 临期证书 + GitHub 新版 + 重要日期提醒汇总 |
 | `list_todos` | 读 | 待办列表（myday/important/planned/done/trash/list:{id}）+ 清单计数 |

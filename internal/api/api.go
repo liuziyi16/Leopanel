@@ -199,6 +199,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/github/refresh", s.requireAuth(s.handleGithubRefresh))
 	mux.Handle("POST /api/github/seen", s.requireAuth(s.handleGithubSeen))
 	mux.Handle("GET /api/github/trending", s.requireAuth(s.handleGithubTrending))
+	mux.Handle("GET /api/github/repo", s.requireAuth(s.handleGithubRepoDetail))
 
 	mux.Handle("GET /api/ports", s.requireAuth(s.handlePorts))
 	mux.Handle("POST /api/ports/manual", s.requireAuth(s.handleCreateManualPort))

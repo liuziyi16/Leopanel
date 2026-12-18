@@ -176,6 +176,37 @@ export interface TrendingItem {
   topics: string[]
 }
 
+/** 趋势榜详情弹窗（GET /api/github/repo?fullName=owner/repo） */
+export interface GithubRepoDetail {
+  fullName: string
+  description: string
+  stars: number
+  forks: number
+  language: string
+  topics: string[]
+  url: string
+  homepage?: string
+  avatarUrl: string
+  createdAt: string
+  updatedAt: string
+  pushedAt: string
+  openIssues: number
+  license?: string
+  archived?: boolean
+  /** 是否已在发布监控清单 */
+  monitored: boolean
+  release?: {
+    tag: string
+    name: string
+    url: string
+    publishedAt: string
+    prerelease: boolean
+    notes?: string
+  }
+  /** 有值 = 上游拉取失败，字段为缓存旧数据（或仅 fullName） */
+  error?: string
+}
+
 export interface TrendingResponse {
   items: TrendingItem[]
   updatedAt: string
@@ -314,6 +345,10 @@ export const serviceApi = {
     if (refresh) qs.set('refresh', '1')
     return request<TrendingResponse>(`/api/github/trending?${qs.toString()}`)
   },
+
+  /** 仓库详情（简介/Star/Topics/最新正式版/是否已监控） */
+  githubRepoDetail: (fullName: string) =>
+    request<GithubRepoDetail>(`/api/github/repo?fullName=${encodeURIComponent(fullName)}`),
 
   embyHistory: (days = 30) =>
     request<EmbyHistory>(`/api/services/emby/history?days=${days}`),

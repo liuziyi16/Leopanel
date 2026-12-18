@@ -37,6 +37,7 @@ type Client struct {
 
 	mu       sync.Mutex
 	trending map[string]*trendingEntry
+	details  map[string]*detailEntry
 	// lastRefresh throttles manual RefreshAll (unauthenticated GitHub
 	// is 60 req/h; the button must not burn it). Guarded by mu.
 	lastRefresh time.Time

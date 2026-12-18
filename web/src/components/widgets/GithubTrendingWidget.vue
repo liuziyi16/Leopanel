@@ -1,10 +1,12 @@
 <script setup lang="ts">
 // GitHub 趋势榜：近一周/一月新晋热门仓库（后端 githubmon 30min 缓存，
-// 与控制台趋势发现同源）。点击行打开仓库；加入发布监控在控制台 GitHub 页。
-import { computed } from 'vue'
+// 与控制台趋势发现同源）。点击行打开详情弹窗（简介/Star/最新发布，
+// 可进入项目首页或一键加入发布监控）。
+import { computed, ref } from 'vue'
 import type { TrendingItem } from '../../service-api'
 import type { WidgetInstance } from '../../widget-api'
-import { formatStars, normalizeUrl } from '../../utils'
+import { formatStars } from '../../utils'
+import GithubRepoDetailModal from './GithubRepoDetailModal.vue'
 import WidgetShell from './WidgetShell.vue'
 
 interface TrendingData {
@@ -36,10 +38,7 @@ const status = computed<'ok' | 'warn' | 'none'>(() =>
   props.data?.error ? 'warn' : items.value.length ? 'ok' : 'none',
 )
 
-function openItem(item: TrendingItem) {
-  const url = normalizeUrl(item.url)
-  if (url) window.open(url, '_blank', 'noopener')
-}
+const selected = ref<TrendingItem | null>(null)
 </script>
 
 <template>
@@ -62,7 +61,7 @@ function openItem(item: TrendingItem) {
           :key="item.fullName"
           class="row"
           :data-float-tip="item.description || item.fullName"
-          @click="openItem(item)"
+          @click="selected = item"
         >
           <span class="rank faint">{{ i + 1 }}</span>
           <span class="main">
@@ -78,6 +77,7 @@ function openItem(item: TrendingItem) {
       </div>
     </template>
     <div v-else class="faint small">加载中…</div>
+    <GithubRepoDetailModal v-if="selected" :item="selected" @close="selected = null" />
   </WidgetShell>
 </template>
 

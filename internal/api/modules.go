@@ -283,6 +283,29 @@ func (s *Server) handleGithubTrending(w http.ResponseWriter, r *http.Request) {
 		s.github.TrendingQuery(r.Context(), q.Get("period"), q.Get("language"), refresh))
 }
 
+// handleGithubRepoDetail: GET /api/github/repo?fullName=owner/repo →
+// repo metadata + latest release + monitored flag, for the trending
+// detail popup. Upstream failure is HTTP 200 with error set (stale
+// cache when available), matching the trending contract.
+func (s *Server) handleGithubRepoDetail(w http.ResponseWriter, r *http.Request) {
+	fullName := strings.TrimSpace(r.URL.Query().Get("fullName"))
+	fullName = strings.TrimSuffix(strings.TrimPrefix(fullName, "https://github.com/"), "/")
+	if !githubmon.ValidFullName(fullName) {
+		writeError(w, http.StatusBadRequest, "仓库格式应为 owner/repo")
+		return
+	}
+	detail := s.github.RepoDetail(r.Context(), fullName)
+	if repos, err := s.st.ListGithubRepos(); err == nil {
+		for _, repo := range repos {
+			if strings.EqualFold(repo.FullName, fullName) {
+				detail.Monitored = true
+				break
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, detail)
+}
+
 // --- ports ---
 
 func (s *Server) handlePorts(w http.ResponseWriter, r *http.Request) {
