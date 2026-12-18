@@ -2,10 +2,12 @@ package dockerports
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/liuziyi16/leopanel/internal/store"
 )
@@ -179,5 +181,39 @@ func TestDemuxExecStream(t *testing.T) {
 	out, err = demuxExecStream(bytes.NewReader(frame(2, "exec: sh: not found")))
 	if err != nil || out != "" {
 		t.Errorf("stderr-only out = %q err=%v", out, err)
+	}
+}
+
+// Regression: a host container whose probe found no ports caches an
+// empty slice; a cache hit must return non-nil so JSON is "ports":[]
+// not null (null crashed the ports tab render -> blank page after
+// blocking a container reloaded the list inside the cache TTL).
+func TestHostContainerPortsCacheEmptyNonNil(t *testing.T) {
+	c := &Container{ID: "cache-empty-test", Name: "h", State: "running", NetworkMode: "host"}
+	key := "sock\x00" + c.ID + "\x00" + c.State
+	probeMu.Lock()
+	probeCache[key] = probeCacheEntry{ports: []PortMapping{}, expires: time.Now().Add(time.Minute)}
+	probeMu.Unlock()
+	defer func() {
+		probeMu.Lock()
+		delete(probeCache, key)
+		probeMu.Unlock()
+	}()
+	ports := hostContainerPorts(context.Background(), "sock", c)
+	if ports == nil {
+		t.Fatal("cache hit returned nil slice")
+	}
+	c.Ports = ports
+	raw, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"ports":[]`) {
+		t.Errorf("json = %s, want ports:[]", raw)
+	}
+	// applyBlocklist also normalizes nil ports.
+	visible, _ := applyBlocklist([]Container{{Name: "x"}}, nil, false)
+	if visible[0].Ports == nil {
+		t.Error("applyBlocklist left Ports nil")
 	}
 }

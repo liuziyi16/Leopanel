@@ -107,7 +107,12 @@ func hostContainerPorts(ctx context.Context, socketPath string, c *Container) []
 	key := socketPath + "\x00" + c.ID + "\x00" + c.State
 	probeMu.Lock()
 	if e, ok := probeCache[key]; ok && time.Now().Before(e.expires) {
-		ports := append([]PortMapping(nil), e.ports...)
+		// make+copy, not append(nil, ...): an empty cached result must
+		// stay a non-nil slice or JSON renders "ports":null and the
+		// frontend crashes reading .length (blank page after blocking
+		// a container triggered a reload inside the cache TTL).
+		ports := make([]PortMapping, len(e.ports))
+		copy(ports, e.ports)
 		probeMu.Unlock()
 		return ports
 	}
@@ -119,9 +124,11 @@ func hostContainerPorts(ctx context.Context, socketPath string, c *Container) []
 	}
 	sortPorts(ports)
 
+	cached := make([]PortMapping, len(ports))
+	copy(cached, ports)
 	probeMu.Lock()
 	probeCache[key] = probeCacheEntry{
-		ports:   append([]PortMapping(nil), ports...),
+		ports:   cached,
 		expires: time.Now().Add(probeCacheTTL),
 	}
 	probeMu.Unlock()

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onErrorCaptured, ref, watch } from 'vue'
 import CertsTab from './console/CertsTab.vue'
 import DeadLinksTab from './console/DeadLinksTab.vue'
 import GithubTab from './console/GithubTab.vue'
@@ -7,8 +8,26 @@ import UsageTab from './console/UsageTab.vue'
 
 export type ConsoleTab = 'usage' | 'certs' | 'github' | 'ports' | 'deadlinks'
 
-defineProps<{ tab: ConsoleTab }>()
+const props = defineProps<{ tab: ConsoleTab }>()
 const emit = defineEmits<{ 'update:tab': [tab: ConsoleTab] }>()
+
+/* 错误边界：任一页签渲染抛错只显示本区错误+重试，不整页白屏。 */
+const tabError = ref('')
+const remountKey = ref(0)
+onErrorCaptured((err) => {
+  tabError.value = err instanceof Error ? err.message : String(err)
+  return false
+})
+watch(
+  () => props.tab,
+  () => {
+    tabError.value = ''
+  },
+)
+function retryTab() {
+  tabError.value = ''
+  remountKey.value++
+}
 
 const tabs: { value: ConsoleTab; label: string }[] = [
   { value: 'usage', label: '用量查询' },
@@ -33,11 +52,17 @@ const tabs: { value: ConsoleTab; label: string }[] = [
         {{ t.label }}
       </button>
     </div>
-    <UsageTab v-if="tab === 'usage'" />
-    <CertsTab v-else-if="tab === 'certs'" />
-    <GithubTab v-else-if="tab === 'github'" />
-    <PortsTab v-else-if="tab === 'ports'" />
-    <DeadLinksTab v-else />
+    <div v-if="tabError" class="tab-error glass">
+      <p>该页签渲染出错：{{ tabError }}</p>
+      <button class="btn" @click="retryTab">重新加载</button>
+    </div>
+    <div v-else :key="remountKey">
+      <UsageTab v-if="tab === 'usage'" />
+      <CertsTab v-else-if="tab === 'certs'" />
+      <GithubTab v-else-if="tab === 'github'" />
+      <PortsTab v-else-if="tab === 'ports'" />
+      <DeadLinksTab v-else />
+    </div>
   </div>
 </template>
 
@@ -45,6 +70,16 @@ const tabs: { value: ConsoleTab; label: string }[] = [
 .page-title {
   font-size: 24px;
   margin: 10px 0 16px;
+}
+.tab-error {
+  padding: 22px;
+  border-radius: var(--radius-sm);
+  color: var(--red);
+  font-size: 14px;
+}
+.tab-error p {
+  margin: 0 0 14px;
+  word-break: break-word;
 }
 .tab-bar {
   display: flex;

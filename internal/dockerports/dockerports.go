@@ -137,6 +137,9 @@ func applyBlocklist(containers []Container, blockedNames []string,
 		entries[name] = &BlockedEntry{Name: name}
 	}
 	for _, c := range containers {
+		if c.Ports == nil {
+			c.Ports = []PortMapping{}
+		}
 		if blocked[c.Name] {
 			e := entries[c.Name]
 			e.Exists = true

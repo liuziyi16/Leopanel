@@ -34,7 +34,14 @@ async function load(silent = false) {
   const scrollY = window.scrollY
   if (!silent) loading.value = true
   try {
-    data.value = await api.ports()
+    const raw = await api.ports()
+    // 防御归一化：后端任何切片为 null（曾出现 host 容器空端口
+    // 缓存命中返回 null）都不能让渲染抛错整页白屏。
+    raw.containers = (raw.containers ?? []).map((c) => ({ ...c, ports: c.ports ?? [] }))
+    raw.blocked = raw.blocked ?? []
+    raw.manual = raw.manual ?? []
+    raw.conflicts = raw.conflicts ?? []
+    data.value = raw
     // 清掉已不存在的勾选
     const names = new Set(data.value.containers.map((c) => c.name))
     selected.value = new Set([...selected.value].filter((n) => names.has(n)))
@@ -93,7 +100,9 @@ const rows = computed<PortRow[]>(() => {
     } else {
       for (const p of c.ports) {
         out.push({
-          key: `${c.name}-${p.hostPort}-${p.containerPort}-${p.proto}`,
+          // hostIp 必须进 key：同一端口常有 0.0.0.0 与 :: 两条映射，
+          // 重复 key 会让 Vue 移除行时 patch 错位。
+          key: `${c.name}-${p.hostIp}-${p.hostPort}-${p.containerPort}-${p.proto}`,
           container: c.name,
           image: c.image,
           state: c.state,
