@@ -287,37 +287,41 @@ function onSearchKeydown(e: KeyboardEvent) {
       <div class="topbar-right">
         <div v-if="props.view === 'home'" class="home-actions">
           <div class="network-group">
+            <!-- 内/外/自动三选一，常显：选中项高亮。
+                 自动选中时按后端检测走（tooltip 注明当前检测结果）；
+                 内/外选中表示手动覆盖。 -->
             <div class="segmented network-segmented" role="group" aria-label="网络模式">
               <button
                 class="tip"
-                data-tip="内网地址"
-                :class="{ active: networkMode === 'lan' }"
-                aria-label="内网地址"
-                :aria-pressed="networkMode === 'lan'"
+                data-tip="全部走内网地址（手动）"
+                :class="{ active: isManual && networkMode === 'lan' }"
+                aria-label="全部走内网地址"
+                :aria-pressed="isManual && networkMode === 'lan'"
                 @click="setNetworkMode('lan')"
               >
                 <span class="expand-label lbl-2">内网</span>
               </button>
               <button
                 class="tip"
-                data-tip="外网地址"
-                :class="{ active: networkMode === 'wan' }"
-                aria-label="外网地址"
-                :aria-pressed="networkMode === 'wan'"
+                data-tip="全部走外网地址（手动）"
+                :class="{ active: isManual && networkMode === 'wan' }"
+                aria-label="全部走外网地址"
+                :aria-pressed="isManual && networkMode === 'wan'"
                 @click="setNetworkMode('wan')"
               >
                 <span class="expand-label lbl-2">外网</span>
               </button>
+              <button
+                class="tip"
+                :data-tip="`自动判断（当前检测为${detected === 'wan' ? '外网' : '内网'}）`"
+                :class="{ active: !isManual }"
+                aria-label="自动判断网络"
+                :aria-pressed="!isManual"
+                @click="setNetworkMode(null)"
+              >
+                <span class="expand-label lbl-2">自动</span>
+              </button>
             </div>
-            <button
-              v-if="isManual"
-              class="btn btn-ghost btn-sm topbar-single-btn tip"
-              :data-tip="`跟随自动（当前手动选择，自动检测为${detected === 'wan' ? '外网' : '内网'}）`"
-              aria-label="跟随自动检测网络"
-              @click="setNetworkMode(null)"
-            >
-              <span class="expand-label lbl-2">自动</span>
-            </button>
           </div>
           <div class="quick-group">
             <button
@@ -785,8 +789,9 @@ function onSearchKeydown(e: KeyboardEvent) {
      搜索框 flex-basis:0 挤在第一行只被压缩、溢出右边缘不换行。
      home-actions 用 display:contents 拆开两组分别入格。
      360px 验算（内容宽 332）：行1 40+8+86+8+172=314≤332；
-     行2 手动模式 搜索 188（引擎 82+间距 6+输入 100）+8+网络 136
-     =332，完整显示不溢出；430px 更宽裕。触控目标保持 ≥40px 高。 */
+     行2 搜索 188（引擎 82+间距 6+输入 100）+8+网络三段 134
+     （3×40+gap/padding/border）=330≤332，完整显示不溢出；
+     430px 更宽裕。触控目标保持 ≥40px 高。 */
   .topbar-inner {
     padding: calc(8px + env(safe-area-inset-top)) 14px 8px;
     display: grid;
