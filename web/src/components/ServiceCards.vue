@@ -2,7 +2,7 @@
 // 首页「服务」玻璃卡区：HA / Emby 状态四格；qBittorrent / Transmission 下载器卡
 // （2×2 指标格 + 速度 sparkline，点击打开详情弹窗，↗ 打开 WebUI）。
 // 轮询：有下载器卡时 3s（速率实时显示，后端下载器缓存 2s），否则 30s；页签隐藏跳过。
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   formatBytes,
   formatSpeed,
@@ -16,6 +16,8 @@ import { normalizeUrl } from '../utils'
 import DownloaderDetailModal from './DownloaderDetailModal.vue'
 
 const cards = ref<ServiceStatusCard[]>([])
+const emit = defineEmits<{ 'update:hasServices': [value: boolean] }>()
+watch(() => cards.value.length > 0, (v) => emit('update:hasServices', v), { immediate: true })
 
 /* 服务区折叠（与分组折叠同款：标题按钮 + chevron + grid 行高动画）；
    状态存 localStorage，默认展开。折叠时暂停轮询，展开立即刷新一次。 */

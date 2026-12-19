@@ -575,6 +575,20 @@ async function gotoGroup(group: Group) {
     .getElementById(`leo-group-${group.id}`)
     ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
+const hasServices = ref(false)
+const directorySections = computed(() => [
+  ...(hasServices.value ? [{ id: 'services' as const, name: '服务', icon: '服' }] : []),
+  { id: 'widgets' as const, name: '小组件', icon: '组' },
+])
+function gotoSection(id: 'services' | 'widgets') {
+  const el = document.getElementById(id === 'services' ? 'leo-services' : 'leo-widgets')
+  // 折叠态跳转先展开（与分组 goto 同语义）：标题钮 aria-expanded=false 时点它
+  const headBtn = el?.querySelector<HTMLButtonElement>(
+    '.service-title, .section-title-btn',
+  )
+  if (headBtn?.getAttribute('aria-expanded') === 'false') headBtn.click()
+  el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
 function gotoWidgets() {
   document
     .getElementById('leo-widgets')
@@ -584,17 +598,21 @@ function gotoWidgets() {
 /* ---------- 分组目录当前项（滚动侦测） ----------
  * 取「顶部已越过顶栏下方参考线」的最后一个分组为当前项；
  * rAF 节流的 scroll 监听即可，不必上 IntersectionObserver。 */
-const activeGroupId = ref<number | null>(null)
+const activeGroupId = ref<number | string | null>(null)
 let spyRaf = 0
 function updateActiveGroup() {
   spyRaf = 0
   const line = window.innerWidth <= 720 ? 150 : 110
-  let current: number | null = null
+  let current: number | string | null = null
+  for (const section of directorySections.value) {
+    const el = document.getElementById(section.id === 'services' ? 'leo-services' : 'leo-widgets')
+    if (el && el.getBoundingClientRect().top <= line) current = section.id
+  }
   for (const group of visibleGroups.value) {
     const el = document.getElementById(`leo-group-${group.id}`)
     if (el && el.getBoundingClientRect().top <= line) current = group.id
   }
-  activeGroupId.value = current ?? visibleGroups.value[0]?.id ?? null
+  activeGroupId.value = current ?? directorySections.value[0]?.id ?? visibleGroups.value[0]?.id ?? null
 }
 function onScrollSpy() {
   if (!spyRaf) spyRaf = requestAnimationFrame(updateActiveGroup)
@@ -1046,7 +1064,9 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
       </button>
     </div>
 
-    <ServiceCards />
+    <div id="leo-services">
+      <ServiceCards @update:has-services="hasServices = $event" />
+    </div>
     <div id="leo-widgets">
       <WidgetGrid :edit-mode="editMode" />
     </div>
@@ -1063,10 +1083,12 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
       </div>
 
       <GroupDirectory
-        v-if="visibleGroups.length >= 2 && !searching"
+        v-if="!searching"
         :groups="visibleGroups"
+        :sections="directorySections"
         :active-id="activeGroupId"
         @goto="gotoGroup"
+        @goto-section="gotoSection"
       />
 
       <GroupSection
@@ -1414,7 +1436,9 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
   margin: 10px 2px 0;
 }
 /* 目录跳转/启动器跳转时分组标题不被吸顶顶栏遮住 */
-.home :deep(.group-section) {
+.home :deep(.group-section),
+#leo-services,
+#leo-widgets {
   scroll-margin-top: 72px;
 }
 .widget-slot {
@@ -1478,7 +1502,9 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
     display: none;
   }
   /* 手机顶栏两行更高，跳转偏移相应加大 */
-  .home :deep(.group-section) {
+  .home :deep(.group-section),
+  #leo-services,
+  #leo-widgets {
     scroll-margin-top: 124px;
   }
   /* 移动端 2 单元列：1x1/1x2 两张一行（含容器卡），2x2 占满整行（NavCard 内 span） */

@@ -19,8 +19,13 @@ import PanelIcon from './PanelIcon.vue'
  *   点开目录面板，点分组跳转并收起，点面板外收起。
  * 点击分组由 HomeView 处理（展开折叠分组 + 平滑滚动）。
  */
-const props = defineProps<{ groups: Group[]; activeId: number | null }>()
-const emit = defineEmits<{ goto: [group: Group] }>()
+interface DirectorySection { id: 'services' | 'widgets'; name: string; icon: string }
+const props = defineProps<{
+  groups: Group[]
+  activeId: number | string | null
+  sections?: DirectorySection[]
+}>()
+const emit = defineEmits<{ goto: [group: Group]; gotoSection: [id: DirectorySection['id']] }>()
 
 /* ---------- 手机端悬浮目录开合 ---------- */
 const mobileOpen = ref(false)
@@ -162,7 +167,7 @@ const hoverSuppressed = ref(false) // 点收起后抑制 CSS 悬停展开，鼠�
 const dragging = ref(false)
 const pos = ref<{ x: number; y: number } | null>(null)
 
-const stripHeight = computed(() => 20 + props.groups.length * 14)
+const stripHeight = computed(() => 20 + ((props.sections?.length ?? 0) + props.groups.length) * 14)
 const rootStyle = computed(() => {
   if (isMobile.value) {
     if (docked.value || !mobilePos.value) return undefined
@@ -176,7 +181,7 @@ const flipX = computed(
 )
 const flipY = computed(() => {
   if (!pos.value) return false
-  const panelH = Math.min(window.innerHeight * 0.78, 52 + props.groups.length * 36)
+  const panelH = Math.min(window.innerHeight * 0.78, 52 + ((props.sections?.length ?? 0) + props.groups.length) * 36)
   return pos.value.y + panelH > window.innerHeight - EDGE
 })
 
@@ -215,6 +220,9 @@ function resetPos() {
 
 let collapseTimer: number | undefined
 function expand() {
+  // 手机端开合只认 mobileOpen：触屏合成的 mouseenter/focus 不能把桌面
+  // expanded 置真，否则点 ✕ 关掉 mobileOpen 后面板仍被 expanded 规则顶着显示
+  if (isMobile.value) return
   window.clearTimeout(collapseTimer)
   collapseTimer = undefined
   if (expanded.value || hoverSuppressed.value) return
@@ -248,6 +256,7 @@ function collapseNow() {
   window.clearTimeout(collapseTimer)
   collapseTimer = undefined
   expanded.value = false
+  mobileOpen.value = false
   if (rootEl.value?.contains(document.activeElement)) {
     ;(document.activeElement as HTMLElement).blur()
   }
@@ -344,6 +353,11 @@ function onStripClick() {
   if (expanded.value && window.matchMedia('(hover: none)').matches) collapseNow()
   else expand()
 }
+function onGotoSection(id: DirectorySection['id']) {
+  emit('gotoSection', id)
+  mobileOpen.value = false
+  if (window.matchMedia('(hover: none)').matches) collapseNow()
+}
 function onGoto(group: Group) {
   emit('goto', group)
   mobileOpen.value = false
@@ -396,6 +410,13 @@ onBeforeUnmount(() => {
       @mouseenter="expand"
     >
       <span
+        v-for="section in sections ?? []"
+        :key="`s-${section.id}`"
+        class="dir-dot"
+        :class="{ active: section.id === activeId }"
+        aria-hidden="true"
+      />
+      <span
         v-for="group in groups"
         :key="group.id"
         class="dir-dot"
@@ -434,6 +455,18 @@ onBeforeUnmount(() => {
           @click="collapseNow"
         >‹</button>
       </div>
+      <button
+          v-for="section in sections ?? []"
+          :key="`s-${section.id}`"
+          class="dir-item"
+          :class="{ active: section.id === activeId }"
+          :aria-current="section.id === activeId ? 'true' : undefined"
+          :title="section.name"
+          @click="onGotoSection(section.id)"
+        >
+          <span class="dir-icon"><span aria-hidden="true">{{ section.icon }}</span></span>
+          <span class="dir-name">{{ section.name }}</span>
+      </button>
       <button
           v-for="group in groups"
           :key="group.id"
@@ -538,16 +571,18 @@ onBeforeUnmount(() => {
     pointer-events: none;
   }
 }
-.group-directory.expanded .dir-panel,
-.group-directory:focus-within .dir-panel {
-  opacity: 1;
-  visibility: visible;
-  transform: none;
-  pointer-events: auto;
-}
-.group-directory.expanded .dir-strip {
-  opacity: 0;
-  pointer-events: none;
+@media (min-width: 721px) {
+  .group-directory.expanded .dir-panel,
+  .group-directory:focus-within .dir-panel {
+    opacity: 1;
+    visibility: visible;
+    transform: none;
+    pointer-events: auto;
+  }
+  .group-directory.expanded .dir-strip {
+    opacity: 0;
+    pointer-events: none;
+  }
 }
 .group-directory.flip-x .dir-panel {
   left: auto;
@@ -745,6 +780,13 @@ onBeforeUnmount(() => {
     left: 0;
     right: auto;
     max-height: min(70dvh, 560px);
+  }
+  /* 手机面板可见性只认 mobile-open：点 ✕ 后按钮仍有焦点，
+     focus-within/expanded 等桌面规则不得把面板顶回来 */
+  .group-directory:not(.mobile-open) .dir-panel {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
   }
   .group-directory.mobile-open .dir-panel {
     opacity: 1;
