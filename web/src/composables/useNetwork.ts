@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue'
 import { api } from '../api'
 import type { NetworkMode } from '../types'
-import { storageGet, storageRemove, storageSet } from '../utils'
+import { isTailscaleAddress, storageGet, storageRemove, storageSet } from '../utils'
 
 const STORAGE_KEY = 'leopanel-network-mode'
 
@@ -17,6 +17,8 @@ function readManual(): NetworkMode | null {
 /** 生效模式：手动选择优先，其次后端检测，兜底内网 */
 const effective = computed<NetworkMode>(() => manual.value ?? detected.value ?? 'lan')
 const isManual = computed(() => manual.value !== null)
+/** 来源 IP 是否在 Tailscale 段（100.64.0.0/10）：自动模式下优先用卡片的 Tailscale 地址 */
+const isTailscaleClient = computed(() => isTailscaleAddress(clientIp.value))
 
 export async function initNetwork() {
   try {
@@ -36,5 +38,5 @@ export function setNetworkMode(m: NetworkMode | null) {
 }
 
 export function useNetwork() {
-  return { detected, clientIp, manual, effective, isManual, setNetworkMode }
+  return { detected, clientIp, manual, effective, isManual, isTailscaleClient, setNetworkMode }
 }

@@ -73,6 +73,26 @@ export function normalizeUrl(url: string): string {
   return candidate
 }
 
+/** 是否 Tailscale 地址：100.64.0.0/10 段 IP，或 MagicDNS *.ts.net 域名。
+ * 入参可以是完整 URL、host:port 或裸 IP。 */
+export function isTailscaleAddress(raw: string): boolean {
+  const u = (raw ?? '').trim()
+  if (!u) return false
+  let host = u
+  const normalized = normalizeUrl(u)
+  if (normalized) {
+    try { host = new URL(normalized).hostname } catch { /* keep raw */ }
+  } else {
+    host = u.replace(/^\[|\]$/g, '').split(/[:/]/)[0]
+  }
+  host = host.toLowerCase()
+  if (host.endsWith('.ts.net')) return true
+  const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host)
+  if (!m) return false
+  const a = Number(m[1]), b = Number(m[2])
+  return a === 100 && b >= 64 && b <= 127
+}
+
 /** localStorage 安全访问：隐私模式/配额/被禁用时不抛错 */
 export function storageGet(key: string): string | null {
   try { return localStorage.getItem(key) } catch { return null }

@@ -31,7 +31,7 @@ import type {
   Group,
   GroupDisplayMode,
 } from '../types'
-import { copyText, isImeComposing, normalizeUrl, sessionGet, sessionSet } from '../utils'
+import { copyText, isImeComposing, isTailscaleAddress, normalizeUrl, sessionGet, sessionSet } from '../utils'
 import { widgetApi, type ContainerInfo } from '../widget-api'
 import AlertsBar from './AlertsBar.vue'
 import BookmarkImportModal from './BookmarkImportModal.vue'
@@ -60,7 +60,7 @@ const emit = defineEmits<{
   navigateSettings: []
 }>()
 
-const { effective: networkMode, setNetworkMode } = useNetwork()
+const { effective: networkMode, isManual: netIsManual, isTailscaleClient, setNetworkMode } = useNetwork()
 
 const groups = ref<Group[]>([])
 const cards = ref<Card[]>([])
@@ -265,6 +265,16 @@ async function resetFrequent() {
 }
 
 function cardUrl(card: Card): string {
+  // 自动模式 + 来源在 Tailscale 段：优先卡片里同为 Tailscale 的地址
+  // （不管填在自定义/外网/内网哪个字段，100.64.0.0/10 或 *.ts.net），
+  // 这样手机开 Tailscale 时走 NAS 的 100.x 地址而不是公网域名。
+  // 手动内/外严格按手动语义，不做此优先。
+  if (!netIsManual.value && isTailscaleClient.value) {
+    const ts = [card.customUrl, card.wanUrl, card.lanUrl].find(
+      (u) => u?.trim() && isTailscaleAddress(u),
+    )
+    if (ts) return normalizeUrl(ts)
+  }
   const primary = networkMode.value === 'lan' ? card.lanUrl : card.wanUrl
   const fallback = networkMode.value === 'lan' ? card.wanUrl : card.lanUrl
   return normalizeUrl(primary || fallback || card.customUrl || '')
@@ -342,13 +352,14 @@ async function duplicateCard(card: Card) {
 }
 
 /** 右键菜单「复制链接」：复制当前网络模式下的地址 */
-async function copyCardLink(card: Card) {
-  const url = cardUrl(card)
+async function copyCardLink(card: Card, target: 'lan' | 'wan' | 'custom' = 'wan') {
+  const raw = target === 'lan' ? card.lanUrl : target === 'custom' ? card.customUrl : card.wanUrl
+  const url = normalizeUrl(raw || '')
   if (!url) {
     toast.info(`「${card.name}」还没有填地址`)
     return
   }
-  if (await copyText(url)) toast.success('链接已复制')
+  if (await copyText(url)) toast.success(`地址已复制：${url}`)
   else toast.error('复制失败，请长按/右键手动复制地址')
 }
 

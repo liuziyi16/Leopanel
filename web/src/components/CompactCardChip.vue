@@ -27,7 +27,7 @@ const emit = defineEmits<{
   'open-url': [card: Card, target: 'default' | 'lan' | 'wan' | 'custom']
   'open-window': [card: Card]
   duplicate: [card: Card]
-  'copy-link': [card: Card]
+  'copy-link': [card: Card, target: 'lan' | 'wan' | 'custom']
   move: [card: Card, dir: -1 | 1]
   edit: [card: Card]
   remove: [card: Card]
@@ -75,7 +75,7 @@ const {
   openUrl: (c, target) => emit('open-url', c, target),
   openWindow: (c) => emit('open-window', c),
   duplicate: (c) => emit('duplicate', c),
-  copyLink: (c) => emit('copy-link', c),
+  copyLink: (c, target) => emit('copy-link', c, target),
   edit: (c) => emit('edit', c),
   remove: (c) => emit('remove', c),
 })

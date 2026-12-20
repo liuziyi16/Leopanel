@@ -1,5 +1,6 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import type { Card } from '../types'
+import { isTailscaleAddress, normalizeUrl } from '../utils'
 
 /**
  * 卡片右键 / 长按菜单的共享逻辑（NavCard 与紧凑书签 chip 共用）：
@@ -8,6 +9,8 @@ import type { Card } from '../types'
 export interface CardMenuItem {
   key: string
   label: string
+  /** 悬停展示的完整地址（不截断） */
+  title?: string
   danger?: boolean
   dividerBefore?: boolean
   action: () => void
@@ -17,7 +20,7 @@ export interface CardMenuHandlers {
   openUrl: (card: Card, target: 'default' | 'lan' | 'wan' | 'custom') => void
   openWindow: (card: Card) => void
   duplicate: (card: Card) => void
-  copyLink: (card: Card) => void
+  copyLink: (card: Card, target: 'lan' | 'wan' | 'custom') => void
   edit: (card: Card) => void
   remove: (card: Card) => void
 }
@@ -37,24 +40,33 @@ export function useCardMenu(
       { key: 'open', label: '打开', action: () => handlers.openUrl(c, 'default') },
       { key: 'window', label: '在小窗口打开', action: () => handlers.openWindow(c) },
     ]
-    if (c.lanUrl.trim())
-      items.push({ key: 'lan', label: '打开内网地址', action: () => handlers.openUrl(c, 'lan') })
-    if (c.wanUrl.trim())
-      items.push({ key: 'wan', label: '打开外网地址', action: () => handlers.openUrl(c, 'wan') })
-    if (c.customUrl?.trim())
+    // 地址项按实际配置动态生成：配了哪个地址才出现哪项；
+    // 地址本身是 Tailscale 段/ts.net 时标注「Tailscale 地址」；
+    // 悬停 title 展示完整地址。
+    const addrFields = [
+      { target: 'lan' as const, name: '内网地址', url: c.lanUrl },
+      { target: 'wan' as const, name: '外网地址', url: c.wanUrl },
+      { target: 'custom' as const, name: '自定义地址', url: c.customUrl ?? '' },
+    ].filter((f) => f.url.trim())
+    const addrName = (f: (typeof addrFields)[number]) =>
+      isTailscaleAddress(f.url) ? 'Tailscale 地址' : f.name
+    for (const f of addrFields)
       items.push({
-        key: 'custom',
-        label: '打开自定义地址',
-        action: () => handlers.openUrl(c, 'custom'),
+        key: f.target,
+        label: `打开${addrName(f)}`,
+        title: normalizeUrl(f.url),
+        action: () => handlers.openUrl(c, f.target),
       })
-    const hasUrl = !!(c.lanUrl.trim() || c.wanUrl.trim() || c.customUrl?.trim())
-    if (hasUrl)
+    const hasUrl = addrFields.length > 0
+    addrFields.forEach((f, i) =>
       items.push({
-        key: 'copy-link',
-        label: '复制链接',
-        dividerBefore: true,
-        action: () => handlers.copyLink(c),
-      })
+        key: `copy-${f.target}`,
+        label: `复制${addrName(f)}`,
+        title: normalizeUrl(f.url),
+        dividerBefore: i === 0,
+        action: () => handlers.copyLink(c, f.target),
+      }),
+    )
     items.push({
       key: 'duplicate',
       label: '复制卡片',
@@ -67,7 +79,8 @@ export function useCardMenu(
   })
 
   function openMenu(clientX: number, clientY: number) {
-    const estHeight = menuItems.value.length * 38 + 18
+    const itemH = window.innerWidth <= 720 ? 46 : 38
+    const estHeight = menuItems.value.length * itemH + 18
     menu.value = {
       x: Math.max(8, Math.min(clientX, window.innerWidth - CARD_MENU_WIDTH - 8)),
       y: Math.max(8, Math.min(clientY, window.innerHeight - estHeight - 8)),

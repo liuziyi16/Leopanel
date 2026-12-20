@@ -21,6 +21,7 @@ const emit = defineEmits<{ select: [item: CardMenuItem] }>()
           class="menu-item"
           :class="{ danger: item.danger }"
           role="menuitem"
+          :title="item.title"
           @click="emit('select', item)"
         >
           {{ item.label }}
@@ -42,6 +43,8 @@ const emit = defineEmits<{ select: [item: CardMenuItem] }>()
   backdrop-filter: blur(18px) saturate(1.5);
   -webkit-backdrop-filter: blur(18px) saturate(1.5);
   animation: menu-in 0.12s ease;
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
 }
 @keyframes menu-in {
   from {

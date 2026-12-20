@@ -37,7 +37,7 @@ export type TopBarView = 'home' | 'todo' | 'console' | 'settings'
 const props = defineProps<{ view: TopBarView }>()
 const emit = defineEmits<{ navigate: [view: TopBarView] }>()
 
-const { effective: networkMode, detected, isManual, setNetworkMode } = useNetwork()
+const { effective: networkMode, detected, isManual, isTailscaleClient, setNetworkMode } = useNetwork()
 
 /* 页签：折叠时只露全称首字，悬停按钮区展开全称（见样式 .expand-label） */
 const navItems: { value: TopBarView; label: string; short: string }[] = [
@@ -313,7 +313,7 @@ function onSearchKeydown(e: KeyboardEvent) {
               </button>
               <button
                 class="tip"
-                :data-tip="`自动判断（当前检测为${detected === 'wan' ? '外网' : '内网'}）`"
+                :data-tip="isTailscaleClient ? '自动判断（Tailscale，优先卡片的 Tailscale 地址）' : `自动判断（当前检测为${detected === 'wan' ? '外网' : '内网'}）`"
                 :class="{ active: !isManual }"
                 aria-label="自动判断网络"
                 :aria-pressed="!isManual"
