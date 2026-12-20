@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
+defineOptions({ name: 'HomeView' })
 import { api, ApiError, peekSnapshot } from '../api'
 import { useNetwork } from '../composables/useNetwork'
 import {
@@ -53,6 +54,16 @@ import WidgetGrid from './widgets/WidgetGrid.vue'
 import TodoWidget from './TodoWidget.vue'
 import ServiceCards from './ServiceCards.vue'
 import HomeClock from './HomeClock.vue'
+
+/* KeepAlive 保活：切走时暂停轮询（定时器保留但跳过取数），切回立即补一轮；
+ * 搜索/编辑态在切走时复位，避免回来还停在过滤状态。 */
+const homeActive = ref(true)
+onDeactivated(() => { homeActive.value = false; resetHomeControls() })
+onActivated(() => {
+  homeActive.value = true
+  if (hasBoundCards.value) void fetchContainers()
+  void fetchHealth()
+})
 
 const emit = defineEmits<{
   navigateConsole: [tab: 'certs' | 'github' | 'deadlinks']
@@ -209,7 +220,7 @@ function pickSearchResult(result: SearchResult) {
  * 打开卡片时 fire-and-forget 记录（openCardUrl/openCardInWindow 是
  * 所有打开路径的汇合点：卡片点击、右键地址、搜索下拉、Ctrl+K）。
  * 本地乐观更新，常用条即时出现/重排；失败静默，下次加载以服务端为准。 */
-const cardUsage = ref<CardUsage[]>([])
+const cardUsage = ref<CardUsage[]>(peekSnapshot<CardUsage[]>('/api/cards/usage') ?? [])
 async function fetchCardUsage() {
   try {
     cardUsage.value = await api.cardUsage()
@@ -370,7 +381,7 @@ let healthTimer: ReturnType<typeof setInterval> | null = null
 let healthFetching = false
 
 async function fetchHealth() {
-  if (healthFetching || document.hidden || !healthEnabled.value) return
+  if (healthFetching || document.hidden || !homeActive.value || !healthEnabled.value) return
   healthFetching = true
   try {
     const res = await api.cardsHealth()
@@ -418,7 +429,7 @@ let containerTimer: ReturnType<typeof setInterval> | null = null
 let containerFetching = false
 
 async function fetchContainers() {
-  if (containerFetching || document.hidden) return
+  if (containerFetching || document.hidden || !homeActive.value) return
   containerFetching = true
   try {
     const res = await widgetApi.containers()

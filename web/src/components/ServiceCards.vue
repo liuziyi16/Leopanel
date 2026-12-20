@@ -2,7 +2,7 @@
 // 首页「服务」玻璃卡区：HA / Emby 状态四格；qBittorrent / Transmission 下载器卡
 // （2×2 指标格 + 速度 sparkline，点击打开详情弹窗，↗ 打开 WebUI）。
 // 轮询：有下载器卡时 3s（速率实时显示，后端下载器缓存 2s），否则 30s；页签隐藏跳过。
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   formatBytes,
   formatSpeed,
@@ -11,11 +11,15 @@ import {
   type ServiceStatusCard,
   type ServiceType,
 } from '../service-api'
-import { ApiError } from '../api'
+import { ApiError, peekSnapshot } from '../api'
 import { normalizeUrl } from '../utils'
 import DownloaderDetailModal from './DownloaderDetailModal.vue'
 
-const cards = ref<ServiceStatusCard[]>([])
+/* SWR 快照首绘：上次服务状态同步画出（服务区高度即定型，不再等接口
+ * 回来整块出现把下方 Docker 卡片顶下去），load() 后台覆盖。 */
+const snapStatus = peekSnapshot<{ cards: ServiceStatusCard[] }>('/api/services/status')
+const cards = ref<ServiceStatusCard[]>(snapStatus?.cards ?? [])
+const statusLoaded = ref(!!snapStatus)
 const emit = defineEmits<{ 'update:hasServices': [value: boolean] }>()
 watch(() => cards.value.length > 0, (v) => emit('update:hasServices', v), { immediate: true })
 
@@ -268,6 +272,7 @@ async function load() {
     const next = await serviceApi.serviceStatus()
     if (disposed) return
     cards.value = next
+    statusLoaded.value = true
     const acc = { ...samples.value }
     for (const card of next) {
       const dl = card.extra?.downloader
@@ -284,6 +289,7 @@ async function load() {
     if (e instanceof ApiError && e.status === 401) stopPolling()
   } finally {
     loadInFlight = false
+    statusLoaded.value = true
   }
 }
 
@@ -312,6 +318,8 @@ onMounted(async () => {
   await load() // 先拉一次再定轮询间隔（有下载器卡 3s / 否则 30s）
   if (!disposed) schedule()
 })
+onDeactivated(() => { if (timer) window.clearTimeout(timer); timer = undefined })
+onActivated(() => { if (!disposed && !collapsed.value) { void load(); schedule() } })
 onUnmounted(() => {
   stopPolling()
   document.removeEventListener('visibilitychange', onVisibility)
@@ -370,7 +378,13 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
 </script>
 
 <template>
-  <section v-if="cards.length" class="service-section" :class="{ collapsed }">
+  <section v-if="!statusLoaded && !cards.length" class="service-section" aria-hidden="true">
+    <header class="service-head"><span class="service-title text-panel"><h2>服务</h2></span></header>
+    <div class="service-grid">
+      <div v-for="n in 4" :key="n" class="service-card glass skeleton-card" />
+    </div>
+  </section>
+  <section v-else-if="cards.length" class="service-section" :class="{ collapsed }">
     <header class="service-head">
       <button
         class="service-title text-panel"
@@ -793,7 +807,14 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
   gap: var(--density-widget-gap);
   align-items: stretch;
 }
+.skeleton-card {
+  min-height: 252px;
+  opacity: 0.55;
+  animation: svc-skeleton-pulse 1.4s ease-in-out infinite;
+}
+@keyframes svc-skeleton-pulse { 50% { opacity: 0.3; } }
 .service-card {
+  min-height: 252px;
   display: flex;
   flex-direction: column;
   /* 等高靠网格 align-items:stretch，不用 height:100%（百分比对 auto 行高
@@ -1367,6 +1388,8 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
     gap: var(--density-widget-gap);
     align-items: start;
   }
+  .service-card { min-height: 216px; }
+  .skeleton-card { min-height: 216px; }
   .service-card {
     /* 手机单列不需要等高：关掉桌面等高弹性结构，卡片按内容自然高度，
        避免 flex:1/min-height:0 子区在移动内核里固有高度算小、只显示一半 */

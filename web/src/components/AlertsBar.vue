@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { api, ApiError } from '../api'
+import { api, ApiError, peekSnapshot } from '../api'
 import {
   importantDateDisplayTitle,
   importantDateTypeIcon,
@@ -12,7 +12,7 @@ import type { Alerts } from '../types'
 import ImportantDatesModal from './ImportantDatesModal.vue'
 
 const emit = defineEmits<{ navigate: [tab: 'certs' | 'github'] }>()
-const alerts = ref<Alerts | null>(null)
+const alerts = ref<Alerts | null>(peekSnapshot<Alerts>('/api/alerts'))
 let timer: number | undefined
 let disposed = false
 let inFlight = false

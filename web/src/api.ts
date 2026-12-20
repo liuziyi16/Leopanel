@@ -68,6 +68,9 @@ export const SNAPSHOT_PATHS = [
   '/api/settings',
   '/api/widgets/instances',
   '/api/widgets/catalog',
+  '/api/services/status',
+  '/api/cards/usage',
+  '/api/alerts',
 ] as const
 export type SnapshotPath = (typeof SNAPSHOT_PATHS)[number]
 
@@ -121,7 +124,33 @@ export function peekSnapshot<T>(path: SnapshotPath): T | null {
   return entry ? (entry.data as T) : null
 }
 
+/* 任意键本地缓存（小组件 data 等动态键）：与快照同前缀/同上限，
+ * 登出时随 clearSnapshots 一并清掉登记过的键。 */
+const localCacheKeys = new Set<string>()
+export function readLocalCache<T>(key: string, maxAgeMs = SNAPSHOT_MAX_AGE_MS): T | null {
+  localCacheKeys.add(key)
+  try {
+    const raw = localStorage.getItem(SNAPSHOT_PREFIX + key)
+    if (!raw) return null
+    const entry = JSON.parse(raw) as SnapshotEntry
+    if (!entry || typeof entry.t !== 'number' || !('data' in entry)) return null
+    if (Date.now() - entry.t > maxAgeMs) return null
+    return entry.data as T
+  } catch { return null }
+}
+export function writeLocalCache(key: string, data: unknown) {
+  localCacheKeys.add(key)
+  try {
+    const raw = JSON.stringify({ t: Date.now(), data } satisfies SnapshotEntry)
+    if (raw.length > SNAPSHOT_MAX_BYTES) return
+    localStorage.setItem(SNAPSHOT_PREFIX + key, raw)
+  } catch { /* 静默 */ }
+}
+
 export function clearSnapshots() {
+  for (const k of localCacheKeys) {
+    try { localStorage.removeItem(SNAPSHOT_PREFIX + k) } catch { /* ignore */ }
+  }
   for (const path of SNAPSHOT_PATHS) removeSnapshot(path)
 }
 
@@ -221,6 +250,10 @@ function applyMutationToSnapshots(
       invalidate('/api/groups')
       invalidate('/api/widgets/instances')
     }
+    return
+  }
+  if (pathname.startsWith('/api/services') && pathname !== '/api/services/status') {
+    invalidate('/api/services/status')
     return
   }
   // 点击统计与卡片本体无关：不失效 cards 快照（每次点卡都失效会让首绘反复重拉）

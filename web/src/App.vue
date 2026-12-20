@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { defineAsyncComponent, nextTick, onMounted, ref } from 'vue'
 import { api, setUnauthorizedHandler } from './api'
-import ConsoleView, { type ConsoleTab } from './components/ConsoleView.vue'
+import type { ConsoleTab } from './components/ConsoleView.vue'
 import FloatingTip from './components/FloatingTip.vue'
 import HomeView from './components/HomeView.vue'
 import LoginView from './components/LoginView.vue'
 import Logo from './components/Logo.vue'
-import SettingsPanel from './components/SettingsPanel.vue'
 import TopBar, { type TopBarView } from './components/TopBar.vue'
-import TodoView from './components/TodoView.vue'
+/* 控制台/设置/待办懒加载：首屏只解析首页代码，切过去才拉对应 chunk */
+const ConsoleView = defineAsyncComponent(() => import('./components/ConsoleView.vue'))
+const SettingsPanel = defineAsyncComponent(() => import('./components/SettingsPanel.vue'))
+const TodoView = defineAsyncComponent(() => import('./components/TodoView.vue'))
 import { initNetwork } from './composables/useNetwork'
 import { setTheme } from './composables/useTheme'
 import { setPanelSettings, setSiteBranding } from './composables/useSettings'
@@ -19,6 +21,15 @@ const phase = ref<'loading' | 'login' | 'app'>('loading')
 const initialized = ref(true)
 const view = ref<TopBarView>('home')
 const consoleTab = ref<ConsoleTab>('certs')
+/* 首页 KeepAlive 保活：切控制台/设置再回来不重挂、不重拉、滚动位置保留。
+ * sessionEpoch 在登出时递增，强制丢弃缓存的首页（防换账号串数据）。 */
+const sessionEpoch = ref(0)
+let homeScrollY = 0
+function navigate(v: TopBarView) {
+  if (view.value === 'home' && v !== 'home') homeScrollY = window.scrollY
+  view.value = v
+  if (v === 'home') void nextTick(() => window.scrollTo(0, homeScrollY))
+}
 
 async function enterApp() {
   phase.value = 'app'
@@ -56,7 +67,7 @@ onMounted(async () => {
 
 function goConsole(tab: ConsoleTab) {
   consoleTab.value = tab
-  view.value = 'console'
+  navigate('console')
 }
 
 async function logout() {
@@ -66,6 +77,8 @@ async function logout() {
     // 退出失败也回到登录页
   }
   initialized.value = true
+  sessionEpoch.value++
+  homeScrollY = 0
   phase.value = 'login'
 }
 </script>
@@ -83,22 +96,24 @@ async function logout() {
   />
 
   <div v-else class="shell">
-    <TopBar :view="view" @navigate="view = $event" />
+    <TopBar :view="view" @navigate="navigate" />
 
     <main class="content">
-      <HomeView
-        v-if="view === 'home'"
-        @navigate-console="goConsole"
-        @open-todos="view = 'todo'"
-        @navigate-settings="view = 'settings'"
-      />
-      <TodoView v-else-if="view === 'todo'" />
+      <KeepAlive :key="sessionEpoch" include="HomeView">
+        <HomeView
+          v-if="view === 'home'"
+          @navigate-console="goConsole"
+          @open-todos="navigate('todo')"
+          @navigate-settings="navigate('settings')"
+        />
+      </KeepAlive>
+      <TodoView v-if="view === 'todo'" />
       <ConsoleView
-        v-else-if="view === 'console'"
+        v-if="view === 'console'"
         :tab="consoleTab"
         @update:tab="consoleTab = $event"
       />
-      <SettingsPanel v-else @logout="logout" />
+      <SettingsPanel v-if="view === 'settings'" @logout="logout" />
     </main>
   </div>
 

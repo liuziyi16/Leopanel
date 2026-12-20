@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { ApiError } from '../../api'
+import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
+import { ApiError, peekSnapshot, readLocalCache, writeLocalCache } from '../../api'
 import { errorText, toast } from '../../composables/useToast'
 import {
   widgetApi,
@@ -39,9 +39,16 @@ function shouldPoll(inst: WidgetInstance): boolean {
   return editMode.value || !isWidgetCollapsed(inst.id)
 }
 
-const catalog = ref<CatalogWidget[]>([])
-const instances = ref<WidgetInstance[]>([])
-const loading = ref(true)
+/* SWR 快照首绘：catalog/instances 上次响应同步画出网格（高度即定型，
+ * 下方卡片区不再被顶下去），load() 后台覆盖。 */
+const snapCatalog = peekSnapshot<{ widgets: CatalogWidget[] }>('/api/widgets/catalog')
+const snapInstances = peekSnapshot<{ instances: WidgetInstance[] }>('/api/widgets/instances')
+const catalog = ref<CatalogWidget[]>(snapCatalog?.widgets ?? [])
+const instances = ref<WidgetInstance[]>(
+  [...(snapInstances?.instances ?? [])].map((i) => ({ ...i, params: i.params ?? {} }))
+    .sort((a, b) => a.sort - b.sort),
+)
+const loading = ref(!(snapCatalog && snapInstances))
 const loadError = ref('')
 
 const catalogById = computed(() => {
@@ -55,7 +62,9 @@ const visibleInstances = computed(() =>
 )
 
 /* ---------- 数据轮询（按各小组件 refreshSec，页签隐藏跳过） ---------- */
-const dataById = ref<Record<number, WidgetData>>({})
+const dataById = ref<Record<number, WidgetData>>(
+  readLocalCache<Record<number, WidgetData>>('widget-data') ?? {},
+)
 const fetchingIds = ref<Record<number, boolean>>({})
 const timers = new Map<number, number>()
 let disposed = false
@@ -80,6 +89,7 @@ async function fetchData(inst: WidgetInstance, force = false) {
     const data = await widgetApi.data(inst.id, force)
     if (disposed || fetchSeq.get(inst.id) !== seq) return
     dataById.value[inst.id] = data
+    if (data.ok) writeLocalCache('widget-data', dataById.value)
   } catch (e) {
     if (disposed || fetchSeq.get(inst.id) !== seq) return
     if (e instanceof ApiError && e.status === 401) {
@@ -155,9 +165,19 @@ function onWidgetExpand(inst: WidgetInstance) {
 }
 
 onUnmounted(stopAllPolling)
+/* KeepAlive：切走停轮询定时器，切回恢复并补一轮（数据已在屏上，纯后台刷新） */
+let lastActivateFetch = 0
+onDeactivated(() => { for (const id of [...timers.keys()]) clearTimer(id) })
+onActivated(() => {
+  syncPolling()
+  if (Date.now() - lastActivateFetch > 30_000) {
+    lastActivateFetch = Date.now()
+    for (const inst of instances.value) if (shouldPoll(inst)) void fetchData(inst)
+  }
+})
 
 async function load() {
-  loading.value = true
+  if (!instances.value.length) loading.value = true
   loadError.value = ''
   try {
     const [cat, inst] = await Promise.all([widgetApi.catalog(), widgetApi.instances()])
@@ -171,7 +191,7 @@ async function load() {
     if (!disposed) loading.value = false
   }
 }
-onMounted(load)
+onMounted(() => { syncPolling(); void load() })
 
 function envelopeOf(inst: WidgetInstance): WidgetData | undefined {
   return dataById.value[inst.id]
@@ -468,7 +488,12 @@ function widgetName(inst: WidgetInstance): string {
       </div>
     </div>
 
-    <div v-if="loading" class="empty-state"><span class="spinner" /> 加载中…</div>
+    <div v-if="loading" class="widget-grid" aria-hidden="true">
+      <div class="widget-cell size-2-2"><div class="skeleton-cell" /></div>
+      <div class="widget-cell"><div class="skeleton-cell" /></div>
+      <div class="widget-cell"><div class="skeleton-cell" /></div>
+      <div class="widget-cell size-2-1"><div class="skeleton-cell" /></div>
+    </div>
     <div v-else-if="loadError" class="empty-state">
       小组件加载失败：{{ loadError }}
       <div style="margin-top: 12px"><button class="btn" @click="load">重试</button></div>
@@ -750,6 +775,15 @@ function widgetName(inst: WidgetInstance): string {
   grid-row: span 1;
   align-self: start;
 }
+.skeleton-cell {
+  height: 100%;
+  min-height: var(--density-widget-row, 128px);
+  border-radius: var(--radius);
+  background: var(--surface);
+  opacity: 0.55;
+  animation: skeleton-pulse 1.4s ease-in-out infinite;
+}
+@keyframes skeleton-pulse { 50% { opacity: 0.3; } }
 .widget-cell.disabled {
   opacity: 0.55;
 }
@@ -912,6 +946,10 @@ function widgetName(inst: WidgetInstance): string {
   }
   .widget-cell.size-2-2 {
     grid-row: auto;
+    min-height: calc(var(--density-widget-row, 136px) * 2 + var(--density-widget-gap));
+  }
+  .widget-cell.size-4-2 {
+    min-height: calc(var(--density-widget-row, 136px) * 2 + var(--density-widget-gap));
   }
   .widget-cell.size-4-2 {
     grid-column: span 2;

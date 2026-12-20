@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onActivated, onDeactivated, onMounted, onUnmounted, ref } from 'vue'
 import { ApiError } from '../api'
 import { fmtDue, isOverdue, todoApi, type TodoSummary } from '../todo-api'
 
@@ -12,6 +12,9 @@ const failed = ref(false)
 let timer: number | undefined
 let disposed = false
 let inFlight = false
+let active = true
+onDeactivated(() => { active = false })
+onActivated(() => { active = true; void load() })
 
 async function load() {
   if (disposed || inFlight) return
@@ -34,7 +37,7 @@ async function load() {
 onMounted(() => {
   void load()
   timer = window.setInterval(() => {
-    if (!document.hidden) void load()
+    if (!document.hidden && active) void load()
   }, 60_000)
 })
 onUnmounted(() => {
@@ -78,6 +81,8 @@ onUnmounted(() => {
 .todo-widget {
   /* 与 ServiceCards(30) / WidgetGrid(28) / 分组(30) 统一的纵向节奏 */
   margin-top: 28px;
+  min-height: 132px;
+  box-sizing: border-box;
   padding: 16px 18px;
   cursor: pointer;
   transition: background 0.15s ease;
