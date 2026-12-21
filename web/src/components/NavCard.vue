@@ -16,14 +16,25 @@ const props = withDefaults(
     dropAfter: boolean
     /** 绑定容器时 HomeView 按 containerName 匹配到的容器；未绑定/未找到为 null */
     container?: ContainerInfo | null
-    /** 已绑定但容器列表里找不到（或 docker 不可用） */
+    /** 已绑定但容器列表里找不到（Docker 可用且确实无此容器） */
     containerMissing?: boolean
+    /** 已绑定但 Docker 当前不可用（socket 未连接/权限失败），不能当成容器不存在 */
+    containerUnavailable?: boolean
+    /** Docker 不可用时的技术原因（仅用于悬停提示） */
+    containerError?: string
     /** 编辑器里的效果预览：禁用菜单/长按 */
     preview?: boolean
     /** 非容器卡片的健康探测结果；null/未传 = 不显示健康点 */
     health?: CardHealth | null
   }>(),
-  { container: null, containerMissing: false, preview: false, health: null },
+  {
+    container: null,
+    containerMissing: false,
+    containerUnavailable: false,
+    containerError: '',
+    preview: false,
+    health: null,
+  },
 )
 
 const emit = defineEmits<{
@@ -89,12 +100,14 @@ const isTransitional = computed(() =>
 )
 const dotClass = computed(() => {
   if (!bound.value) return ''
+  if (props.containerUnavailable) return 'transitional'
   if (isRunning.value) return 'running'
   if (isTransitional.value) return 'transitional'
   return 'stopped'
 })
 const statusText = computed(() => {
   if (!bound.value) return ''
+  if (props.containerUnavailable) return 'Docker 不可用'
   if (props.containerMissing) return '未找到容器'
   if (!props.container) return '加载中'
   switch (containerState.value) {
@@ -145,18 +158,25 @@ const healthTitle = computed(() => {
 /** 悬浮提示全文（FloatingTip 渲染到 body，不受卡片裁剪）：状态 + 备注 */
 const floatTip = computed(() => {
   const status = bound.value ? statusText.value : showHealthDot.value ? healthTitle.value : ''
-  return [status, props.card.note?.trim()].filter(Boolean).join(' · ')
+  const detail =
+    bound.value && props.containerUnavailable ? props.containerError?.trim() : ''
+  return [status, detail, props.card.note?.trim()].filter(Boolean).join(' · ')
 })
 
 /** 有指标可看（运行中，或暂停/重启但后端给了数据） */
 const showMetrics = computed(
   () =>
     bound.value &&
+    !props.containerUnavailable &&
     !!props.container &&
     (isRunning.value || props.container.cpuPercent !== null),
 )
 const showStopped = computed(
-  () => bound.value && !!props.container && !showMetrics.value,
+  () =>
+    bound.value &&
+    !props.containerUnavailable &&
+    !!props.container &&
+    !showMetrics.value,
 )
 
 function fmtPercent(v: number | null | undefined): string {
@@ -313,6 +333,13 @@ function onClick() {
               <span class="metric-label">RAM: {{ ramText }}</span>
               <span class="metric-bar"><i :style="{ width: `${ramBarWidth}%` }" /></span>
             </div>
+          </div>
+          <div
+            v-else-if="containerUnavailable"
+            class="container-state faint-state"
+            :title="containerError || undefined"
+          >
+            Docker 状态不可用
           </div>
           <div v-else-if="showStopped" class="container-state">已停止</div>
           <div v-else-if="containerMissing" class="container-state faint-state">未找到容器 · 离线</div>

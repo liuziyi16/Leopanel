@@ -424,6 +424,8 @@ onUnmounted(() => {
 /* ---------- 绑定容器的指标轮询（有绑定卡片才轮询，10s，页面隐藏暂停） ---------- */
 const containers = ref<ContainerInfo[]>([])
 const containersLoaded = ref(false)
+const containersAvailable = ref(true)
+const containersError = ref('')
 const hasBoundCards = computed(() => cards.value.some((c) => c.containerName?.trim()))
 let containerTimer: ReturnType<typeof setInterval> | null = null
 let containerFetching = false
@@ -433,13 +435,17 @@ async function fetchContainers() {
   containerFetching = true
   try {
     const res = await widgetApi.containers()
-    containers.value = res.containers ?? []
+    containersAvailable.value = res.available
+    containersError.value = res.error ?? ''
+    // Docker 不可用时不要用空列表覆盖上次成功结果
+    if (res.available) containers.value = res.containers ?? []
   } catch (e) {
     if (e instanceof ApiError && e.status === 401 && containerTimer) {
       clearInterval(containerTimer)
       containerTimer = null
     }
-    // 拉不到就保留上次数据；首次失败则卡片显示「未找到容器」
+    containersAvailable.value = false
+    containersError.value = errorText(e)
     if (!containersLoaded.value) containers.value = []
   } finally {
     containersLoaded.value = true
@@ -475,9 +481,15 @@ function containerFor(card: Card): ContainerInfo | null {
   if (!card.containerName?.trim()) return null
   return containers.value.find((c) => c.name === card.containerName) ?? null
 }
+function containerUnavailableFor(card: Card): boolean {
+  return !!card.containerName?.trim() && containersLoaded.value && !containersAvailable.value
+}
 function containerMissingFor(card: Card): boolean {
   return (
-    !!card.containerName?.trim() && containersLoaded.value && !containerFor(card)
+    !!card.containerName?.trim() &&
+    containersLoaded.value &&
+    containersAvailable.value &&
+    !containerFor(card)
   )
 }
 
@@ -1039,6 +1051,18 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
 
     <AlertsBar @navigate="emit('navigateConsole', $event)" />
 
+    <div
+      v-if="hasBoundCards && containersLoaded && !containersAvailable"
+      class="autobind-banner docker-unavailable-banner glass"
+      role="status"
+    >
+      <span>
+        🐳 Docker 状态不可用，已绑定的容器卡片暂不显示实时状态。
+        <template v-if="containersError">（{{ containersError }}）</template>
+        若刚重启过 Docker 或 Container Manager，可重启 Leopanel 容器重新挂载 docker.sock。
+      </span>
+    </div>
+
     <FrequentBar
       v-if="frequentItems.length && !searching"
       :items="frequentItems"
@@ -1174,6 +1198,8 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
             :drop-after="dropCard?.id === card.id && dropCard.pos === 'after'"
             :container="containerFor(card)"
             :container-missing="containerMissingFor(card)"
+            :container-unavailable="containerUnavailableFor(card)"
+            :container-error="containersError"
             :health="healthEnabled ? (healthByCard[card.id] ?? null) : null"
             @click="openCard"
             @open-url="openCardUrl"

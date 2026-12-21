@@ -193,6 +193,7 @@ async function create() {
         {{ unavailableReason || '后端未挂载 docker.sock，或 Docker 不可用。' }}
         <br />
         给 Leopanel 容器挂载 <span class="mono">/var/run/docker.sock</span>（只读即可）后重试；
+        若刚重启过 Docker 或 Container Manager，重启 Leopanel 容器重新挂载 socket；
         也可以先手动添加卡片，在编辑器里绑定容器名。
       </p>
       <div style="margin-top: 14px"><button class="btn" @click="load">重新检测</button></div>

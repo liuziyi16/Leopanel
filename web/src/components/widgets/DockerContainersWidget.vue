@@ -184,7 +184,7 @@ function barClass(percent: number | null): string {
       <div v-if="!data.available" class="unavailable">
         <span class="faint">—</span>
         <span class="small muted">
-          docker.sock 未挂载，容器状态不可用（端口清单同理）。挂载后刷新即可。
+          Docker 不可用（docker.sock 未挂载或连接失败），容器状态无法读取。若刚重启过 Docker，重启 Leopanel 容器重新挂载 socket 后刷新即可。
         </span>
         <span v-if="data.error" class="faint small mono">{{ data.error }}</span>
       </div>

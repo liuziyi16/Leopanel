@@ -132,15 +132,18 @@ watch(
 const containers = ref<ContainerInfo[]>([])
 const containersLoaded = ref(false)
 const containersAvailable = ref(true)
+const containersError = ref('')
 
 onMounted(async () => {
   try {
     const res = await widgetApi.containers()
     containers.value = res.containers ?? []
     containersAvailable.value = res.available
-  } catch {
+    containersError.value = res.error ?? ''
+  } catch (e) {
     containers.value = []
     containersAvailable.value = false
+    containersError.value = errorText(e)
   } finally {
     containersLoaded.value = true
   }
@@ -163,6 +166,7 @@ function containerStateLabel(state: string): string {
 const boundContainerMissing = computed(
   () =>
     containersLoaded.value &&
+    containersAvailable.value &&
     !!form.containerName &&
     !containers.value.some((c) => c.name === form.containerName),
 )
@@ -409,6 +413,8 @@ const sizes: { value: CardSize; label: string }[] = [
             :card="previewCard"
             :container="previewContainer"
             :container-missing="boundContainerMissing"
+            :container-unavailable="containersLoaded && !containersAvailable"
+            :container-error="containersError"
             :edit-mode="false"
             :draggable="false"
             :dragging="false"
@@ -592,7 +598,9 @@ const sizes: { value: CardSize; label: string }[] = [
             </option>
           </select>
           <p v-if="containersLoaded && !containersAvailable" class="field-hint">
-            docker.sock 未挂载，无法读取容器列表
+            Docker 状态不可用，无法读取容器列表
+            <template v-if="containersError">：{{ containersError }}</template>
+            （若刚重启过 Docker，需重启 Leopanel 容器重新挂载 docker.sock）
           </p>
           <p v-else-if="!containersLoaded" class="field-hint">正在读取容器列表…</p>
           <p v-else-if="!containers.length" class="field-hint">未发现容器</p>
