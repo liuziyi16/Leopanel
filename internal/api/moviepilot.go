@@ -1081,7 +1081,7 @@ func (req *moviePilotSubscribeRequest) normalize() error {
 
 type moviePilotSubscribeResult struct {
 	Ok           bool            `json:"ok"`
-	State        string          `json:"state"` // subscribed | already | error
+	State        string          `json:"state"` // subscribed | already | completed | pending | error
 	Message      string          `json:"message"`
 	Subscription *moviePilotItem `json:"subscription,omitempty"`
 }
@@ -1342,7 +1342,7 @@ func mpResolveIdentity(ctx context.Context, client *mpClient,
 // moviePilotSubscribe resolves, dedupes and creates a subscription.
 // Validation problems return an error (HTTP 400); every business
 // outcome is a 200 result with state subscribed/already/error.
-func (s *Server) moviePilotSubscribe(ctx context.Context,
+func (s *Server) moviePilotSubscribeSync(ctx context.Context,
 	req moviePilotSubscribeRequest) (moviePilotSubscribeResult, error) {
 	if err := req.normalize(); err != nil {
 		return moviePilotSubscribeResult{}, err
@@ -1357,7 +1357,10 @@ func (s *Server) moviePilotSubscribe(ctx context.Context,
 	if !moviePilotConfigured(base, key, nil) {
 		return fail(moviePilotUnconfiguredMsg)
 	}
-	client := s.mpClient(base, key)
+	// MP create is synchronous (TMDB/fanart/notify/search queue,
+	// measured ~14s, worse when busy): 60s so a committed
+	// subscription is not misreported as failure.
+	client := newMPClient(base, key, s.proxyFor(outbound.MoviePilot), 60*time.Second)
 	tmdbID, bangumiID := req.TmdbID, req.BangumiID
 	if tmdbID == 0 && bangumiID == 0 {
 		var err error
@@ -1466,6 +1469,125 @@ func (s *Server) moviePilotSubscribe(ctx context.Context,
 	}, nil
 }
 
+// --- async subscribe jobs ---
+// MP POST /subscribe/ can take tens of seconds; blocking the UI on
+// it (old 15s timeout) produced false failures for subscriptions MP
+// had already committed. Subscribe now runs as a background job:
+// callers wait a short grace period, then get state=pending and
+// poll subscribe/status (which reports pending) until active.
+
+type mpSubscribeJob struct {
+	done     chan struct{}
+	result   moviePilotSubscribeResult
+	finished time.Time
+}
+
+func mpSubscribeKeys(title, year, kind string, tmdbID, bangumiID, season int64) []string {
+	keys := []string{fmt.Sprintf("t|%s|%s|%s|%d", kind, mpNormalizeTitle(title), year, season)}
+	if tmdbID > 0 {
+		keys = append(keys, fmt.Sprintf("tmdb|%d|%d", tmdbID, season))
+	}
+	if bangumiID > 0 {
+		keys = append(keys, fmt.Sprintf("bgm|%d|%d", bangumiID, season))
+	}
+	return keys
+}
+
+// mpSubscribeJobFor returns the job matching any alias, pruning
+// finished jobs older than 2 minutes.
+func (s *Server) mpSubscribeJobFor(keys []string) *mpSubscribeJob {
+	s.mpSubMu.Lock()
+	defer s.mpSubMu.Unlock()
+	now := time.Now()
+	for k, j := range s.mpSubJobs {
+		select {
+		case <-j.done:
+			if now.Sub(j.finished) > 2*time.Minute {
+				delete(s.mpSubJobs, k)
+			}
+		default:
+		}
+	}
+	for _, k := range keys {
+		if j := s.mpSubJobs[k]; j != nil {
+			return j
+		}
+	}
+	return nil
+}
+
+func (j *mpSubscribeJob) running() bool {
+	select {
+	case <-j.done:
+		return false
+	default:
+		return true
+	}
+}
+
+// moviePilotSubscribe starts (or joins) a background subscribe job
+// and waits up to the grace period for a final result; otherwise
+// returns state=pending. Duplicate clicks join the same job, so MP
+// never receives a second create for one intent.
+func (s *Server) moviePilotSubscribe(ctx context.Context,
+	req moviePilotSubscribeRequest) (moviePilotSubscribeResult, error) {
+	if err := req.normalize(); err != nil {
+		return moviePilotSubscribeResult{}, err
+	}
+	keys := mpSubscribeKeys(req.Title, string(req.Year), req.Kind,
+		req.TmdbID, req.BangumiID, req.Season)
+	job := s.mpSubscribeJobFor(keys)
+	if job == nil || !job.running() {
+		s.mpSubMu.Lock()
+		if s.mpSubJobs == nil {
+			s.mpSubJobs = map[string]*mpSubscribeJob{}
+		}
+		// Re-check under lock: a concurrent identical request may
+		// have registered while we were looking.
+		job = nil
+		for _, k := range keys {
+			if existing := s.mpSubJobs[k]; existing != nil && existing.running() {
+				job = existing
+				break
+			}
+		}
+		if job == nil {
+			job = &mpSubscribeJob{done: make(chan struct{})}
+			for _, k := range keys {
+				s.mpSubJobs[k] = job
+			}
+			go func() {
+				bg, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+				defer cancel()
+				result, err := s.moviePilotSubscribeSync(bg, req)
+				if err != nil {
+					result = moviePilotSubscribeResult{State: "error", Message: err.Error()}
+				}
+				job.result = result
+				job.finished = time.Now()
+				close(job.done)
+			}()
+		}
+		s.mpSubMu.Unlock()
+	}
+	wait := s.mpSubscribeWait
+	if wait <= 0 {
+		wait = 2500 * time.Millisecond
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-job.done:
+		return job.result, nil
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+	return moviePilotSubscribeResult{
+		Ok: true, State: "pending",
+		Message: "已提交 MoviePilot，正在确认订阅状态…",
+	}, nil
+}
+
 func (s *Server) handleMoviePilotSubscribe(w http.ResponseWriter, r *http.Request) {
 	var req moviePilotSubscribeRequest
 	if !decodeJSON(w, r, &req) {
@@ -1481,8 +1603,12 @@ func (s *Server) handleMoviePilotSubscribe(w http.ResponseWriter, r *http.Reques
 
 type moviePilotStatusResult struct {
 	Configured bool `json:"configured"`
-	// Status: none | active （订阅中） | completed （已完成订阅）.
-	Status string `json:"status,omitempty"`
+	// Status: none | pending （已提交确认中） | active | completed.
+	Status  string `json:"status,omitempty"`
+	Pending bool   `json:"pending,omitempty"`
+	// JobState: error when a finished background job failed and MP
+	// has no such subscription (real failure, retry is safe).
+	JobState string `json:"jobState,omitempty"`
 	// Subscribed is kept for compatibility: true only when active.
 	Subscribed   bool            `json:"subscribed"`
 	Completed    bool            `json:"completed"`
@@ -1501,9 +1627,17 @@ func (s *Server) moviePilotSubscribeStatus(ctx context.Context,
 	if !moviePilotConfigured(base, key, nil) {
 		return moviePilotStatusResult{Message: moviePilotUnconfiguredMsg}
 	}
+	job := s.mpSubscribeJobFor(mpSubscribeKeys(title, year, kind, tmdbID, bangumiID, season))
+	pendingResult := moviePilotStatusResult{
+		Configured: true, Ok: true, Status: "pending", Pending: true,
+		Message: "已提交 MoviePilot，正在确认订阅状态…",
+	}
 	found, err := mpFindExisting(ctx, s.mpClient(base, key),
 		title, year, kind, tmdbID, bangumiID, season)
 	if err != nil {
+		if job != nil && job.running() {
+			return pendingResult
+		}
 		return moviePilotStatusResult{Configured: true, Message: err.Error()}
 	}
 	result := moviePilotStatusResult{Configured: true, Ok: true, Status: "none"}
@@ -1529,6 +1663,18 @@ func (s *Server) moviePilotSubscribeStatus(ctx context.Context,
 		result.State = "completed"
 		result.Subscription = done
 		result.Message = "已完成订阅，不能重复订阅"
+		return result
+	}
+	// MP has nothing (yet): a running job means pending, a finished
+	// failed job is a real error the UI may retry. MP lookup above
+	// wins over job state, so a create that committed despite a
+	// client timeout still reports active, never failure.
+	if job != nil && job.running() {
+		return pendingResult
+	}
+	if job != nil && job.result.State == "error" {
+		result.JobState = "error"
+		result.Message = job.result.Message
 	}
 	return result
 }

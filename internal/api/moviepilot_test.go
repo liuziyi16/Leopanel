@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/liuziyi16/leopanel/internal/secret"
 	"github.com/liuziyi16/leopanel/internal/store"
@@ -20,22 +21,26 @@ import (
 // list/create/media-check/search with X-API-KEY auth and either
 // bare or {success,message,data} envelope responses.
 type mockMoviePilot struct {
-	mu        sync.Mutex
-	subs      []map[string]any
-	search    []map[string]any
-	envelope  bool
-	creates   []map[string]any
-	searchQ   []url.Values
-	hits      int
-	posterKey string
-	nextID    int
-	history   map[string][]map[string]any // mtype -> items
-	historyN  map[string]int              // mtype -> X-Total-Count
-	histHits  int
+	mu          sync.Mutex
+	subs        []map[string]any
+	search      []map[string]any
+	envelope    bool
+	creates     []map[string]any
+	searchQ     []url.Values
+	hits        int
+	posterKey   string
+	nextID      int
+	history     map[string][]map[string]any // mtype -> items
+	historyN    map[string]int              // mtype -> X-Total-Count
+	histHits    int
+	createDelay time.Duration
 }
 
 func (m *mockMoviePilot) handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/subscribe/" && m.createDelay > 0 {
+			time.Sleep(m.createDelay) // MP synchronous create slowness
+		}
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		m.hits++
@@ -760,5 +765,57 @@ func TestMoviePilotMCPGrading(t *testing.T) {
 	if sc = structured(call(readTok, "get_moviepilot_subscribe_status",
 		`{"tmdbId":777}`)); sc["subscribed"] != true {
 		t.Fatalf("status: %v", sc)
+	}
+}
+
+func TestMoviePilotSubscribePendingConfirm(t *testing.T) {
+	srv, h, cookie := newServiceTestServer(t, true)
+	mock, mp := newMockMoviePilot(t, true)
+	configureMoviePilot(t, h, cookie, mp.URL)
+	srv.mpSubscribeWait = 50 * time.Millisecond
+	mock.createDelay = 600 * time.Millisecond
+
+	subscribe := func() moviePilotSubscribeResult {
+		_, resp := doServiceReq(t, h, cookie, "POST", "/api/moviepilot/subscribe",
+			`{"title":"慢剧集","year":"2026","kind":"tv","tmdbId":555}`)
+		var result moviePilotSubscribeResult
+		json.Unmarshal([]byte(resp), &result)
+		return result
+	}
+	// Slow MP create: short wait, pending intermediate state.
+	if result := subscribe(); result.State != "pending" || !result.Ok {
+		t.Fatalf("slow subscribe want pending: %+v", result)
+	}
+	// Duplicate while pending joins the job, no second create.
+	if result := subscribe(); result.State != "pending" {
+		t.Fatalf("duplicate while pending: %+v", result)
+	}
+	// Status reports pending while the job runs.
+	_, resp := doServiceReq(t, h, cookie, "GET",
+		"/api/moviepilot/subscribe/status?tmdbId=555&title="+url.QueryEscape("慢剧集")+"&year=2026&kind=tv", "")
+	var st moviePilotStatusResult
+	json.Unmarshal([]byte(resp), &st)
+	if st.Status != "pending" || !st.Pending {
+		t.Fatalf("status while pending: %+v", st)
+	}
+	// Poll until active; exactly one create reached MP.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		_, resp = doServiceReq(t, h, cookie, "GET",
+			"/api/moviepilot/subscribe/status?tmdbId=555&title="+url.QueryEscape("慢剧集")+"&year=2026&kind=tv", "")
+		json.Unmarshal([]byte(resp), &st)
+		if st.Subscribed {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("never became active: %+v", st)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	mock.mu.Lock()
+	creates := len(mock.creates)
+	mock.mu.Unlock()
+	if creates != 1 {
+		t.Fatalf("creates=%d want 1", creates)
 	}
 }

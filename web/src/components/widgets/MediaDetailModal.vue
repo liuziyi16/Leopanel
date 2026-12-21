@@ -57,9 +57,11 @@ function openOriginal() {
 /* ---------- MoviePilot 订阅 ----------
  * 状态机：checking（查状态中）→ unconfigured（未配置，提示去设置）
  * / idle（可订阅）/ subscribed（已订阅）/ error（失败可重试，附原因）；
- * idle 点订阅 → subscribing → subscribed / error。
+ * idle 点订阅 → subscribing（提交中）→ pending 时 confirming
+ * （已提交确认中，轮询 status）→ subscribed/completed/error。
+ * MP 创建同步且慢，pending 不是失败，绝不显示重试误导重复提交。
  * kind 映射：movies→movie，tv/variety→tv。 */
-type SubState = 'checking' | 'unconfigured' | 'idle' | 'subscribing' | 'subscribed' | 'completed' | 'error'
+type SubState = 'checking' | 'unconfigured' | 'idle' | 'subscribing' | 'confirming' | 'subscribed' | 'completed' | 'error'
 const subState = ref<SubState>('checking')
 const subMessage = ref('')
 const subErrorPhase = ref<'status' | 'subscribe'>('status')
@@ -93,6 +95,10 @@ async function checkSubscribeStatus() {
     } else if (r.subscribed) {
       subState.value = 'subscribed'
       subMessage.value = r.message || ''
+    } else if (r.pending || r.status === 'pending') {
+      subState.value = 'confirming'
+      subMessage.value = r.message || '已提交 MoviePilot，正在确认订阅状态…'
+      void pollConfirm(seq)
     } else {
       subState.value = 'idle'
       // 已配置但状态查询带提示（如 MP 暂时连不上）：仍允许尝试订阅
@@ -101,10 +107,46 @@ async function checkSubscribeStatus() {
   } catch (e) {
     if (seq !== subSeq) return
     // 复查失败不推翻已确认的「已订阅」
-    if (subState.value === 'subscribed' || subState.value === 'completed') return
+    if (subState.value === 'subscribed' || subState.value === 'completed' || subState.value === 'confirming') return
     subState.value = 'error'
     subErrorPhase.value = 'status'
     subMessage.value = errorText(e)
+  }
+}
+
+
+// confirming 轮询：每 2s 查 status，最长约 90s。active/completed
+// 落定；jobState=error 是真实失败可重试；超时仍 confirming 并
+// 提示稍后查看（已提交，不谎报失败）。seq 失效（关闭/重试）即停。
+async function pollConfirm(seq: number) {
+  for (let i = 0; i < 45; i++) {
+    await new Promise((r) => setTimeout(r, 2000))
+    if (seq !== subSeq || subState.value !== 'confirming') return
+    try {
+      const r = await moviepilotApi.subscribeStatus(subscribeInput())
+      if (seq !== subSeq) return
+      if (r.status === 'completed' || r.completed) {
+        subState.value = 'completed'
+        subMessage.value = r.message || '已完成订阅，不能重复订阅'
+        return
+      }
+      if (r.subscribed) {
+        subState.value = 'subscribed'
+        subMessage.value = r.message || '已在 MoviePilot 订阅中'
+        return
+      }
+      if (r.jobState === 'error') {
+        subState.value = 'error'
+        subErrorPhase.value = 'subscribe'
+        subMessage.value = r.message || 'MoviePilot 订阅失败'
+        return
+      }
+    } catch {
+      // 单次轮询失败继续下一轮，不推翻已提交状态
+    }
+  }
+  if (seq === subSeq && subState.value === 'confirming') {
+    subMessage.value = '已提交 MoviePilot，确认超时，可关闭后稍后在订阅列表查看'
   }
 }
 
@@ -120,7 +162,11 @@ async function subscribe() {
   try {
     const r = await moviepilotApi.subscribe(subscribeInput())
     if (seq !== subSeq) return
-    if (r.ok && r.state === 'completed') {
+    if (r.ok && r.state === 'pending') {
+      subState.value = 'confirming'
+      subMessage.value = r.message || '已提交 MoviePilot，正在确认订阅状态…'
+      void pollConfirm(seq)
+    } else if (r.ok && r.state === 'completed') {
       subState.value = 'completed'
       subMessage.value = r.message || '已完成订阅，不能重复订阅'
     } else if (r.ok && (r.state === 'subscribed' || r.state === 'already')) {
@@ -147,7 +193,9 @@ const subButtonLabel = computed(() => {
     case 'unconfigured':
       return '未配置 MoviePilot'
     case 'subscribing':
-      return '订阅中…'
+      return '提交中…'
+    case 'confirming':
+      return '已提交，确认中…'
     case 'subscribed':
       return '订阅中'
     case 'completed':
@@ -163,6 +211,7 @@ const subButtonDisabled = computed(
     subState.value === 'checking' ||
     subState.value === 'unconfigured' ||
     subState.value === 'subscribing' ||
+    subState.value === 'confirming' ||
     subState.value === 'subscribed' ||
     subState.value === 'completed',
 )
@@ -174,7 +223,7 @@ const subHint = computed(() => {
     )
   }
   if (subState.value === 'error') return subMessage.value
-  if (subState.value === 'subscribed' || subState.value === 'completed' || subState.value === 'idle')
+  if (subState.value === 'subscribed' || subState.value === 'completed' || subState.value === 'idle' || subState.value === 'confirming')
     return subMessage.value
   return ''
 })
@@ -194,7 +243,8 @@ onMounted(async () => {
     if (
       (detail.value.tmdbId != null || detail.value.bangumiId != null) &&
       subState.value !== 'subscribed' &&
-      subState.value !== 'subscribing'
+      subState.value !== 'subscribing' &&
+      subState.value !== 'confirming'
     ) {
       void checkSubscribeStatus()
     }

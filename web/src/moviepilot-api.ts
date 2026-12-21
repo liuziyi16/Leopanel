@@ -69,14 +69,17 @@ export interface MoviePilotSubscribeInput {
 
 export interface MoviePilotSubscribeResult {
   ok: boolean
-  state: 'subscribed' | 'already' | 'completed' | 'error'
+  state: 'subscribed' | 'already' | 'completed' | 'pending' | 'error'
   message?: string
 }
 
 export interface MoviePilotSubscribeStatus {
   configured: boolean
-  /** none 未订阅 / active 订阅中 / completed 已完成订阅 */
-  status?: 'none' | 'active' | 'completed'
+  /** none 未订阅 / pending 已提交确认中 / active 订阅中 / completed 已完成 */
+  status?: 'none' | 'pending' | 'active' | 'completed'
+  pending?: boolean
+  /** error = 后台订阅任务真实失败（MP 无此订阅），可安全重试 */
+  jobState?: string
   subscribed: boolean
   completed?: boolean
   message?: string

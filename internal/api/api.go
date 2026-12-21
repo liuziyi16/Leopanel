@@ -51,6 +51,11 @@ type Server struct {
 	// MoviePilot active-list stale cache (serve last good on timeout).
 	mpActiveMu    sync.Mutex
 	mpActiveCache mpActiveCacheEntry
+	// MoviePilot subscribe jobs: MP create is synchronous and can
+	// take >15s; jobs run in background, callers get pending.
+	mpSubMu         sync.Mutex
+	mpSubJobs       map[string]*mpSubscribeJob
+	mpSubscribeWait time.Duration // grace wait before pending (tests)
 
 	// Card health-dot probe cache (see card_health.go).
 	healthMu       sync.Mutex
