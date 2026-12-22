@@ -1,4 +1,6 @@
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { greetingForMarks, type AlmanacMark } from '../almanac'
+import { loadAlmanac } from '../almanac-api'
 
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
 
@@ -12,10 +14,38 @@ function greetingOf(hour: number): string {
   return '夜深了'
 }
 
-/** 秒级时钟 + 问候语/日期文案 */
+function dateKey(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+/**
+ * 秒级时钟 + 问候语/日期文案。
+ * 问候语：节气/节假日当天换成 almanac 文案表里的专属问候（后端算日期），
+ * 普通日子（或标记拉取失败）回落时段问候。greetingSpecial 供布局区分
+ * 长文案（桌面端独占一行，避免挤时钟列）。
+ */
 export function useClock() {
   const now = ref(new Date())
   let timer: number | undefined
+
+  const marks = ref<AlmanacMark[]>([])
+  const loadedYear = ref(0)
+  async function loadMarks(year: number) {
+    const list = await loadAlmanac(year)
+    // 跨年瞬间旧请求后到不覆盖新年份
+    if (now.value.getFullYear() === year) {
+      marks.value = list
+      loadedYear.value = year
+    }
+  }
+  watch(
+    () => now.value.getFullYear(),
+    (year) => {
+      if (year !== loadedYear.value) void loadMarks(year)
+    },
+    { immediate: true },
+  )
 
   onMounted(() => {
     timer = window.setInterval(() => {
@@ -28,9 +58,15 @@ export function useClock() {
 
   const pad = (n: number) => String(n).padStart(2, '0')
 
+  const special = computed(() => {
+    const key = dateKey(now.value)
+    return greetingForMarks(marks.value.filter((m) => m.date === key))
+  })
+
   return {
     now,
-    greeting: computed(() => greetingOf(now.value.getHours())),
+    greeting: computed(() => special.value?.text ?? greetingOf(now.value.getHours())),
+    greetingSpecial: computed(() => special.value !== null),
     dateText: computed(
       () =>
         `${now.value.getMonth() + 1} 月 ${now.value.getDate()} 日 ${WEEKDAYS[now.value.getDay()]}`,

@@ -229,7 +229,32 @@ func (s *Server) mcpExtraTools() []mcpTool {
 			},
 		},
 	}
-	return append(tools, s.mcpImportantDateTools()...)
+	tools = append(tools, s.mcpImportantDateTools()...)
+	return append(tools, mcpTool{
+		Name: "get_almanac",
+		Description: "列出某公历年的节气与节日标记（24 节气 + 元旦/春节/除夕/元宵/端午/中秋/国庆等内置节日），" +
+			"与首页问候语、日历小组件同一数据源（GET /api/almanac）。每条 {date,name,kind:jieqi|festival,priority}，" +
+			"priority 高者为同一天的主标记。year 缺省为今年，范围 1900..2100。",
+		Schema: objSchema(map[string]any{
+			"year": intProp("公历年份 1900..2100，缺省今年"),
+		}),
+		Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+			var a struct {
+				Year *int `json:"year"`
+			}
+			if err := json.Unmarshal(args, &a); err != nil {
+				return nil, errors.New("参数无效: " + err.Error())
+			}
+			year := s.now().Year()
+			if a.Year != nil {
+				year = *a.Year
+			}
+			if year < 1900 || year > 2100 {
+				return nil, errors.New("year 须在 1900..2100 之间")
+			}
+			return map[string]any{"year": year, "marks": store.AlmanacMarks(year)}, nil
+		},
+	})
 }
 
 // --- important dates （重要日期提醒） ---

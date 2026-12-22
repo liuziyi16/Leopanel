@@ -222,6 +222,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerTodoRoutes(mux)
 	s.registerWidgetRoutes(mux)
 	s.registerImportantDateRoutes(mux)
+	s.registerAlmanacRoutes(mux)
 
 	mux.Handle("/", webui.Handler())
 	// gzip outside, ETag/no-store inside: the validator is computed

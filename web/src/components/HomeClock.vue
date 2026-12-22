@@ -5,7 +5,7 @@ import { computed } from 'vue'
 import { useClock } from '../composables/useClock'
 import { toLunar } from '../lunar'
 
-const { now, greeting } = useClock()
+const { now, greeting, greetingSpecial } = useClock()
 
 const pad = (n: number) => String(n).padStart(2, '0')
 const WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六']
@@ -28,7 +28,7 @@ const lunarText = computed(() => {
       <h1 class="clock" aria-label="当前时间">
         {{ timeMain }}<span class="clock-sec">:{{ timeSec }}</span>
       </h1>
-      <p class="greeting">{{ greeting }}</p>
+      <p class="greeting" :class="{ special: greetingSpecial }">{{ greeting }}</p>
     </div>
     <p class="date-line">
       <span class="date-main">{{ dateText }}</span>
@@ -47,8 +47,8 @@ const lunarText = computed(() => {
 .clock-row {
   display: flex;
   align-items: baseline;
-  gap: 14px;
-  flex-wrap: nowrap;
+  gap: 2px 14px;
+  flex-wrap: wrap;
   min-width: 0;
 }
 .greeting {
@@ -61,6 +61,11 @@ const lunarText = computed(() => {
   color: color-mix(in srgb, var(--accent) 26%, var(--text-2));
   letter-spacing: 0.08em;
   white-space: nowrap;
+}
+/* 节气/节日长问候：桌面时钟列窄（290–380px），独占一行不挤时钟；
+   移动端整行宽够，同行放下、放不下自动换行 */
+.greeting.special {
+  flex-basis: 100%;
 }
 :global(:root[data-wallpaper='on']) .greeting {
   text-shadow: 0 1px 10px rgba(0, 0, 0, 0.22);
@@ -111,7 +116,12 @@ const lunarText = computed(() => {
 }
 @media (max-width: 720px) {
   .clock-row {
-    gap: 12px;
+    gap: 2px 12px;
+  }
+  .greeting.special {
+    flex-basis: auto;
+    min-width: 0;
+    white-space: normal;
   }
   .greeting {
     font-size: 14px;

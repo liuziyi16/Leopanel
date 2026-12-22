@@ -11,14 +11,20 @@ import {
   importantDatesApi,
   type ImportantDate,
 } from '../../important-dates-api'
+import { marksByDate, type AlmanacMark } from '../../almanac'
+import { loadAlmanac } from '../../almanac-api'
 import { toLunar } from '../../lunar'
 import { dueDateStr, todayStr, todoApi, type Todo } from '../../todo-api'
 import type { CalendarWidgetData, WidgetInstance } from '../../widget-api'
 import WidgetShell from './WidgetShell.vue'
 
 /**
- * 日历小组件：月历网格 + 农历小字 + 待办截止点 + 重要日期整格紫色底（nextDate 当天）。
+ * 日历小组件：月历网格 + 农历小字 + 节气/节日标记 + 待办截止点 +
+ * 重要日期整格紫色底（nextDate 当天）。
  * weekStart/showLunar 以后端 data 为准，缺失时回落全局设置/默认；
+ * 节气/节日走 /api/almanac（后端与重要日期同一历法表），格子小字优先
+ * 显示主标记名（节气绿/节日红），农历让位；2x1 无小字时日期数字着色，
+ * 完整名单在悬停提示与点选面板里。
  * 待办走 todo-api（计划内 + 我的一天合并去重），点日期看当天待办并可快速添加。
  */
 const props = defineProps<{
@@ -33,7 +39,9 @@ const size = computed(() => props.instance.size || '2x2')
 const weekStart = computed(
   () => props.data?.weekStart ?? panelSettings.value?.calendarWeekStart ?? 'monday',
 )
-const showLunar = computed(() => props.data?.showLunar !== false && size.value === '2x2')
+const showLunar = computed(() => props.data?.showLunar !== false)
+/** 格子小字（农历/节气节日名）只在双高尺寸放得下；2x1 靠数字着色+提示 */
+const showSubLabel = computed(() => size.value === '2x2' || size.value === '4x2')
 
 function parseToday(): Date {
   const t = props.data?.today
@@ -137,7 +145,10 @@ interface Cell {
   key: string
   inMonth: boolean
   isToday: boolean
-  lunarLabel: string
+  /** 格子小字：节气/节日主标记名优先，其次农历 */
+  subLabel: string
+  markKind: 'jieqi' | 'festival' | ''
+  markNames: string
   todoCount: number
   hasOverdue: boolean
   importantCount: number
@@ -198,6 +209,27 @@ async function loadImportantDates() {
     importantInFlight = false
   }
 }
+
+/* ---------- 节气/节日标记：按年拉取（含相邻年，跨年月历格子要用） ---------- */
+const almanacMarks = ref<AlmanacMark[]>([])
+const almanacYearsLoaded = new Set<number>()
+async function loadAlmanacYears(centerYear: number) {
+  const years = [centerYear - 1, centerYear, centerYear + 1].filter(
+    (y) => y >= 1900 && y <= 2100 && !almanacYearsLoaded.has(y),
+  )
+  if (!years.length) return
+  years.forEach((y) => almanacYearsLoaded.add(y))
+  const lists = await Promise.all(years.map((y) => loadAlmanac(y)))
+  if (disposed) return
+  const seen = new Set(almanacMarks.value.map((m) => `${m.date}|${m.name}`))
+  for (const list of lists) {
+    for (const m of list) {
+      if (!seen.has(`${m.date}|${m.name}`)) almanacMarks.value.push(m)
+    }
+  }
+}
+watch(viewYear, (y) => void loadAlmanacYears(y), { immediate: true })
+const almanacByDate = computed(() => marksByDate(almanacMarks.value))
 
 let refreshTimer: number | undefined
 onMounted(() => {
@@ -262,12 +294,17 @@ const cells = computed<Cell[]>(() => {
     const date = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i)
     const key = todayStr(date)
     const dayTodos = todosByDate.value.get(key) ?? []
+    const dayMarks = almanacByDate.value.get(key) ?? []
     out.push({
       date,
       key,
       inMonth: date.getMonth() === viewMonth.value,
       isToday: key === todayKey,
-      lunarLabel: showLunar.value ? (toLunar(date)?.label ?? '') : '',
+      subLabel: showSubLabel.value
+        ? (dayMarks[0]?.name ?? (showLunar.value ? (toLunar(date)?.label ?? '') : ''))
+        : '',
+      markKind: dayMarks[0]?.kind ?? '',
+      markNames: dayMarks.map((m) => m.name).join('、'),
       todoCount: dayTodos.length,
       hasOverdue: dayTodos.some((t) => t.dueAt && dueDateStr(t.dueAt) === key && key < todayKey),
       importantCount: importantByDate.value.get(key)?.length ?? 0,
@@ -279,13 +316,21 @@ const cells = computed<Cell[]>(() => {
   return out
 })
 
-/** 日期格悬停详情文案（FloatingTip 全局浮层）：重要日期标题 + 待办数 */
+/** 日期格悬停详情文案（FloatingTip 全局浮层）：节气/节日 + 重要日期标题 + 待办数 */
 function cellDetail(cell: Cell): string {
   const parts: string[] = []
+  // 重要日期条目常与内置节日同名（如中秋节/清明），提示里不重复列
+  const markNames = cell.markNames
+    .split('、')
+    .filter((n) => n && !cell.importantTitles.includes(n))
+    .join('、')
+  if (markNames) parts.push(markNames)
   if (cell.importantTitles) parts.push(cell.importantTitles)
   if (cell.todoCount) parts.push(`${cell.todoCount} 项待办${cell.hasOverdue ? '（含逾期）' : ''}`)
   return parts.join(' · ')
 }
+
+const todayMarks = computed(() => almanacByDate.value.get(todayStr(today.value)) ?? [])
 
 const monthTodoCount = computed(() => {
   const prefix = `${viewYear.value}-${String(viewMonth.value + 1).padStart(2, '0')}-`
@@ -313,6 +358,14 @@ const selectedTodos = computed(() =>
 const selectedImportant = computed(() =>
   selected.value ? (importantByDate.value.get(selected.value) ?? []) : [],
 )
+/** 点选日的节气/节日（与重要日期同名的不重复列，重要日期行已展示） */
+const selectedMarks = computed(() => {
+  if (!selected.value) return []
+  const titles = selectedImportant.value.map((i) => importantDateDisplayTitle(i))
+  return (almanacByDate.value.get(selected.value) ?? []).filter(
+    (m) => !titles.some((t) => t.includes(m.name)),
+  )
+})
 const selectedLabel = computed(() => {
   if (!selected.value) return ''
   const [y, m, d] = selected.value.split('-').map(Number)
@@ -388,6 +441,9 @@ function onRefresh() {
         {{ today.getMonth() + 1 }}月 · 周{{ '日一二三四五六'[today.getDay()] }}
       </div>
       <div v-if="todayLunar" class="mini-lunar">{{ todayLunar.full }}</div>
+      <div v-if="todayMarks.length" class="mini-mark" :class="todayMarks[0].kind">
+        {{ todayMarks.map((m) => m.name).join(' · ') }}
+      </div>
       <div v-if="todosLoaded" class="mini-todos faint small">
         本月 {{ monthTodoCount }} 项待办
         <template v-if="monthImportantCount">
@@ -446,13 +502,20 @@ function onRefresh() {
             today: cell.isToday,
             important: cell.importantCount > 0,
             selected: selected === cell.key,
+            'has-mark': !!cell.markKind,
+            'mark-jieqi': cell.markKind === 'jieqi',
+            'mark-festival': cell.markKind === 'festival',
           }"
-          :aria-label="`${cell.key}${cell.todoCount ? `，${cell.todoCount} 项待办` : ''}${cell.importantTitles ? `，重要日期：${cell.importantTitles}` : ''}`"
+          :aria-label="`${cell.key}${cell.markNames ? `，${cell.markNames}` : ''}${cell.todoCount ? `，${cell.todoCount} 项待办` : ''}${cell.importantTitles ? `，重要日期：${cell.importantTitles}` : ''}`"
           :data-float-tip="cellDetail(cell) || undefined"
           @click="onCellClick(cell)"
         >
           <span class="cell-day">{{ cell.date.getDate() }}</span>
-          <span v-if="cell.lunarLabel" class="cell-lunar">{{ cell.lunarLabel }}</span>
+          <span
+            v-if="cell.subLabel"
+            class="cell-lunar"
+            :class="{ 'sub-mark': !!cell.markKind }"
+          >{{ cell.subLabel }}</span>
           <span v-if="cell.todoCount" class="cell-dots" aria-hidden="true">
             <i
               v-for="i in Math.min(cell.todoCount, 3)"
@@ -470,6 +533,10 @@ function onRefresh() {
           <button class="icon-btn" aria-label="关闭" @click="selected = null">✕</button>
         </div>
         <div class="day-todos">
+          <div v-for="m in selectedMarks" :key="`mark-${m.name}`" class="day-todo">
+            <span class="mark-badge" :class="m.kind">{{ m.kind === 'jieqi' ? '节气' : '节日' }}</span>
+            <span class="day-todo-title">{{ m.name }}</span>
+          </div>
           <div v-for="d in selectedImportant" :key="`date-${d.id}`" class="day-todo">
             <span aria-hidden="true">{{ importantDateTypeIcon(d.type) }}</span>
             <span class="day-todo-title" :title="d.tip || undefined">
@@ -482,7 +549,7 @@ function onRefresh() {
             <span v-if="t.important" class="star" aria-label="重要">★</span>
             <span class="day-todo-title">{{ t.title }}</span>
           </div>
-          <div v-if="!selectedTodos.length && !selectedImportant.length" class="faint small">
+          <div v-if="!selectedTodos.length && !selectedImportant.length && !selectedMarks.length" class="faint small">
             这一天没有待办
           </div>
         </div>
@@ -529,6 +596,21 @@ function onRefresh() {
   font-size: 12.5px;
   color: var(--text-3);
   margin-top: 2px;
+}
+.mini-mark {
+  font-size: 12.5px;
+  font-weight: 650;
+  margin-top: 2px;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mini-mark.jieqi {
+  color: var(--green);
+}
+.mini-mark.festival {
+  color: var(--red);
 }
 .mini-todos {
   margin-top: 4px;
@@ -753,6 +835,58 @@ function onRefresh() {
   color: var(--text-3);
   white-space: nowrap;
   transform: scale(0.95);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 节气/节日小字着色（压过重要日期紫字：名称本身就是信息） */
+.cell.mark-jieqi .cell-lunar.sub-mark {
+  color: var(--green);
+  font-weight: 650;
+}
+.cell.mark-festival .cell-lunar.sub-mark {
+  color: var(--red);
+  font-weight: 650;
+}
+/* 今天格底色 accent，标记小字保持白色可读 */
+.cell.today .cell-lunar.sub-mark {
+  color: rgba(255, 255, 255, 0.92);
+}
+/* 2x1 无小字：日期数字着色示意节气/节日，详情看悬停/点选 */
+.cal-grid.compact .cell.mark-jieqi:not(.today) .cell-day {
+  color: var(--green);
+  font-weight: 700;
+}
+.cal-grid.compact .cell.mark-festival:not(.today) .cell-day {
+  color: var(--red);
+  font-weight: 700;
+}
+.mark-badge {
+  flex: none;
+  font-size: 11px;
+  font-weight: 650;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+}
+.mark-badge.jieqi {
+  color: var(--green);
+}
+.mark-badge.festival {
+  color: var(--red);
+}
+/* 深色主题下 --green/--red 偏暗，小字提亮一档 */
+:global(:root[data-theme='dark']) .cell.mark-jieqi:not(.today) .cell-lunar.sub-mark,
+:global(:root[data-theme='dark']) .cal-grid.compact .cell.mark-jieqi:not(.today) .cell-day,
+:global(:root[data-theme='dark']) .mini-mark.jieqi,
+:global(:root[data-theme='dark']) .mark-badge.jieqi {
+  color: #4ade80;
+}
+:global(:root[data-theme='dark']) .cell.mark-festival:not(.today) .cell-lunar.sub-mark,
+:global(:root[data-theme='dark']) .cal-grid.compact .cell.mark-festival:not(.today) .cell-day,
+:global(:root[data-theme='dark']) .mini-mark.festival,
+:global(:root[data-theme='dark']) .mark-badge.festival {
+  color: #f87171;
 }
 .cell-dots {
   display: inline-flex;
