@@ -243,3 +243,50 @@ func TestMagpieConfigAndUsage(t *testing.T) {
 		t.Fatalf("magpie cache miss: %d -> %d", hitsAfterFirst, hits.Load())
 	}
 }
+
+// 打开地址三件套（内/外/自定义）全链路：创建回显、状态卡下发、
+// 更新保留、非法外网地址拒绝。前端按内/外/自动选址依赖这三个字段。
+func TestServiceOpenURLTrio(t *testing.T) {
+	_, h, cookie := newServiceTestServer(t, true)
+	code, body := doServiceReq(t, h, cookie, http.MethodPost, "/api/services",
+		`{"type":"qb","name":"qB","url":"http://192.168.1.10:8080",`+
+			`"openUrl":"http://192.168.1.10:8080","openUrlWan":"https://qb.example.com",`+
+			`"openUrlCustom":"http://100.68.2.33:8080",`+
+			`"auth":{"username":"u","password":"p"},"config":{}}`)
+	if code != http.StatusOK {
+		t.Fatalf("create = %d %s", code, body)
+	}
+	for _, want := range []string{`"openUrlWan":"https://qb.example.com"`, `"openUrlCustom":"http://100.68.2.33:8080"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("create response missing %s: %s", want, body)
+		}
+	}
+	var created struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(body), &created); err != nil {
+		t.Fatal(err)
+	}
+	// 状态卡下发三件套（前端选址数据源）
+	code, body = doServiceReq(t, h, cookie, http.MethodGet, "/api/services/status", "")
+	if code != http.StatusOK || !strings.Contains(body, `"openUrlWan":"https://qb.example.com"`) ||
+		!strings.Contains(body, `"openUrlCustom":"http://100.68.2.33:8080"`) {
+		t.Errorf("status = %d %s", code, body)
+	}
+	// 更新（启停切换同形请求带回三件套）不丢失
+	code, body = doServiceReq(t, h, cookie, http.MethodPut,
+		fmt.Sprintf("/api/services/%d", created.ID),
+		`{"type":"qb","name":"qB","url":"http://192.168.1.10:8080",`+
+			`"openUrl":"http://192.168.1.10:8080","openUrlWan":"https://qb.example.com",`+
+			`"openUrlCustom":"http://100.68.2.33:8080","enabled":false,"config":{}}`)
+	if code != http.StatusOK || !strings.Contains(body, `"openUrlWan":"https://qb.example.com"`) {
+		t.Errorf("update = %d %s", code, body)
+	}
+	// 非法外网打开地址拒绝
+	code, _ = doServiceReq(t, h, cookie, http.MethodPost, "/api/services",
+		`{"type":"qb","name":"bad","url":"http://192.168.1.10:8080",`+
+			`"openUrlWan":"javascript:alert(1)","auth":{"username":"u","password":"p"},"config":{}}`)
+	if code != http.StatusBadRequest {
+		t.Errorf("bad openUrlWan create = %d, want 400", code)
+	}
+}

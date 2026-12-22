@@ -12,7 +12,9 @@ import {
   type ServiceType,
 } from '../service-api'
 import { ApiError, peekSnapshot } from '../api'
-import { normalizeUrl } from '../utils'
+import { borrowCardAddresses } from '../utils'
+import { pickUrl } from '../composables/useNetwork'
+import type { Card } from '../types'
 import DownloaderDetailModal from './DownloaderDetailModal.vue'
 
 /* SWR 快照首绘：上次服务状态同步画出（服务区高度即定型，不再等接口
@@ -20,6 +22,7 @@ import DownloaderDetailModal from './DownloaderDetailModal.vue'
 const snapStatus = peekSnapshot<{ cards: ServiceStatusCard[] }>('/api/services/status')
 const cards = ref<ServiceStatusCard[]>(snapStatus?.cards ?? [])
 const statusLoaded = ref(!!snapStatus)
+const props = defineProps<{ navCards?: Card[] }>()
 const emit = defineEmits<{ 'update:hasServices': [value: boolean] }>()
 watch(() => cards.value.length > 0, (v) => emit('update:hasServices', v), { immediate: true })
 
@@ -239,11 +242,28 @@ function dailySummary(card: ServiceStatusCard): string {
   return `近 ${dailyDaysOf(card)} 天合计 ${formatKwh(total)} kWh · 日均 ${formatKwh(total / vals.length)} kWh`
 }
 
+/**
+ * 服务卡片跳转地址：跟随内/外/自动（含自动 Tailscale 优先），与导航
+ * 卡片同一 pickUrl。服务显式填的外网/自定义优先；没填时借同 host:port
+ * 导航卡片的外网/自定义（如 DockerAPP 里的 qB 卡已维护的地址）。
+ */
+function serviceUrl(card: ServiceStatusCard): string {
+  const borrowed =
+    card.openUrlWan || card.openUrlCustom
+      ? { wan: '', custom: '' }
+      : borrowCardAddresses(card.openUrl || '', props.navCards ?? [])
+  return pickUrl({
+    lan: card.openUrl,
+    wan: card.openUrlWan || borrowed.wan,
+    custom: card.openUrlCustom || borrowed.custom,
+  })
+}
+
 function posterUrl(card: ServiceStatusCard, item: LatestItem): string {
   return `/api/services/${card.id}/emby/poster/${encodeURIComponent(item.id)}`
 }
 function openLatest(card: ServiceStatusCard, item: LatestItem) {
-  const base = normalizeUrl(card.openUrl || '')
+  const base = serviceUrl(card)
   if (!base) return
   window.open(
     `${base.replace(/\/$/, '')}/web/index.html#!/item?id=${encodeURIComponent(item.id)}`,
@@ -334,7 +354,7 @@ const TYPE_META: Record<ServiceType, { label: string; gradient: string }> = {
 }
 
 function isClickable(card: ServiceStatusCard): boolean {
-  return isDownloaderType(card.type) || !!card.openUrl
+  return isDownloaderType(card.type) || !!serviceUrl(card)
 }
 
 function openCard(card: ServiceStatusCard) {
@@ -346,7 +366,7 @@ function openCard(card: ServiceStatusCard) {
 }
 
 function openWebUi(card: ServiceStatusCard) {
-  const url = normalizeUrl(card.openUrl || '')
+  const url = serviceUrl(card)
   if (url) window.open(url, '_blank', 'noopener')
 }
 
@@ -454,7 +474,7 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
               {{ card.online ? '已连接' : '离线' }}
             </span>
             <button
-              v-if="card.openUrl"
+              v-if="serviceUrl(card)"
               class="icon-btn open-btn dyn-btn"
               style="--dyn-w: 5.6em"
               aria-label="打开 WebUI"
@@ -730,7 +750,7 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
       :id="detailCard.id"
       :name="detailCard.name"
       :type="detailCard.type"
-      :open-url="detailCard.openUrl"
+      :open-url="serviceUrl(detailCard)"
       @close="detailCard = null"
     />
   </section>

@@ -32,7 +32,7 @@ import type {
   Group,
   GroupDisplayMode,
 } from '../types'
-import { copyText, isImeComposing, isTailscaleAddress, normalizeUrl, sessionGet, sessionSet } from '../utils'
+import { copyText, isImeComposing, normalizeUrl, sessionGet, sessionSet } from '../utils'
 import { widgetApi, type ContainerInfo } from '../widget-api'
 import AlertsBar from './AlertsBar.vue'
 import BookmarkImportModal from './BookmarkImportModal.vue'
@@ -71,7 +71,7 @@ const emit = defineEmits<{
   navigateSettings: []
 }>()
 
-const { effective: networkMode, isManual: netIsManual, isTailscaleClient, setNetworkMode } = useNetwork()
+const { effective: networkMode, isManual: netIsManual, isTailscaleClient, setNetworkMode, pickUrl } = useNetwork()
 
 const groups = ref<Group[]>([])
 const cards = ref<Card[]>([])
@@ -184,7 +184,7 @@ const searchResultTotal = computed(() => {
    点选/回车经注册回调回本页（打开卡片/引擎跳转逻辑不变）。
    卸载时注销并复位共享状态，切走再回来不残留搜索/编辑模式。 */
 watch(
-  [searchResults, searchResultTotal, networkMode],
+  [searchResults, searchResultTotal, networkMode, netIsManual, isTailscaleClient],
   ([items, total]) => {
     publishSearchResults(
       items.map((r) => ({
@@ -276,19 +276,7 @@ async function resetFrequent() {
 }
 
 function cardUrl(card: Card): string {
-  // 自动模式 + 来源在 Tailscale 段：优先卡片里同为 Tailscale 的地址
-  // （不管填在自定义/外网/内网哪个字段，100.64.0.0/10 或 *.ts.net），
-  // 这样手机开 Tailscale 时走 NAS 的 100.x 地址而不是公网域名。
-  // 手动内/外严格按手动语义，不做此优先。
-  if (!netIsManual.value && isTailscaleClient.value) {
-    const ts = [card.customUrl, card.wanUrl, card.lanUrl].find(
-      (u) => u?.trim() && isTailscaleAddress(u),
-    )
-    if (ts) return normalizeUrl(ts)
-  }
-  const primary = networkMode.value === 'lan' ? card.lanUrl : card.wanUrl
-  const fallback = networkMode.value === 'lan' ? card.wanUrl : card.lanUrl
-  return normalizeUrl(primary || fallback || card.customUrl || '')
+  return pickUrl({ lan: card.lanUrl, wan: card.wanUrl, custom: card.customUrl })
 }
 
 function openCard(card: Card) {
@@ -424,8 +412,6 @@ onUnmounted(() => {
 /* ---------- 绑定容器的指标轮询（有绑定卡片才轮询，10s，页面隐藏暂停） ---------- */
 const containers = ref<ContainerInfo[]>([])
 const containersLoaded = ref(false)
-const containersAvailable = ref(true)
-const containersError = ref('')
 const hasBoundCards = computed(() => cards.value.some((c) => c.containerName?.trim()))
 let containerTimer: ReturnType<typeof setInterval> | null = null
 let containerFetching = false
@@ -435,17 +421,13 @@ async function fetchContainers() {
   containerFetching = true
   try {
     const res = await widgetApi.containers()
-    containersAvailable.value = res.available
-    containersError.value = res.error ?? ''
-    // Docker 不可用时不要用空列表覆盖上次成功结果
-    if (res.available) containers.value = res.containers ?? []
+    containers.value = res.containers ?? []
   } catch (e) {
     if (e instanceof ApiError && e.status === 401 && containerTimer) {
       clearInterval(containerTimer)
       containerTimer = null
     }
-    containersAvailable.value = false
-    containersError.value = errorText(e)
+    // 拉不到就保留上次数据；首次失败则卡片显示「未找到容器」
     if (!containersLoaded.value) containers.value = []
   } finally {
     containersLoaded.value = true
@@ -481,15 +463,9 @@ function containerFor(card: Card): ContainerInfo | null {
   if (!card.containerName?.trim()) return null
   return containers.value.find((c) => c.name === card.containerName) ?? null
 }
-function containerUnavailableFor(card: Card): boolean {
-  return !!card.containerName?.trim() && containersLoaded.value && !containersAvailable.value
-}
 function containerMissingFor(card: Card): boolean {
   return (
-    !!card.containerName?.trim() &&
-    containersLoaded.value &&
-    containersAvailable.value &&
-    !containerFor(card)
+    !!card.containerName?.trim() && containersLoaded.value && !containerFor(card)
   )
 }
 
@@ -1051,18 +1027,6 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
 
     <AlertsBar @navigate="emit('navigateConsole', $event)" />
 
-    <div
-      v-if="hasBoundCards && containersLoaded && !containersAvailable"
-      class="autobind-banner docker-unavailable-banner glass"
-      role="status"
-    >
-      <span>
-        🐳 Docker 状态不可用，已绑定的容器卡片暂不显示实时状态。
-        <template v-if="containersError">（{{ containersError }}）</template>
-        若刚重启过 Docker 或 Container Manager，可重启 Leopanel 容器重新挂载 docker.sock。
-      </span>
-    </div>
-
     <FrequentBar
       v-if="frequentItems.length && !searching"
       :items="frequentItems"
@@ -1111,7 +1075,7 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
     </div>
 
     <div id="leo-services">
-      <ServiceCards @update:has-services="hasServices = $event" />
+      <ServiceCards :nav-cards="cards" @update:has-services="hasServices = $event" />
     </div>
     <div id="leo-widgets">
       <WidgetGrid :edit-mode="editMode" />
@@ -1198,8 +1162,6 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
             :drop-after="dropCard?.id === card.id && dropCard.pos === 'after'"
             :container="containerFor(card)"
             :container-missing="containerMissingFor(card)"
-            :container-unavailable="containerUnavailableFor(card)"
-            :container-error="containersError"
             :health="healthEnabled ? (healthByCard[card.id] ?? null) : null"
             @click="openCard"
             @open-url="openCardUrl"

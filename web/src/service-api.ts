@@ -36,6 +36,8 @@ export interface ServiceIntegration {
   name: string
   url: string
   openUrl: string
+  openUrlWan: string
+  openUrlCustom: string
   enabled: boolean
   sort: number
   hasAuth: boolean
@@ -49,6 +51,8 @@ export interface ServiceInput {
   name: string
   url: string
   openUrl: string
+  openUrlWan: string
+  openUrlCustom: string
   enabled: boolean
   auth?: ServiceAuth
   config: ServiceConfig
@@ -93,6 +97,8 @@ export interface ServiceStatusCard {
   type: ServiceType
   name: string
   openUrl: string
+  openUrlWan: string
+  openUrlCustom: string
   online: boolean
   error: string
   stats: ServiceStat[]

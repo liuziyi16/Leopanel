@@ -7,7 +7,10 @@ import {
   type EmbyHistory,
   type ServiceStatusCard,
 } from '../service-api'
-import { normalizeUrl } from '../utils'
+import { borrowCardAddresses } from '../utils'
+import { pickUrl } from '../composables/useNetwork'
+import { api } from '../api'
+import type { Card } from '../types'
 import { formatDateTime } from '../utils'
 
 const daysOptions = [7, 30, 90]
@@ -44,9 +47,14 @@ interface LatestItem {
 }
 const latestCard = ref<ServiceStatusCard | null>(null)
 const latestItems = ref<LatestItem[]>([])
+const navCards = ref<Card[]>([])
 async function loadLatest() {
   try {
-    const cards = await serviceApi.serviceStatus()
+    const [cards, nav] = await Promise.all([
+      serviceApi.serviceStatus(),
+      api.listCards().catch(() => [] as Card[]),
+    ])
+    navCards.value = nav
     const card = cards.find(
       (c) =>
         c.type === 'emby' &&
@@ -62,7 +70,18 @@ async function loadLatest() {
   }
 }
 function openLatest(item: LatestItem) {
-  const base = normalizeUrl(latestCard.value?.openUrl || '')
+  const card = latestCard.value
+  if (!card) return
+  // 与服务卡片同口径：跟随内/外/自动，显式地址优先、否则借同 host:port 导航卡片
+  const borrowed =
+    card.openUrlWan || card.openUrlCustom
+      ? { wan: '', custom: '' }
+      : borrowCardAddresses(card.openUrl || '', navCards.value)
+  const base = pickUrl({
+    lan: card.openUrl,
+    wan: card.openUrlWan || borrowed.wan,
+    custom: card.openUrlCustom || borrowed.custom,
+  })
   if (!base) return
   window.open(
     `${base.replace(/\/$/, '')}/web/index.html#!/item?id=${encodeURIComponent(item.id)}`,

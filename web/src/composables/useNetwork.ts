@@ -1,7 +1,14 @@
 import { computed, ref } from 'vue'
 import { api } from '../api'
 import type { NetworkMode } from '../types'
-import { isTailscaleAddress, storageGet, storageRemove, storageSet } from '../utils'
+import {
+  isTailscaleAddress,
+  pickAddress,
+  storageGet,
+  storageRemove,
+  storageSet,
+  type AddressSet,
+} from '../utils'
 
 const STORAGE_KEY = 'leopanel-network-mode'
 
@@ -37,6 +44,14 @@ export function setNetworkMode(m: NetworkMode | null) {
   else storageRemove(STORAGE_KEY)
 }
 
+/** 按当前内/外/自动状态选地址（pickAddress 的状态绑定版，跳转入口共用） */
+export function pickUrl(addrs: AddressSet): string {
+  return pickAddress(addrs, effective.value, {
+    manual: isManual.value,
+    tailscaleClient: isTailscaleClient.value,
+  })
+}
+
 export function useNetwork() {
-  return { detected, clientIp, manual, effective, isManual, isTailscaleClient, setNetworkMode }
+  return { detected, clientIp, manual, effective, isManual, isTailscaleClient, setNetworkMode, pickUrl }
 }

@@ -95,11 +95,13 @@ func argIDs(args json.RawMessage) ([]int64, error) {
 
 func (s *Server) mcpAlignTools() []mcpTool {
 	serviceProps := map[string]any{
-		"type":    strProp("集成类型：ha（Home Assistant）/ qb（qBittorrent）/ transmission / emby"),
-		"name":    strProp("显示名称"),
-		"url":     strProp("服务地址，如 http://192.168.1.10:8123（凭据绑定此地址的 origin，换 host 需重新填凭据）"),
-		"openUrl": strProp("点击打开地址，可空（空=用 url）"),
-		"enabled": boolProp("是否启用（默认 true）"),
+		"type":          strProp("集成类型：ha（Home Assistant）/ qb（qBittorrent）/ transmission / emby"),
+		"name":          strProp("显示名称"),
+		"url":           strProp("服务地址，如 http://192.168.1.10:8123（凭据绑定此地址的 origin，换 host 需重新填凭据）"),
+		"openUrl":       strProp("点击打开地址（内网），可空（空=用 url）；与导航卡片同语义，前端按内/外/自动模式在三者间选择"),
+		"openUrlWan":    strProp("点击打开地址（外网），可空；外网模式/自动判定外网时优先"),
+		"openUrlCustom": strProp("点击打开地址（自定义，如 Tailscale 100.x 或 *.ts.net），可空；自动模式且来源在 Tailscale 段时优先"),
+		"enabled":       boolProp("是否启用（默认 true）"),
 		"auth": objProp("凭据（只写，永不回显）：{token?, apiKey?, username?, password?, clearToken?, clearApiKey?, clearUsername?, clearPassword?}。" +
 			"HA 用 token，Emby 用 apiKey，qB/TR 用 username+password 或 apiKey。更新时空字段=保留已存凭据（同 origin 时），clearX=true 显式清除"),
 		"config": objProp("非秘密配置：HA {entities:[{entityId,label,unit?}], powerEntityId?, energyEntityId?}；" +

@@ -93,6 +93,72 @@ export function isTailscaleAddress(raw: string): boolean {
   return a === 100 && b >= 64 && b <= 127
 }
 
+/** 一组可达地址（导航卡片 / 服务打开地址共用同一语义） */
+export interface AddressSet {
+  lan?: string
+  wan?: string
+  custom?: string
+}
+
+/**
+ * 地址选择单一来源：所有「点击打开」入口（导航卡片、服务卡片、Emby
+ * 最近入库、下载器详情等）都走这里，不要各写一份。
+ * - 自动模式（manual=false）且来源在 Tailscale 段：优先任一字段里的
+ *   Tailscale 地址（100.64.0.0/10 或 *.ts.net，自定义 > 外网 > 内网）。
+ * - 手动内/外严格按手动语义，不做 Tailscale 优先。
+ * - 选定侧为空时回落另一侧，再回落自定义（只有内网地址的服务在
+ *   外网模式下仍打开内网地址——没有更好的选择，不假装不可达）。
+ */
+export function pickAddress(
+  addrs: AddressSet,
+  mode: 'lan' | 'wan',
+  opts: { manual: boolean; tailscaleClient: boolean },
+): string {
+  if (!opts.manual && opts.tailscaleClient) {
+    const ts = [addrs.custom, addrs.wan, addrs.lan].find(
+      (u) => u?.trim() && isTailscaleAddress(u),
+    )
+    if (ts) return normalizeUrl(ts)
+  }
+  const primary = mode === 'lan' ? addrs.lan : addrs.wan
+  const fallback = mode === 'lan' ? addrs.wan : addrs.lan
+  return normalizeUrl(primary || fallback || addrs.custom || '')
+}
+
+/** host:port 归一键（默认端口按协议补齐），地址匹配用；解析不了返回 '' */
+export function hostPortKey(raw: string): string {
+  const normalized = normalizeUrl(raw ?? '')
+  if (!normalized) return ''
+  try {
+    const u = new URL(normalized)
+    const port = u.port || (u.protocol === 'https:' ? '443' : '80')
+    return `${u.hostname.toLowerCase()}:${port}`
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * 服务卡片借地址：服务没填外网/自定义打开地址时，若有导航卡片的任一
+ * 地址与服务内网地址同 host:port（同一服务，如 DockerAPP 里的 qB 卡），
+ * 借用该卡片的外网/自定义地址——用户已在卡片上维护过，不必在服务
+ * 配置里再填一遍。显式填写的服务地址永远优先（调用方先取显式值）。
+ */
+export function borrowCardAddresses(
+  serviceLanUrl: string,
+  cards: { lanUrl: string; wanUrl: string; customUrl?: string }[],
+): { wan: string; custom: string } {
+  const key = hostPortKey(serviceLanUrl)
+  if (!key) return { wan: '', custom: '' }
+  for (const c of cards) {
+    const hit = [c.lanUrl, c.wanUrl, c.customUrl ?? ''].some(
+      (u) => u?.trim() && hostPortKey(u) === key,
+    )
+    if (hit) return { wan: c.wanUrl ?? '', custom: c.customUrl ?? '' }
+  }
+  return { wan: '', custom: '' }
+}
+
 /** localStorage 安全访问：隐私模式/配额/被禁用时不抛错 */
 export function storageGet(key: string): string | null {
   try { return localStorage.getItem(key) } catch { return null }

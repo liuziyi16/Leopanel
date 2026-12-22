@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS integrations (
 	name        TEXT NOT NULL,
 	url         TEXT NOT NULL,
 	open_url    TEXT NOT NULL DEFAULT '',
+	open_url_wan    TEXT NOT NULL DEFAULT '',
+	open_url_custom TEXT NOT NULL DEFAULT '',
 	enabled     INTEGER NOT NULL DEFAULT 1,
 	sort        INTEGER NOT NULL DEFAULT 0,
 	auth_enc    TEXT NOT NULL DEFAULT '',
@@ -67,28 +69,30 @@ func (s *Store) EnsureServiceTables() error {
 // Integration is one configured third-party service. AuthEnc is the
 // encrypted auth JSON and must never be serialized to clients.
 type Integration struct {
-	ID         int64
-	Type       string // ha | qb | emby
-	Name       string
-	URL        string
-	OpenURL    string
-	Enabled    bool
-	Sort       int
-	AuthEnc    string
-	ConfigJSON string
-	LastOkAt   string
-	LastError  string
-	CreatedAt  string
-	UpdatedAt  string
+	ID            int64
+	Type          string // ha | qb | emby
+	Name          string
+	URL           string
+	OpenURL       string
+	OpenURLWan    string
+	OpenURLCustom string
+	Enabled       bool
+	Sort          int
+	AuthEnc       string
+	ConfigJSON    string
+	LastOkAt      string
+	LastError     string
+	CreatedAt     string
+	UpdatedAt     string
 }
 
-const integrationCols = `id, type, name, url, open_url, enabled, sort,
+const integrationCols = `id, type, name, url, open_url, open_url_wan, open_url_custom, enabled, sort,
 	auth_enc, config_json, last_ok_at, last_error, created_at, updated_at`
 
 func scanIntegration(row interface{ Scan(...any) error }) (Integration, error) {
 	var in Integration
 	var enabled int
-	err := row.Scan(&in.ID, &in.Type, &in.Name, &in.URL, &in.OpenURL,
+	err := row.Scan(&in.ID, &in.Type, &in.Name, &in.URL, &in.OpenURL, &in.OpenURLWan, &in.OpenURLCustom,
 		&enabled, &in.Sort, &in.AuthEnc, &in.ConfigJSON,
 		&in.LastOkAt, &in.LastError, &in.CreatedAt, &in.UpdatedAt)
 	in.Enabled = enabled != 0
@@ -147,11 +151,11 @@ func (s *Store) CreateIntegration(in Integration) (Integration, error) {
 		enabled = 1
 	}
 	res, err := s.db.Exec(`INSERT INTO integrations
-		(type, name, url, open_url, enabled, sort, auth_enc, config_json,
+		(type, name, url, open_url, open_url_wan, open_url_custom, enabled, sort, auth_enc, config_json,
 		 created_at, updated_at)
-		VALUES(?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort), -1) + 1 FROM integrations),
+		VALUES(?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort), -1) + 1 FROM integrations),
 		 ?, ?, ?, ?)`,
-		in.Type, in.Name, in.URL, in.OpenURL, enabled,
+		in.Type, in.Name, in.URL, in.OpenURL, in.OpenURLWan, in.OpenURLCustom, enabled,
 		in.AuthEnc, in.ConfigJSON, now, now)
 	if err != nil {
 		return Integration{}, err
@@ -172,9 +176,9 @@ func (s *Store) UpdateIntegration(in Integration) (Integration, error) {
 		enabled = 1
 	}
 	res, err := s.db.Exec(`UPDATE integrations SET
-		type=?, name=?, url=?, open_url=?, enabled=?, auth_enc=?,
+		type=?, name=?, url=?, open_url=?, open_url_wan=?, open_url_custom=?, enabled=?, auth_enc=?,
 		config_json=?, updated_at=? WHERE id=?`,
-		in.Type, in.Name, in.URL, in.OpenURL, enabled, in.AuthEnc,
+		in.Type, in.Name, in.URL, in.OpenURL, in.OpenURLWan, in.OpenURLCustom, enabled, in.AuthEnc,
 		in.ConfigJSON, time.Now().UTC().Format(time.RFC3339), in.ID)
 	if err != nil {
 		return Integration{}, err

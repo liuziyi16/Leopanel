@@ -109,17 +109,19 @@ func (s *Server) registerServiceRoutes(mux *http.ServeMux) {
 
 // integrationView is the client-facing shape: no credential material.
 type integrationView struct {
-	ID        int64           `json:"id"`
-	Type      string          `json:"type"`
-	Name      string          `json:"name"`
-	URL       string          `json:"url"`
-	OpenURL   string          `json:"openUrl"`
-	Enabled   bool            `json:"enabled"`
-	Sort      int             `json:"sort"`
-	HasAuth   bool            `json:"hasAuth"`
-	LastOkAt  string          `json:"lastOkAt"`
-	LastError string          `json:"lastError"`
-	Config    json.RawMessage `json:"config"`
+	ID            int64           `json:"id"`
+	Type          string          `json:"type"`
+	Name          string          `json:"name"`
+	URL           string          `json:"url"`
+	OpenURL       string          `json:"openUrl"`
+	OpenURLWan    string          `json:"openUrlWan"`
+	OpenURLCustom string          `json:"openUrlCustom"`
+	Enabled       bool            `json:"enabled"`
+	Sort          int             `json:"sort"`
+	HasAuth       bool            `json:"hasAuth"`
+	LastOkAt      string          `json:"lastOkAt"`
+	LastError     string          `json:"lastError"`
+	Config        json.RawMessage `json:"config"`
 }
 
 func viewOf(in store.Integration) integrationView {
@@ -132,21 +134,23 @@ func viewOf(in store.Integration) integrationView {
 	cfg := json.RawMessage(cfgJSON)
 	return integrationView{
 		ID: in.ID, Type: in.Type, Name: in.Name, URL: in.URL,
-		OpenURL: in.OpenURL, Enabled: in.Enabled, Sort: in.Sort,
+		OpenURL: in.OpenURL, OpenURLWan: in.OpenURLWan, OpenURLCustom: in.OpenURLCustom, Enabled: in.Enabled, Sort: in.Sort,
 		HasAuth: in.AuthEnc != "", LastOkAt: in.LastOkAt,
 		LastError: in.LastError, Config: cfg,
 	}
 }
 
 type serviceRequest struct {
-	ID      int64           `json:"id"` // test endpoint only
-	Type    string          `json:"type"`
-	Name    string          `json:"name"`
-	URL     string          `json:"url"`
-	OpenURL string          `json:"openUrl"`
-	Enabled *bool           `json:"enabled"`
-	Auth    services.Auth   `json:"auth"`
-	Config  json.RawMessage `json:"config"`
+	ID            int64           `json:"id"` // test endpoint only
+	Type          string          `json:"type"`
+	Name          string          `json:"name"`
+	URL           string          `json:"url"`
+	OpenURL       string          `json:"openUrl"`
+	OpenURLWan    string          `json:"openUrlWan"`
+	OpenURLCustom string          `json:"openUrlCustom"`
+	Enabled       *bool           `json:"enabled"`
+	Auth          services.Auth   `json:"auth"`
+	Config        json.RawMessage `json:"config"`
 }
 
 // parseConfig validates the raw config object; returns it normalized
@@ -184,14 +188,25 @@ func validateServiceInput(req *serviceRequest) (string, services.Config, error) 
 	if err != nil {
 		return "", services.Config{}, err
 	}
-	if strings.TrimSpace(req.OpenURL) != "" {
-		open, err := services.ValidateBaseURL(req.OpenURL)
-		if err != nil {
-			return "", services.Config{}, fmt.Errorf("打开地址不合法")
+	// 打开地址三件套与导航卡片同语义：openUrl=内网、openUrlWan=外网、
+	// openUrlCustom=自定义（如 Tailscale），前端按内/外/自动模式选择。
+	for _, f := range []struct {
+		dst  *string
+		name string
+	}{
+		{&req.OpenURL, "打开地址（内网）"},
+		{&req.OpenURLWan, "打开地址（外网）"},
+		{&req.OpenURLCustom, "打开地址（自定义）"},
+	} {
+		if strings.TrimSpace(*f.dst) != "" {
+			open, err := services.ValidateBaseURL(*f.dst)
+			if err != nil {
+				return "", services.Config{}, fmt.Errorf("%s不合法", f.name)
+			}
+			*f.dst = open
+		} else {
+			*f.dst = ""
 		}
-		req.OpenURL = open
-	} else {
-		req.OpenURL = ""
 	}
 	_, cfg, err := parseConfig(req.Config)
 	if err != nil {
@@ -283,7 +298,7 @@ func (s *Server) handleCreateService(w http.ResponseWriter, r *http.Request) {
 	cfgJSON, _, _ := parseConfig(req.Config)
 	enabled := req.Enabled == nil || *req.Enabled
 	created, err := s.st.CreateIntegration(store.Integration{
-		Type: req.Type, Name: req.Name, URL: base, OpenURL: req.OpenURL,
+		Type: req.Type, Name: req.Name, URL: base, OpenURL: req.OpenURL, OpenURLWan: req.OpenURLWan, OpenURLCustom: req.OpenURLCustom,
 		Enabled: enabled, AuthEnc: enc, ConfigJSON: cfgJSON,
 	})
 	if err != nil {
@@ -369,7 +384,8 @@ func (s *Server) handleUpdateService(w http.ResponseWriter, r *http.Request) {
 	}
 	updated, err := s.st.UpdateIntegration(store.Integration{
 		ID: id, Type: req.Type, Name: req.Name, URL: base,
-		OpenURL: req.OpenURL, Enabled: enabled, AuthEnc: authEnc,
+		OpenURL: req.OpenURL, OpenURLWan: req.OpenURLWan, OpenURLCustom: req.OpenURLCustom,
+		Enabled: enabled, AuthEnc: authEnc,
 		ConfigJSON: cfgJSON,
 	})
 	if err != nil {
@@ -481,15 +497,17 @@ type serviceCard struct {
 	// Key uniquely identifies a display card: HA integrations split
 	// into several cards that share the integration ID, so the
 	// frontend list key must include the chunk.
-	Key     string          `json:"key"`
-	Chunk   int             `json:"chunk"`
-	Type    string          `json:"type"`
-	Name    string          `json:"name"`
-	OpenURL string          `json:"openUrl"`
-	Online  bool            `json:"online"`
-	Error   string          `json:"error"`
-	Stats   []services.Stat `json:"stats"`
-	Extra   map[string]any  `json:"extra"`
+	Key           string          `json:"key"`
+	Chunk         int             `json:"chunk"`
+	Type          string          `json:"type"`
+	Name          string          `json:"name"`
+	OpenURL       string          `json:"openUrl"`
+	OpenURLWan    string          `json:"openUrlWan"`
+	OpenURLCustom string          `json:"openUrlCustom"`
+	Online        bool            `json:"online"`
+	Error         string          `json:"error"`
+	Stats         []services.Stat `json:"stats"`
+	Extra         map[string]any  `json:"extra"`
 }
 
 // fetchIntegration returns the (possibly cached) status for one
@@ -551,7 +569,7 @@ func cardsFor(in store.Integration, result services.Result) []serviceCard {
 	}
 	base := serviceCard{
 		ID: in.ID, Key: strconv.FormatInt(in.ID, 10) + "-0",
-		Type: in.Type, Name: in.Name, OpenURL: openURL,
+		Type: in.Type, Name: in.Name, OpenURL: openURL, OpenURLWan: in.OpenURLWan, OpenURLCustom: in.OpenURLCustom,
 		Online: result.Online, Error: result.Error,
 		Stats: result.Stats, Extra: result.Extra,
 	}

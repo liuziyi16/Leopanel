@@ -216,6 +216,8 @@ var additiveColumns = []struct{ table, column, decl string }{
 	{"todos", "spawned_from", "INTEGER NOT NULL DEFAULT 0"},
 	// integrations / emby_play_history (EnsureServiceTables)
 	{"integrations", "open_url", "TEXT NOT NULL DEFAULT ''"},
+	{"integrations", "open_url_wan", "TEXT NOT NULL DEFAULT ''"},
+	{"integrations", "open_url_custom", "TEXT NOT NULL DEFAULT ''"},
 	{"integrations", "enabled", "INTEGER NOT NULL DEFAULT 1"},
 	{"integrations", "sort", "INTEGER NOT NULL DEFAULT 0"},
 	{"integrations", "auth_enc", "TEXT NOT NULL DEFAULT ''"},
