@@ -1,4 +1,4 @@
-import { pickAddress, borrowCardAddresses, hostPortKey, classifyAddress, addressKindLabel, splitLanOther, selectAllState } from '../src/utils.ts'
+import { pickAddress, borrowCardAddresses, hostPortKey, classifyAddress, addressKindLabel, splitLanOther, selectAllState, deriveTailscaleUrl } from '../src/utils.ts'
 let fail=0
 const eq=(name,got,want)=>{ if(got!==want){fail++;console.log('FAIL',name,got,'!=',want)} else console.log('ok',name) }
 const A={lan:'http://192.168.1.10:8080',wan:'https://qb.example.com',custom:'http://100.68.2.33:8080'}
@@ -72,4 +72,16 @@ eq('select all',selectAllState(3,3),'all')
 eq('select some',selectAllState(2,3),'some')
 eq('select none',selectAllState(0,3),'none')
 eq('select empty total',selectAllState(0,0),'none')
+// 容器绑定卡只有局域网地址 + 自动/Tailscale 面板：派生面板 host+原端口
+const D={manual:false,tailscaleClient:true,panelHost:'100.68.2.33',deriveTailscaleFromLan:true}
+eq('derive only lan',pickAddress({lan:A.lan},'wan',D),'http://100.68.2.33:8080/')
+eq('derive judged lan too',pickAddress({lan:A.lan},'lan',D),'http://100.68.2.33:8080/')
+eq('derive beats wan domain',pickAddress({lan:A.lan,wan:A.wan},'wan',D),'http://100.68.2.33:8080/')
+eq('explicit ts beats derive',pickAddress(A,'wan',D),A.custom)
+eq('no derive flag falls back lan',pickAddress({lan:A.lan},'wan',{...D,deriveTailscaleFromLan:false}),A.lan)
+eq('manual strict no derive',pickAddress({lan:A.lan},'lan',{...D,manual:true}),A.lan)
+eq('panel lan host no derive',pickAddress({lan:A.lan},'wan',{...D,panelHost:'192.168.1.10'}),A.lan)
+eq('derive keeps path',deriveTailscaleUrl('http://192.168.1.10:8096/web/index.html','nas.tail1234.ts.net'),'http://nas.tail1234.ts.net:8096/web/index.html')
+eq('derive rejects wan addr',deriveTailscaleUrl('https://qb.example.com','100.68.2.33'),'')
+eq('derive rejects lan panel',deriveTailscaleUrl(A.lan,'192.168.1.10'),'')
 process.exit(fail?1:0)

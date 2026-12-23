@@ -8,7 +8,7 @@ import type {
   DockerWizardItem,
   Group,
 } from '../types'
-import { addressKindLabel, nameHue, selectAllState } from '../utils'
+import { addressKindLabel, deriveTailscaleUrl, nameHue, selectAllState } from '../utils'
 import Modal from './Modal.vue'
 import PanelIcon from './PanelIcon.vue'
 
@@ -175,7 +175,13 @@ async function create() {
         lanUrl: row.lanUrl.trim(),
         wanUrl: row.item.wanUrl ?? '',
         customUrl: row.item.customUrl ?? '',
-        otherUrls: [row.item.wanUrl, row.item.customUrl].filter(Boolean) as string[],
+        // 经 Tailscale 打开面板建卡时，顺带把面板 host+端口写成其他
+        // 地址（容器与面板同机），之后自动+Tailscale 直接命中。
+        otherUrls: [
+          row.item.wanUrl,
+          row.item.customUrl,
+          deriveTailscaleUrl(row.lanUrl.trim(), location.hostname),
+        ].filter(Boolean) as string[],
         healthCheckOff: !healthCheck.value,
         note: '',
       })),

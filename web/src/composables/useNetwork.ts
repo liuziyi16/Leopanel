@@ -11,9 +11,26 @@ import {
 } from '../utils'
 
 const STORAGE_KEY = 'leopanel-network-mode'
+const DETECTED_KEY = 'leopanel-network-detected'
 
-const detected = ref<NetworkMode | null>(null)
-const clientIp = ref('')
+// 上次判定快照先行：刷新后 /api/network 返回前不回落内网误选地址，
+// 接口返回后立即以实测覆盖（换网络时窗口仅一次请求时长）。
+function readDetectedSnapshot(): { detected: NetworkMode | null; clientIp: string } {
+  try {
+    const raw = storageGet(DETECTED_KEY)
+    if (raw) {
+      const v = JSON.parse(raw) as { detected?: string; clientIp?: string }
+      if (v.detected === 'lan' || v.detected === 'wan') {
+        return { detected: v.detected, clientIp: v.clientIp ?? '' }
+      }
+    }
+  } catch { /* 快照损坏忽略 */ }
+  return { detected: null, clientIp: '' }
+}
+
+const snapshot = readDetectedSnapshot()
+const detected = ref<NetworkMode | null>(snapshot.detected)
+const clientIp = ref(snapshot.clientIp)
 const manual = ref<NetworkMode | null>(readManual())
 
 function readManual(): NetworkMode | null {
@@ -24,14 +41,22 @@ function readManual(): NetworkMode | null {
 /** 生效模式：手动选择优先，其次后端检测，兜底内网 */
 const effective = computed<NetworkMode>(() => manual.value ?? detected.value ?? 'lan')
 const isManual = computed(() => manual.value !== null)
-/** 来源 IP 是否在 Tailscale 段（100.64.0.0/10）：自动模式下优先用卡片的 Tailscale 地址 */
-const isTailscaleClient = computed(() => isTailscaleAddress(clientIp.value))
+/** 面板自身 host：用户用 100.68.2.33 / *.ts.net 打开面板，本身就是
+ * 走了 Tailscale 的直接证据。服务端看到的源 IP 经容器 NAT 可能被
+ * 改写成桥网关，不能只信它。 */
+const panelHost = typeof location !== 'undefined' ? location.hostname : ''
+/** 是否经 Tailscale 访问：源 IP 在 Tailscale 段，或面板 host 是
+ * Tailscale 地址。自动模式下优先用卡片的 Tailscale 地址。 */
+const isTailscaleClient = computed(
+  () => isTailscaleAddress(clientIp.value) || isTailscaleAddress(panelHost),
+)
 
 export async function initNetwork() {
   try {
     const info = await api.network()
     detected.value = info.detected
     clientIp.value = info.clientIp
+    storageSet(DETECTED_KEY, JSON.stringify(info))
   } catch {
     // 检测失败不阻塞：用手动值或默认内网
   }
@@ -45,10 +70,15 @@ export function setNetworkMode(m: NetworkMode | null) {
 }
 
 /** 按当前内/外/自动状态选地址（pickAddress 的状态绑定版，跳转入口共用） */
-export function pickUrl(addrs: AddressSet): string {
+export function pickUrl(
+  addrs: AddressSet,
+  opts?: { deriveTailscaleFromLan?: boolean },
+): string {
   return pickAddress(addrs, effective.value, {
     manual: isManual.value,
     tailscaleClient: isTailscaleClient.value,
+    panelHost,
+    deriveTailscaleFromLan: opts?.deriveTailscaleFromLan,
   })
 }
 

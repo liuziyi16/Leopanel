@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   SEARCH_ENGINES,
   editMode,
@@ -38,6 +38,14 @@ const props = defineProps<{ view: TopBarView }>()
 const emit = defineEmits<{ navigate: [view: TopBarView] }>()
 
 const { effective: networkMode, detected, isManual, isTailscaleClient, setNetworkMode } = useNetwork()
+
+/* 自动按钮展开时直接标出判定结果（自动内/自动外/自动TS），
+   不必悬停 tooltip 或去设置页才知道当前按哪类地址走 */
+const autoLabel = computed(() => {
+  if (isManual.value || !detected.value) return '自动'
+  if (isTailscaleClient.value) return '自动TS'
+  return detected.value === 'wan' ? '自动外' : '自动内'
+})
 
 /* 页签：折叠时只露全称首字，悬停按钮区展开全称（见样式 .expand-label） */
 const navItems: { value: TopBarView; label: string; short: string }[] = [
@@ -319,7 +327,7 @@ function onSearchKeydown(e: KeyboardEvent) {
                 :aria-pressed="!isManual"
                 @click="setNetworkMode(null)"
               >
-                <span class="expand-label lbl-2">自动</span>
+                <span class="expand-label" :class="autoLabel.length >= 3 ? 'lbl-3' : 'lbl-2'">{{ autoLabel }}</span>
               </button>
             </div>
           </div>

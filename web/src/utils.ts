@@ -181,10 +181,37 @@ export function splitLanOther(addrs: AddressSet): { lan: string; others: string[
  *   无则回落局域网（只有局域网地址时仍打开它，不假装不可达）。
  * - 手动内/外严格按手动语义，不做 Tailscale 优先。
  */
+/**
+ * 用面板的 Tailscale host 派生同机服务地址：保留原局域网地址的
+ * 协议/端口/路径，只换 host。容器绑定卡的服务与面板同在 NAS 上，
+ * wizard 建卡通常只填局域网地址，自动+Tailscale 访问时靠它打开
+ * 100.x:端口，而不是回落局域网。面板 host 不是 Tailscale、或原
+ * 地址不是局域网地址时返回 ''。
+ */
+export function deriveTailscaleUrl(lanUrl: string, panelHost: string): string {
+  if (!isTailscaleAddress(panelHost) || classifyAddress(lanUrl) !== 'lan') return ''
+  const normalized = normalizeUrl(lanUrl)
+  if (!normalized) return ''
+  try {
+    const u = new URL(normalized)
+    u.hostname = panelHost.trim().toLowerCase()
+    return u.toString()
+  } catch {
+    return ''
+  }
+}
+
 export function pickAddress(
   addrs: AddressSet,
   mode: 'lan' | 'wan',
-  opts: { manual: boolean; tailscaleClient: boolean },
+  opts: {
+    manual: boolean
+    tailscaleClient: boolean
+    /** 面板自身的 host（location.hostname），派生 Tailscale 地址用 */
+    panelHost?: string
+    /** 允许从局域网地址派生 Tailscale 地址（容器绑定卡，与面板同机） */
+    deriveTailscaleFromLan?: boolean
+  },
 ): string {
   const all = allAddresses(addrs)
   if (!all.length) return ''
@@ -192,6 +219,11 @@ export function pickAddress(
   if (!opts.manual && opts.tailscaleClient) {
     const ts = byKind('tailscale')
     if (ts) return normalizeUrl(ts)
+    if (opts.deriveTailscaleFromLan && opts.panelHost) {
+      const lan = byKind('lan')
+      const derived = lan ? deriveTailscaleUrl(lan, opts.panelHost) : ''
+      if (derived) return derived
+    }
   }
   const picked = mode === 'lan'
     ? byKind('lan') ?? byKind('wan') ?? byKind('tailscale')

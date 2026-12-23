@@ -25,6 +25,7 @@ func TestDetect(t *testing.T) {
 		{"fd00::1", false, LAN},
 		{"fe80::1", false, LAN},
 		{"100.64.0.1", false, WAN}, // Tailscale
+		{"100.82.1.2", false, WAN}, // Tailscale client (Jackie's PC)
 		{"100.127.255.1", false, WAN},
 		{"100.128.0.1", false, WAN}, // just outside CGNAT, still public
 		{"8.8.8.8", false, WAN},
