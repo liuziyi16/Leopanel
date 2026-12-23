@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -23,7 +24,7 @@ type deadLinkResult struct {
 	CardID     int64  `json:"cardId"`
 	CardName   string `json:"cardName"`
 	GroupID    int64  `json:"groupId"`
-	Kind       string `json:"kind"` // lan | wan | custom
+	Kind       string `json:"kind"` // lan | other | other2 | …（其他地址序号）
 	URL        string `json:"url"`
 	Status     string `json:"status"` // ok | down | invalid
 	StatusCode int    `json:"statusCode"`
@@ -50,13 +51,16 @@ func (s *Server) handleDeadLinksCheck(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	wantKind := map[string]bool{"lan": true, "wan": true, "custom": true}
+	wantKind := map[string]bool{"lan": true, "other": true}
 	if len(req.Kinds) > 0 {
 		wantKind = map[string]bool{}
 		for _, kind := range req.Kinds {
 			kind = strings.TrimSpace(kind)
-			if kind != "lan" && kind != "wan" && kind != "custom" {
-				writeError(w, http.StatusBadRequest, "kinds 只能是 lan / wan / custom")
+			if kind == "wan" || kind == "custom" {
+				kind = "other" // 旧调用兼容
+			}
+			if kind != "lan" && kind != "other" {
+				writeError(w, http.StatusBadRequest, "kinds 只能是 lan / other")
 				return
 			}
 			wantKind[kind] = true
@@ -80,10 +84,20 @@ func (s *Server) handleDeadLinksCheck(w http.ResponseWriter, r *http.Request) {
 		if wantCard != nil && !wantCard[c.ID] {
 			continue
 		}
-		for _, addr := range []struct{ kind, raw string }{
-			{"lan", c.LanURL}, {"wan", c.WanURL}, {"custom", c.CustomURL},
-		} {
-			if !wantKind[addr.kind] || strings.TrimSpace(addr.raw) == "" {
+		addrs := []struct{ kind, raw string }{{"lan", c.LanURL}}
+		for i, u := range c.OtherURLs {
+			kind := "other"
+			if i > 0 {
+				kind = "other" + strconv.Itoa(i+1)
+			}
+			addrs = append(addrs, struct{ kind, raw string }{kind, u})
+		}
+		for _, addr := range addrs {
+			group := "other"
+			if addr.kind == "lan" {
+				group = "lan"
+			}
+			if !wantKind[group] || strings.TrimSpace(addr.raw) == "" {
 				continue
 			}
 			jobs = append(jobs, deadLinkJob{

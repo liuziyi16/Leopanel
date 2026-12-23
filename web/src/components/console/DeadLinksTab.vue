@@ -25,11 +25,10 @@ const loadingCards = ref(true)
 const loadError = ref('')
 
 const kindOptions: { value: DeadLinkKind; label: string }[] = [
-  { value: 'lan', label: '内网地址' },
-  { value: 'wan', label: '外网地址' },
-  { value: 'custom', label: '自定义地址' },
+  { value: 'lan', label: '局域网地址' },
+  { value: 'other', label: '其他地址（全部）' },
 ]
-const selectedKinds = ref<DeadLinkKind[]>(['lan', 'wan', 'custom'])
+const selectedKinds = ref<DeadLinkKind[]>(['lan', 'other'])
 /** 分组过滤：null = 全部组；否则只检测/只看这些组 */
 const selectedGroupIds = ref<Set<number> | null>(null)
 const groupCardCounts = computed(() => {
@@ -108,10 +107,12 @@ onUnmounted(() => {
 let urlSnapshot = new Map<number, Record<string, string>>()
 function snapshotUrls() {
   urlSnapshot = new Map(
-    cards.value.map((c) => [
-      c.id,
-      { lan: c.lanUrl ?? '', wan: c.wanUrl ?? '', custom: c.customUrl ?? '' },
-    ]),
+    cards.value.map((c) => {
+      const rec: Record<string, string> = { lan: c.lanUrl ?? '' }
+      const others = c.otherUrls?.length ? c.otherUrls : [c.wanUrl, c.customUrl].filter(Boolean)
+      others.forEach((u, i) => (rec[i === 0 ? 'other' : `other${i + 1}`] = u))
+      return [c.id, rec] as [number, Record<string, string>]
+    }),
   )
 }
 function mergeResults(incoming: DeadLinkResult[]) {
@@ -120,8 +121,13 @@ function mergeResults(incoming: DeadLinkResult[]) {
     const card = cards.value.find((c) => c.id === r.cardId)
     if (!card) continue // 已删除
     const snap = urlSnapshot.get(r.cardId)?.[r.kind]
+    const others = card.otherUrls?.length
+      ? card.otherUrls
+      : [card.wanUrl, card.customUrl].filter(Boolean)
     const current =
-      r.kind === 'lan' ? card.lanUrl : r.kind === 'wan' ? card.wanUrl : card.customUrl
+      r.kind === 'lan'
+        ? card.lanUrl
+        : others[r.kind === 'other' ? 0 : Number(String(r.kind).slice(5)) - 1] ?? ''
     if (snap !== undefined && (current ?? '') !== snap) continue // 已编辑地址，旧结果作废
     map.set(`${r.cardId}:${r.kind}`, r)
   }
@@ -185,7 +191,7 @@ async function recheckRow(row: DeadLinkResult) {
   try {
     const res = await api.checkDeadLinks({
       cardIds: [row.cardId],
-      kinds: [row.kind as DeadLinkKind],
+      kinds: [row.kind === 'lan' ? 'lan' : 'other'],
     })
     if (disposed || seq !== checkSeq) return
     healthCheckEnabled.value = res.healthCheckEnabled
@@ -226,7 +232,10 @@ const visibleResults = computed(() => {
 })
 
 function kindLabel(kind: string): string {
-  return kindOptions.find((k) => k.value === kind)?.label ?? kind
+  if (kind === 'lan') return '局域网地址'
+  if (kind === 'other') return '其他地址'
+  const m = /^other(\d+)$/.exec(kind)
+  return m ? `其他地址 ${m[1]}` : kind
 }
 function statusLabel(row: DeadLinkResult): string {
   if (row.status === 'ok') return '正常'
@@ -363,7 +372,7 @@ async function confirmDelete() {
       还没有卡片，先去首页添加，再回来检测。
     </div>
     <div v-else-if="!hasRun" class="empty-state">
-      点「开始检测」逐个探测所选分组卡片的内网 / 外网 / 自定义地址，
+      点「开始检测」逐个探测所选分组卡片的局域网 / 其他地址，
       找出打不开的死链。当前选中 {{ targetCards.length }} 张卡片，检测可能需要一些时间。
     </div>
 

@@ -121,7 +121,10 @@ func deviceOnlineWidget() *Widget {
 
 type briefingLinkData struct {
 	Title      string `json:"title"`
-	URL        string `json:"url"`
+	URL        string `json:"url"`       // 内网地址（key 沿用旧数据）
+	URLWan     string `json:"urlWan"`    // 外网地址
+	URLCustom  string   `json:"urlCustom"` // 旧字段兼容 =OtherURLs[1]
+	OtherURLs  []string `json:"otherUrls"` // 其他地址完整列表（可增减）
 	OK         bool   `json:"ok"`
 	StatusCode int    `json:"statusCode"`
 	LatencyMs  int64  `json:"latencyMs"`
@@ -130,30 +133,55 @@ type briefingLinkData struct {
 
 func briefingLinkWidget() *Widget {
 	return &Widget{
-		ID:          "briefing-link",
-		Name:        "简报入口",
-		Description: "链接卡 + 探活状态（晨间简报等页面入口），点击打开。",
+		ID:   "briefing-link",
+		Name: "简报入口",
+		Description: "链接卡 + 探活状态（晨间简报等页面入口），点击打开。" +
+			"打开地址跟随内/外/自动选址（与导航卡片、服务卡片一致）：外网模式开外网地址，" +
+			"地址只分局域网和其他（域名或 Tailscale，按值自动判断）；自动模式经 Tailscale 访问时优先 Tailscale 地址；只填一个地址时各模式都开它。",
 		RefreshSec:  300,
 		DefaultSize: "1x1",
 		ParamsSchema: []ParamSchema{
 			{Key: "title", Label: "标题", Type: "text", Default: "晨间简报"},
-			{Key: "url", Label: "链接地址", Type: "url", Default: ""},
+			{Key: "url", Label: "局域网链接地址", Type: "url", Default: ""},
+			{Key: "otherUrls", Label: "其他链接地址（域名或 Tailscale，可增减）", Type: "url-list", Default: []any{}},
 		},
 		Fetch: func(ctx context.Context, deps *Deps, params map[string]any) (any, error) {
+			others := ParamURLList(params, "otherUrls")
+			if len(others) == 0 {
+				// 旧实例只有 urlWan/urlCustom：并入列表不丢地址
+				for _, key := range []string{"urlWan", "urlCustom"} {
+					if u := paramString(params, key); u != "" {
+						others = append(others, u)
+					}
+				}
+			}
 			data := briefingLinkData{
-				Title: paramString(params, "title"),
-				URL:   paramString(params, "url"),
+				Title:     paramString(params, "title"),
+				URL:       paramString(params, "url"),
+				OtherURLs: others,
+			}
+			if len(others) > 0 {
+				data.URLWan = others[0]
+			}
+			if len(others) > 1 {
+				data.URLCustom = others[1]
 			}
 			if data.Title == "" {
 				data.Title = "简报"
 			}
-			if data.URL == "" {
+			// 探活在服务端进行，优先探内网地址（服务端可达）；内网未填时
+			// 依次回落外网、自定义，避免只填外网/自定义时误报未配置。
+			probeURL := data.URL
+			if probeURL == "" && len(data.OtherURLs) > 0 {
+				probeURL = data.OtherURLs[0]
+			}
+			if probeURL == "" {
 				data.Error = "未配置链接地址"
 				return data, nil
 			}
-			status, latency, err := httpProbe(ctx, deps, http.MethodHead, data.URL)
+			status, latency, err := httpProbe(ctx, deps, http.MethodHead, probeURL)
 			if err == nil && (status == http.StatusMethodNotAllowed || status == http.StatusNotImplemented) {
-				status, latency, err = httpProbe(ctx, deps, http.MethodGet, data.URL)
+				status, latency, err = httpProbe(ctx, deps, http.MethodGet, probeURL)
 			}
 			data.StatusCode = status
 			data.LatencyMs = latency.Milliseconds()

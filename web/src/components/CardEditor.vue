@@ -2,10 +2,11 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { api } from '../api'
 import { errorText, toast } from '../composables/useToast'
-import { isImeComposing, normalizeUrl } from '../utils'
+import { addressKindLabel, cleanOtherUrls, isImeComposing, normalizeUrl, splitLanOther } from '../utils'
 import { widgetApi, type ContainerInfo } from '../widget-api'
 import Modal from './Modal.vue'
 import NavCard from './NavCard.vue'
+import OtherUrlsEditor from './OtherUrlsEditor.vue'
 import type {
   Card,
   CardIcon,
@@ -47,6 +48,7 @@ const form = reactive<CardInput>({
   size: '1x2',
   iconStyle: 'online',
   customUrl: '',
+  otherUrls: [],
   openMode: '',
   healthCheckOff: false,
 })
@@ -56,6 +58,11 @@ const autoIcon = ref(true)
 /** 正在抓图标的来源：'lan' | 'wan' | 'custom' | 'auto' | '' */
 const fetchingIcon = ref('')
 const uploading = ref(false)
+/** 用户面两类地址：局域网（form.lanUrl）+ 其他（域名或 Tailscale，自动打标签）；
+ * 旧数据两个「其他」都填时 extraOther 保留第二个，不丢地址。保存时
+ * other->wanUrl、extra->customUrl（存储三字段兼容旧备份/MCP）。 */
+const otherUrls = ref<string[]>([''])
+const fetchingOtherIndex = ref(-1)
 
 /** 三种图标风格各自记住填过的值，切 tab 不丢 */
 const iconStash = reactive<Record<IconStyleTab, string>>({
@@ -104,6 +111,7 @@ watch(
         size: card.size || '1x2',
         iconStyle: tab,
         customUrl: card.customUrl ?? '',
+        otherUrls: card.otherUrls ?? [],
         openMode: card.openMode ?? '',
         healthCheckOff: card.healthCheckOff ?? false,
       })
@@ -119,10 +127,16 @@ watch(
         size: '1x2' as CardSize,
         iconStyle: tab,
         customUrl: '',
+        otherUrls: [],
         openMode: '' as CardOpenMode,
         healthCheckOff: false,
       })
     }
+    const split = splitLanOther({
+      lan: form.lanUrl, wan: form.wanUrl, custom: form.customUrl, others: form.otherUrls,
+    })
+    form.lanUrl = split.lan
+    otherUrls.value = split.others.length ? split.others : ['']
     iconStash[tab] = form.icon
   },
   { immediate: true },
@@ -132,18 +146,15 @@ watch(
 const containers = ref<ContainerInfo[]>([])
 const containersLoaded = ref(false)
 const containersAvailable = ref(true)
-const containersError = ref('')
 
 onMounted(async () => {
   try {
     const res = await widgetApi.containers()
     containers.value = res.containers ?? []
     containersAvailable.value = res.available
-    containersError.value = res.error ?? ''
-  } catch (e) {
+  } catch {
     containers.value = []
     containersAvailable.value = false
-    containersError.value = errorText(e)
   } finally {
     containersLoaded.value = true
   }
@@ -166,7 +177,6 @@ function containerStateLabel(state: string): string {
 const boundContainerMissing = computed(
   () =>
     containersLoaded.value &&
-    containersAvailable.value &&
     !!form.containerName &&
     !containers.value.some((c) => c.name === form.containerName),
 )
@@ -185,13 +195,14 @@ const previewCard = computed<Card>(() => ({
   name: form.name.trim() || '未命名卡片',
   icon: form.icon,
   lanUrl: form.lanUrl,
-  wanUrl: form.wanUrl,
+  wanUrl: cleanOtherUrls(otherUrls.value)[0] ?? '',
   note: form.note,
   sort: 0,
   containerName: form.containerName,
   size: form.size,
   iconStyle: form.iconStyle,
-  customUrl: form.customUrl,
+  customUrl: cleanOtherUrls(otherUrls.value)[1] ?? '',
+  otherUrls: cleanOtherUrls(otherUrls.value),
   openMode: form.openMode,
   healthCheckOff: form.healthCheckOff,
 }))
@@ -221,7 +232,7 @@ async function fetchIconFrom(rawUrl: string, source: string, quiet = false): Pro
 }
 
 function fetchIconAuto(quiet = false): Promise<boolean> {
-  return fetchIconFrom(form.lanUrl || form.wanUrl || form.customUrl, 'auto', quiet)
+  return fetchIconFrom(form.lanUrl || cleanOtherUrls(otherUrls.value)[0] || '', 'auto', quiet)
 }
 
 /** 在线图标 + 自动获取开启时，地址失焦就悄悄抓一次（已有图标不覆盖） */
@@ -238,7 +249,7 @@ const fetchingMeta = ref(false)
 const lastAutoMetaUrl = ref('')
 
 async function fetchSiteMeta(quiet = false) {
-  const target = normalizeUrl(form.lanUrl || form.wanUrl || form.customUrl)
+  const target = normalizeUrl(form.lanUrl || cleanOtherUrls(otherUrls.value)[0] || '')
   if (!target) {
     if (!quiet) error.value = '先填写地址，再自动填充'
     return
@@ -375,13 +386,19 @@ async function submit() {
       groupId: form.groupId,
       name: form.name.trim(),
       icon: form.icon.trim(),
-      lanUrl: form.lanUrl.trim(),
-      wanUrl: form.wanUrl.trim(),
+      ...(() => {
+        const split = splitLanOther({ lan: form.lanUrl.trim(), others: otherUrls.value })
+        return {
+          lanUrl: split.lan,
+          wanUrl: split.others[0] ?? '',
+          customUrl: split.others[1] ?? '',
+          otherUrls: split.others,
+        }
+      })(),
       note: form.note.trim(),
       containerName: form.containerName,
       size: form.size,
       iconStyle: form.iconStyle,
-      customUrl: form.customUrl.trim(),
       openMode: form.openMode,
       healthCheckOff: form.healthCheckOff,
     },
@@ -413,8 +430,6 @@ const sizes: { value: CardSize; label: string }[] = [
             :card="previewCard"
             :container="previewContainer"
             :container-missing="boundContainerMissing"
-            :container-unavailable="containersLoaded && !containersAvailable"
-            :container-error="containersError"
             :edit-mode="false"
             :draggable="false"
             :dragging="false"
@@ -598,9 +613,7 @@ const sizes: { value: CardSize; label: string }[] = [
             </option>
           </select>
           <p v-if="containersLoaded && !containersAvailable" class="field-hint">
-            Docker 状态不可用，无法读取容器列表
-            <template v-if="containersError">：{{ containersError }}</template>
-            （若刚重启过 Docker，需重启 Leopanel 容器重新挂载 docker.sock）
+            docker.sock 未挂载，无法读取容器列表
           </p>
           <p v-else-if="!containersLoaded" class="field-hint">正在读取容器列表…</p>
           <p v-else-if="!containers.length" class="field-hint">未发现容器</p>
@@ -615,7 +628,7 @@ const sizes: { value: CardSize; label: string }[] = [
         <button
           type="button"
           class="btn btn-sm"
-          :disabled="fetchingMeta || !(form.lanUrl.trim() || form.wanUrl.trim() || form.customUrl.trim())"
+          :disabled="fetchingMeta || !(form.lanUrl.trim() || cleanOtherUrls(otherUrls).length)"
           @click="fetchSiteMeta()"
         >
           <span v-if="fetchingMeta" class="spinner" />
@@ -626,64 +639,30 @@ const sizes: { value: CardSize; label: string }[] = [
         </span>
       </div>
 
-      <!-- 三个地址，各带获取图标 -->
+      <!-- 两类地址：局域网 + 其他（域名/Tailscale 自动判断打标签），各带获取图标 -->
       <div class="field">
-        <span>默认地址（外网）</span>
+        <span>局域网地址
+          <span v-if="addressKindLabel(form.lanUrl)" class="chip addr-kind">{{ addressKindLabel(form.lanUrl) }}</span>
+        </span>
         <div class="address-row">
-          <input
-            v-model="form.wanUrl"
-            placeholder="https://mynas.example.top:5001"
-            @blur="onAddressBlur"
-          />
-          <button
-            type="button"
-            class="btn address-fetch"
-            :disabled="!form.wanUrl.trim() || !!fetchingIcon"
-            @click="fetchIconFrom(form.wanUrl, 'wan')"
-          >
-            <span v-if="fetchingIcon === 'wan'" class="spinner" />
-            获取图标
+          <input v-model="form.lanUrl" placeholder="http://192.168.1.10:5000" @blur="onAddressBlur" />
+          <button type="button" class="btn address-fetch" :disabled="!form.lanUrl.trim() || !!fetchingIcon" @click="fetchIconFrom(form.lanUrl, 'lan')">
+            <span v-if="fetchingIcon === 'lan'" class="spinner" />获取图标
           </button>
         </div>
       </div>
-      <div class="field">
-        <span>内网地址</span>
-        <div class="address-row">
-          <input
-            v-model="form.lanUrl"
-            placeholder="http://192.168.1.10:5000"
-            @blur="onAddressBlur"
-          />
-          <button
-            type="button"
-            class="btn address-fetch"
-            :disabled="!form.lanUrl.trim() || !!fetchingIcon"
-            @click="fetchIconFrom(form.lanUrl, 'lan')"
-          >
-            <span v-if="fetchingIcon === 'lan'" class="spinner" />
-            获取图标
-          </button>
-        </div>
-      </div>
-      <div class="field">
-        <span>自定义地址</span>
-        <div class="address-row">
-          <input
-            v-model="form.customUrl"
-            placeholder="可选，右键菜单里单独打开"
-            @blur="onAddressBlur"
-          />
-          <button
-            type="button"
-            class="btn address-fetch"
-            :disabled="!form.customUrl.trim() || !!fetchingIcon"
-            @click="fetchIconFrom(form.customUrl, 'custom')"
-          >
-            <span v-if="fetchingIcon === 'custom'" class="spinner" />
-            获取图标
-          </button>
-        </div>
-      </div>
+      <OtherUrlsEditor
+        v-model="otherUrls"
+        fetchable
+        :fetching-index="fetchingOtherIndex"
+        @blur="onAddressBlur"
+        @fetch="(url, i) => { fetchingOtherIndex = i; fetchIconFrom(url, 'other').finally(() => (fetchingOtherIndex = -1)) }"
+      />
+      <p class="field-hint">
+        地址只分局域网和其他：其他可填多个（域名、Tailscale、备用域名），系统自动判断并打标签，
+        同类按排列顺序优先。内网模式用局域网地址，外网模式用其他地址（域名优先于 Tailscale），
+        自动模式经 Tailscale 访问时优先 Tailscale 地址。
+      </p>
 
       <div class="form-row">
         <label class="field">
@@ -961,6 +940,8 @@ const sizes: { value: CardSize; label: string }[] = [
   min-width: 0;
   border-radius: var(--radius-sm) 0 0 var(--radius-sm);
 }
+.addr-kind { margin-left: 6px; vertical-align: 1px; }
+.link-btn { border: none; background: none; color: var(--accent); cursor: pointer; padding: 0; font-size: inherit; }
 .address-fetch {
   flex: none;
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;

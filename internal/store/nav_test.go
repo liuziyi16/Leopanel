@@ -77,8 +77,10 @@ INSERT INTO cards(group_id, name, icon, lan_url, sort)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// custom-only legacy address normalizes into otherUrls[0]/wanUrl mirror
 	if updated.ContainerName != "nocodb" || updated.Size != "2x2" ||
-		updated.IconStyle != "image" || updated.CustomURL != "/api/card-icon/abc.png" {
+		updated.IconStyle != "image" || len(updated.OtherURLs) != 1 ||
+		updated.OtherURLs[0] != "/api/card-icon/abc.png" || updated.WanURL != "/api/card-icon/abc.png" {
 		t.Errorf("updated card = %+v", updated)
 	}
 	created, err := st.CreateCard(Card{GroupID: 1, Name: "新卡", Size: "1x1",

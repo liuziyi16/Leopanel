@@ -79,7 +79,7 @@ const allItems = computed<Item[]>(() => {
     label: c.name,
     sub: [groupName.get(c.groupId), c.note].filter(Boolean).join(' · '),
     haystack:
-      `${c.name} ${c.note} ${groupName.get(c.groupId) ?? ''} ${c.lanUrl} ${c.wanUrl} ${c.customUrl} ${c.containerName}`.toLowerCase(),
+      `${c.name} ${c.note} ${groupName.get(c.groupId) ?? ''} ${c.lanUrl} ${(c.otherUrls ?? []).join(' ')} ${c.wanUrl} ${c.customUrl} ${c.containerName}`.toLowerCase(),
     run: () => emit('open-card', c),
   }))
   const groupItems: Item[] = props.groups.map((g) => ({

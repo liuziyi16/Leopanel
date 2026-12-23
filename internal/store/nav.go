@@ -60,6 +60,9 @@ type Card struct {
 	Size          string `json:"size"`
 	IconStyle     string `json:"iconStyle"`
 	CustomURL     string `json:"customUrl"`
+	// OtherURLs is the full user-managed 其他地址 list (max 8);
+	// WanURL/CustomURL mirror its first two for legacy compat.
+	OtherURLs []string `json:"otherUrls"`
 	// OpenMode: '' = follow the global default, 'new' = new tab,
 	// 'current' = same tab, 'window' = in-page small window (iframe).
 	OpenMode string `json:"openMode"`
@@ -83,15 +86,18 @@ func scanGroup(scan func(...any) error) (Group, error) {
 }
 
 const cardCols = `id, group_id, name, icon, lan_url, wan_url, note, sort,
-	container_name, size, icon_style, custom_url, open_mode, health_check_off`
+	container_name, size, icon_style, custom_url, open_mode, health_check_off, other_urls`
 
 func scanCard(scan func(...any) error) (Card, error) {
 	var c Card
 	var healthOff int
+	var otherRaw string
 	err := scan(&c.ID, &c.GroupID, &c.Name, &c.Icon, &c.LanURL, &c.WanURL,
 		&c.Note, &c.Sort, &c.ContainerName, &c.Size, &c.IconStyle, &c.CustomURL,
-		&c.OpenMode, &healthOff)
+		&c.OpenMode, &healthOff, &otherRaw)
 	c.HealthCheckOff = healthOff != 0
+	c.OtherURLs = ParseOtherURLs(otherRaw, c.WanURL, c.CustomURL)
+	c.WanURL, c.CustomURL = LegacyPair(c.OtherURLs)
 	return c, err
 }
 
@@ -333,6 +339,7 @@ func (s *Store) MoveCard(cardID, targetGroupID int64, position int) (Card, error
 	return s.getCard(cardID)
 }
 func (s *Store) CreateCard(c Card) (Card, error) {
+	c.NormalizeAddresses()
 	if _, err := s.getGroup(c.GroupID); err != nil {
 		return Card{}, err
 	}
@@ -340,12 +347,12 @@ func (s *Store) CreateCard(c Card) (Card, error) {
 		c.Size = "1x2"
 	}
 	res, err := s.db.Exec(`INSERT INTO cards(group_id, name, icon, lan_url, wan_url, note, sort,
-		container_name, size, icon_style, custom_url, open_mode, health_check_off)
+		container_name, size, icon_style, custom_url, open_mode, health_check_off, other_urls)
 		VALUES(?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort), -1) + 1 FROM cards WHERE group_id=?),
-		?, ?, ?, ?, ?, ?)`,
+		?, ?, ?, ?, ?, ?, ?)`,
 		c.GroupID, c.Name, c.Icon, c.LanURL, c.WanURL, c.Note, c.GroupID,
 		c.ContainerName, c.Size, c.IconStyle, c.CustomURL, c.OpenMode,
-		boolInt(c.HealthCheckOff))
+		boolInt(c.HealthCheckOff), MarshalOtherURLs(c.OtherURLs))
 	if err != nil {
 		return Card{}, wrapContainerConflict(err)
 	}
@@ -354,6 +361,7 @@ func (s *Store) CreateCard(c Card) (Card, error) {
 }
 
 func (s *Store) UpdateCard(c Card) (Card, error) {
+	c.NormalizeAddresses()
 	if _, err := s.getGroup(c.GroupID); err != nil {
 		return Card{}, err
 	}
@@ -361,10 +369,10 @@ func (s *Store) UpdateCard(c Card) (Card, error) {
 		c.Size = "1x2"
 	}
 	res, err := s.db.Exec(`UPDATE cards SET group_id=?, name=?, icon=?, lan_url=?, wan_url=?, note=?,
-		container_name=?, size=?, icon_style=?, custom_url=?, open_mode=?, health_check_off=?
+		container_name=?, size=?, icon_style=?, custom_url=?, open_mode=?, health_check_off=?, other_urls=?
 		WHERE id=?`, c.GroupID, c.Name, c.Icon, c.LanURL, c.WanURL, c.Note,
 		c.ContainerName, c.Size, c.IconStyle, c.CustomURL, c.OpenMode,
-		boolInt(c.HealthCheckOff), c.ID)
+		boolInt(c.HealthCheckOff), MarshalOtherURLs(c.OtherURLs), c.ID)
 	if err != nil {
 		return Card{}, wrapContainerConflict(err)
 	}
@@ -423,11 +431,11 @@ func (s *Store) DuplicateCard(id int64) (Card, error) {
 		return Card{}, err
 	}
 	res, err := tx.Exec(`INSERT INTO cards(group_id, name, icon, lan_url, wan_url, note, sort,
-		container_name, size, icon_style, custom_url, open_mode, health_check_off)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		container_name, size, icon_style, custom_url, open_mode, health_check_off, other_urls)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		orig.GroupID, orig.Name+" 副本", orig.Icon, orig.LanURL, orig.WanURL,
 		orig.Note, orig.Sort+1, "", orig.Size, orig.IconStyle,
-		orig.CustomURL, orig.OpenMode, boolInt(orig.HealthCheckOff))
+		orig.CustomURL, orig.OpenMode, boolInt(orig.HealthCheckOff), MarshalOtherURLs(orig.OtherURLs))
 	if err != nil {
 		return Card{}, err
 	}
@@ -515,12 +523,13 @@ func (s *Store) CreateGroupsAndCards(items []GroupCards) (groupsCreated, cardsCr
 			if size == "" {
 				size = "1x2"
 			}
+			c.NormalizeAddresses()
 			if _, err := tx.Exec(`INSERT INTO cards(group_id, name, icon, lan_url, wan_url, note, sort,
-				container_name, size, icon_style, custom_url, open_mode, health_check_off)
-				VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				container_name, size, icon_style, custom_url, open_mode, health_check_off, other_urls)
+				VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				groupID, c.Name, c.Icon, c.LanURL, c.WanURL, c.Note, nextCardSort,
 				c.ContainerName, size, c.IconStyle, c.CustomURL, c.OpenMode,
-				boolInt(c.HealthCheckOff)); err != nil {
+				boolInt(c.HealthCheckOff), MarshalOtherURLs(c.OtherURLs)); err != nil {
 				return 0, 0, err
 			}
 			nextCardSort++

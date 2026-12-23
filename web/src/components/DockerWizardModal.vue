@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watchEffect } from 'vue'
 import { api } from '../api'
 import { errorText, toast } from '../composables/useToast'
 import type {
@@ -8,7 +8,7 @@ import type {
   DockerWizardItem,
   Group,
 } from '../types'
-import { nameHue } from '../utils'
+import { addressKindLabel, nameHue, selectAllState } from '../utils'
 import Modal from './Modal.vue'
 import PanelIcon from './PanelIcon.vue'
 
@@ -52,6 +52,16 @@ const selectedRows = computed(() => unboundRows.value.filter((r) => r.selected))
 const allSelected = computed(
   () => unboundRows.value.length > 0 && selectedRows.value.length === unboundRows.value.length,
 )
+/** 全选框三态：默认只勾运行中容器时是部分选中，必须显示半选而非空框 */
+const checkAllState = computed(() =>
+  selectAllState(selectedRows.value.length, unboundRows.value.length),
+)
+const checkAllEl = ref<HTMLInputElement | null>(null)
+watchEffect(() => {
+  if (checkAllEl.value) checkAllEl.value.indeterminate = checkAllState.value === 'some'
+})
+/** 本批建卡是否开启健康状态点（绑定容器的卡显示容器状态点，解绑后按此开关探测） */
+const healthCheck = ref(true)
 
 async function load() {
   loading.value = true
@@ -165,6 +175,8 @@ async function create() {
         lanUrl: row.lanUrl.trim(),
         wanUrl: row.item.wanUrl ?? '',
         customUrl: row.item.customUrl ?? '',
+        otherUrls: [row.item.wanUrl, row.item.customUrl].filter(Boolean) as string[],
+        healthCheckOff: !healthCheck.value,
         note: '',
       })),
     })
@@ -193,7 +205,6 @@ async function create() {
         {{ unavailableReason || '后端未挂载 docker.sock，或 Docker 不可用。' }}
         <br />
         给 Leopanel 容器挂载 <span class="mono">/var/run/docker.sock</span>（只读即可）后重试；
-        若刚重启过 Docker 或 Container Manager，重启 Leopanel 容器重新挂载 socket；
         也可以先手动添加卡片，在编辑器里绑定容器名。
       </p>
       <div style="margin-top: 14px"><button class="btn" @click="load">重新检测</button></div>
@@ -227,6 +238,7 @@ async function create() {
       <div class="wizard-toolbar">
         <label class="check-all">
           <input
+            ref="checkAllEl"
             type="checkbox"
             :checked="allSelected"
             :disabled="!unboundRows.length"
@@ -301,12 +313,15 @@ async function create() {
               <span> · {{ portsText(row.item) }}</span>
               <span v-if="row.item.status"> · {{ row.item.status }}</span>
             </div>
+            <span v-if="row.lanUrl.trim() && addressKindLabel(row.lanUrl)" class="chip addr-kind">
+              {{ addressKindLabel(row.lanUrl) }}
+            </span>
             <input
               v-if="!row.item.boundCardId"
               v-model="row.lanUrl"
               class="row-url mono"
-              placeholder="内网地址，如 http://192.168.1.10:8080"
-              aria-label="内网地址"
+              placeholder="局域网地址，如 http://192.168.1.10:8080"
+              aria-label="局域网地址"
             />
           </div>
         </div>
@@ -324,6 +339,20 @@ async function create() {
           <span>新分组名称</span>
           <input v-model="newGroupName" placeholder="如：Docker 服务" />
         </label>
+        <div class="field">
+          <span>健康状态点</span>
+          <label class="check-all">
+            <button
+              type="button"
+              class="switch"
+              :class="{ on: healthCheck }"
+              aria-label="健康状态点"
+              @click="healthCheck = !healthCheck"
+            />
+            {{ healthCheck ? '开启' : '已关闭' }}
+          </label>
+          <p class="field-hint">绑定容器的卡显示容器状态点；解绑后按此开关决定是否探测地址。</p>
+        </div>
         <div class="field">
           <span>卡片尺寸</span>
           <div class="segmented">
@@ -460,6 +489,7 @@ async function create() {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.addr-kind { margin-top: 7px; }
 .row-url {
   margin-top: 7px;
   padding: 5px 10px;

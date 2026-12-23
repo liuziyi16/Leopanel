@@ -28,7 +28,7 @@ import (
 type ParamSchema struct {
 	Key     string `json:"key"`
 	Label   string `json:"label"`
-	Type    string `json:"type"` // text | number | url | date
+	Type    string `json:"type"` // text | number | url | url-list | date
 	Default any    `json:"default"`
 }
 
@@ -250,6 +250,12 @@ func ValidateParams(w *Widget, raw map[string]any) (map[string]any, error) {
 				s = normalized
 			}
 			out[p.Key] = s
+		case "url-list":
+			list, err := coerceURLList(v)
+			if err != nil {
+				return nil, fmt.Errorf("参数「%s」%s", p.Label, err.Error())
+			}
+			out[p.Key] = list
 		case "date":
 			s := strings.TrimSpace(fmt.Sprint(v))
 			if s != "" {
@@ -262,7 +268,80 @@ func ValidateParams(w *Widget, raw map[string]any) (map[string]any, error) {
 			out[p.Key] = strings.TrimSpace(fmt.Sprint(v))
 		}
 	}
+	// 简报入口旧参数 urlWan/urlCustom 并入 otherUrls（旧实例/旧备份不丢）
+	if w.ID == "briefing-link" {
+		if list, _ := out["otherUrls"].([]any); len(list) == 0 {
+			merged := []any{}
+			for _, key := range []string{"urlWan", "urlCustom"} {
+				if s, ok := raw[key].(string); ok && strings.TrimSpace(s) != "" {
+					if normalized, err := normalizeProbeURL(strings.TrimSpace(s)); err == nil {
+						merged = append(merged, normalized)
+					}
+				}
+			}
+			out["otherUrls"] = merged
+		}
+	}
 	return out, nil
+}
+
+// coerceURLList accepts []any/[]string of http(s) URLs (max 8, empties
+// dropped, duplicates removed); a bare string becomes a one-item list.
+func coerceURLList(v any) ([]any, error) {
+	var raw []string
+	switch list := v.(type) {
+	case []any:
+		for _, item := range list {
+			s, ok := item.(string)
+			if !ok {
+				return nil, fmt.Errorf("必须是地址数组")
+			}
+			raw = append(raw, s)
+		}
+	case []string:
+		raw = list
+	case string:
+		if strings.TrimSpace(list) != "" {
+			raw = []string{list}
+		}
+	case nil:
+	default:
+		return nil, fmt.Errorf("必须是地址数组")
+	}
+	if len(raw) > store.MaxOtherURLs {
+		return nil, fmt.Errorf("最多 %d 个", store.MaxOtherURLs)
+	}
+	out := []any{}
+	seen := map[string]bool{}
+	for _, s := range raw {
+		s = strings.TrimSpace(s)
+		if s == "" || seen[s] {
+			continue
+		}
+		normalized, err := normalizeProbeURL(s)
+		if err != nil {
+			return nil, fmt.Errorf("含无效的 http(s) 地址")
+		}
+		seen[s] = true
+		out = append(out, normalized)
+	}
+	return out, nil
+}
+
+// ParamURLList reads a url-list param (already validated) as []string.
+func ParamURLList(params map[string]any, key string) []string {
+	out := []string{}
+	switch list := params[key].(type) {
+	case []any:
+		for _, item := range list {
+			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+				out = append(out, s)
+			}
+		}
+	case []string:
+		out = append(out, list...)
+	}
+	return out
 }
 
 func coerceNumber(v any) (any, error) {

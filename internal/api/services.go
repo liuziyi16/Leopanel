@@ -107,6 +107,13 @@ func (s *Server) registerServiceRoutes(mux *http.ServeMux) {
 	s.registerMoviePilotRoutes(mux)
 }
 
+func nonNilStrings(list []string) []string {
+	if list == nil {
+		return []string{}
+	}
+	return list
+}
+
 // integrationView is the client-facing shape: no credential material.
 type integrationView struct {
 	ID            int64           `json:"id"`
@@ -116,6 +123,7 @@ type integrationView struct {
 	OpenURL       string          `json:"openUrl"`
 	OpenURLWan    string          `json:"openUrlWan"`
 	OpenURLCustom string          `json:"openUrlCustom"`
+	OpenOtherURLs []string        `json:"openOtherUrls"`
 	Enabled       bool            `json:"enabled"`
 	Sort          int             `json:"sort"`
 	HasAuth       bool            `json:"hasAuth"`
@@ -134,7 +142,7 @@ func viewOf(in store.Integration) integrationView {
 	cfg := json.RawMessage(cfgJSON)
 	return integrationView{
 		ID: in.ID, Type: in.Type, Name: in.Name, URL: in.URL,
-		OpenURL: in.OpenURL, OpenURLWan: in.OpenURLWan, OpenURLCustom: in.OpenURLCustom, Enabled: in.Enabled, Sort: in.Sort,
+		OpenURL: in.OpenURL, OpenURLWan: in.OpenURLWan, OpenURLCustom: in.OpenURLCustom, OpenOtherURLs: nonNilStrings(in.OpenOtherURLs), Enabled: in.Enabled, Sort: in.Sort,
 		HasAuth: in.AuthEnc != "", LastOkAt: in.LastOkAt,
 		LastError: in.LastError, Config: cfg,
 	}
@@ -148,6 +156,7 @@ type serviceRequest struct {
 	OpenURL       string          `json:"openUrl"`
 	OpenURLWan    string          `json:"openUrlWan"`
 	OpenURLCustom string          `json:"openUrlCustom"`
+	OpenOtherURLs []string        `json:"openOtherUrls"`
 	Enabled       *bool           `json:"enabled"`
 	Auth          services.Auth   `json:"auth"`
 	Config        json.RawMessage `json:"config"`
@@ -208,6 +217,21 @@ func validateServiceInput(req *serviceRequest) (string, services.Config, error) 
 			*f.dst = ""
 		}
 	}
+	if len(req.OpenOtherURLs) > store.MaxOtherURLs {
+		return "", services.Config{}, fmt.Errorf("其他地址最多 %d 个", store.MaxOtherURLs)
+	}
+	cleaned := []string{}
+	for _, u := range req.OpenOtherURLs {
+		if strings.TrimSpace(u) == "" {
+			continue
+		}
+		open, err := services.ValidateBaseURL(u)
+		if err != nil {
+			return "", services.Config{}, fmt.Errorf("打开地址（其他）不合法")
+		}
+		cleaned = append(cleaned, open)
+	}
+	req.OpenOtherURLs = cleaned
 	_, cfg, err := parseConfig(req.Config)
 	if err != nil {
 		return "", cfg, err
@@ -298,7 +322,7 @@ func (s *Server) handleCreateService(w http.ResponseWriter, r *http.Request) {
 	cfgJSON, _, _ := parseConfig(req.Config)
 	enabled := req.Enabled == nil || *req.Enabled
 	created, err := s.st.CreateIntegration(store.Integration{
-		Type: req.Type, Name: req.Name, URL: base, OpenURL: req.OpenURL, OpenURLWan: req.OpenURLWan, OpenURLCustom: req.OpenURLCustom,
+		Type: req.Type, Name: req.Name, URL: base, OpenURL: req.OpenURL, OpenURLWan: req.OpenURLWan, OpenURLCustom: req.OpenURLCustom, OpenOtherURLs: req.OpenOtherURLs,
 		Enabled: enabled, AuthEnc: enc, ConfigJSON: cfgJSON,
 	})
 	if err != nil {
@@ -325,6 +349,16 @@ func (s *Server) handleUpdateService(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Type == "" {
 		req.Type = existing.Type
+	}
+	if req.OpenOtherURLs == nil {
+		// 未传完整列表（旧调用）：保留已有其他地址，wan/custom 只改对应槽位
+		req.OpenOtherURLs = append([]string{}, existing.OpenOtherURLs...)
+		if strings.TrimSpace(req.OpenURLWan) != existing.OpenURLWan {
+			setOtherSlot(&req.OpenOtherURLs, 0, strings.TrimSpace(req.OpenURLWan))
+		}
+		if strings.TrimSpace(req.OpenURLCustom) != existing.OpenURLCustom {
+			setOtherSlot(&req.OpenOtherURLs, 1, strings.TrimSpace(req.OpenURLCustom))
+		}
 	}
 	base, _, err := validateServiceInput(&req)
 	if err != nil {
@@ -384,7 +418,7 @@ func (s *Server) handleUpdateService(w http.ResponseWriter, r *http.Request) {
 	}
 	updated, err := s.st.UpdateIntegration(store.Integration{
 		ID: id, Type: req.Type, Name: req.Name, URL: base,
-		OpenURL: req.OpenURL, OpenURLWan: req.OpenURLWan, OpenURLCustom: req.OpenURLCustom,
+		OpenURL: req.OpenURL, OpenURLWan: req.OpenURLWan, OpenURLCustom: req.OpenURLCustom, OpenOtherURLs: req.OpenOtherURLs,
 		Enabled: enabled, AuthEnc: authEnc,
 		ConfigJSON: cfgJSON,
 	})
@@ -504,6 +538,7 @@ type serviceCard struct {
 	OpenURL       string          `json:"openUrl"`
 	OpenURLWan    string          `json:"openUrlWan"`
 	OpenURLCustom string          `json:"openUrlCustom"`
+	OpenOtherURLs []string        `json:"openOtherUrls"`
 	Online        bool            `json:"online"`
 	Error         string          `json:"error"`
 	Stats         []services.Stat `json:"stats"`
@@ -569,7 +604,7 @@ func cardsFor(in store.Integration, result services.Result) []serviceCard {
 	}
 	base := serviceCard{
 		ID: in.ID, Key: strconv.FormatInt(in.ID, 10) + "-0",
-		Type: in.Type, Name: in.Name, OpenURL: openURL, OpenURLWan: in.OpenURLWan, OpenURLCustom: in.OpenURLCustom,
+		Type: in.Type, Name: in.Name, OpenURL: openURL, OpenURLWan: in.OpenURLWan, OpenURLCustom: in.OpenURLCustom, OpenOtherURLs: nonNilStrings(in.OpenOtherURLs),
 		Online: result.Online, Error: result.Error,
 		Stats: result.Stats, Extra: result.Extra,
 	}

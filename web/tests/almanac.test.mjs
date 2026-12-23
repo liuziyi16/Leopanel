@@ -9,6 +9,10 @@ const mark = (date, name, kind, priority) => ({ date, name, kind, priority })
 eq('dongzhi greeting', greetingForMarks([mark('2026-12-22', '冬至', 'jieqi', 86)])?.text, '冬至安康，记得吃饺子')
 // 元旦（2027-01-01）
 eq('new year greeting', greetingForMarks([mark('2027-01-01', '元旦', 'festival', 90)])?.text, '元旦快乐，新年新气象')
+// 年末三天：平安夜/圣诞节/跨年夜（2026-12-24/25/31）
+eq('pinganye greeting', greetingForMarks([mark('2026-12-24', '平安夜', 'festival', 60)])?.text, '平安夜，愿你平安喜乐')
+eq('shengdan greeting', greetingForMarks([mark('2026-12-25', '圣诞节', 'festival', 65)])?.text, '圣诞快乐，温暖相伴')
+eq('kuanian greeting', greetingForMarks([mark('2026-12-31', '跨年夜', 'festival', 75)])?.text, '跨年夜，一起迎新年')
 // 春节/除夕/中秋农历节日
 eq('chunjie greeting', greetingForMarks([mark('2027-02-06', '春节', 'festival', 100)])?.name, '春节')
 eq('chuxi greeting', greetingForMarks([mark('2027-02-05', '除夕', 'festival', 99)])?.name, '除夕')

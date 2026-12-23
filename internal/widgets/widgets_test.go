@@ -38,7 +38,7 @@ func TestCatalogComplete(t *testing.T) {
 		}
 		for _, p := range w.ParamsSchema {
 			switch p.Type {
-			case "text", "number", "url", "date":
+			case "text", "number", "url", "url-list", "date":
 			default:
 				t.Errorf("widget %s param %s bad type %q", id, p.Key, p.Type)
 			}
@@ -272,6 +272,82 @@ func TestBriefingLinkHeadFallback(t *testing.T) {
 	data := res.Data.(briefingLinkData)
 	if !data.OK || data.StatusCode != 200 {
 		t.Errorf("briefing probe = %+v", data)
+	}
+}
+
+// 简报入口三地址：内/外/自定义回填到 data 供前端 pickUrl 选址；探活优先
+// 内网，内网未填依次回落外网、自定义，全空才报未配置。
+func TestBriefingLinkThreeAddresses(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	engine := NewEngine(&Deps{})
+
+	// 三地址齐全：回填完整，探活打内网（srv），外网/自定义不参与探活
+	res := engine.Data(context.Background(), store.WidgetInstance{
+		ID: 11, WidgetID: "briefing-link",
+		Params: map[string]any{
+			"title": "晨间简报", "url": srv.URL,
+			"urlWan": "https://brief.example.com", "urlCustom": "http://100.68.2.33:8080",
+		},
+	}, false)
+	data := res.Data.(briefingLinkData)
+	if !data.OK || data.URL != srv.URL || data.URLWan != "https://brief.example.com" ||
+		data.URLCustom != "http://100.68.2.33:8080" {
+		t.Errorf("three-address briefing = %+v", data)
+	}
+
+	// 内网未填：探活回落外网，不误报未配置
+	res = engine.Data(context.Background(), store.WidgetInstance{
+		ID: 12, WidgetID: "briefing-link",
+		Params: map[string]any{"urlWan": srv.URL, "urlCustom": "http://100.68.2.33:8080"},
+	}, false)
+	data = res.Data.(briefingLinkData)
+	if !data.OK || data.Error != "" || data.URL != "" || data.URLWan != srv.URL {
+		t.Errorf("wan-fallback briefing = %+v", data)
+	}
+
+	// 内外都未填：探活回落自定义
+	res = engine.Data(context.Background(), store.WidgetInstance{
+		ID: 13, WidgetID: "briefing-link",
+		Params: map[string]any{"urlCustom": srv.URL},
+	}, false)
+	data = res.Data.(briefingLinkData)
+	if !data.OK || data.Error != "" || len(data.OtherURLs) != 1 || data.OtherURLs[0] != srv.URL {
+		t.Errorf("custom-fallback briefing = %+v", data)
+	}
+
+	// 全空：未配置，且不发探活请求
+	before := hits.Load()
+	res = engine.Data(context.Background(), store.WidgetInstance{
+		ID: 14, WidgetID: "briefing-link", Params: map[string]any{},
+	}, false)
+	data = res.Data.(briefingLinkData)
+	if data.OK || data.Error != "未配置链接地址" || hits.Load() != before {
+		t.Errorf("empty briefing = %+v hits %d->%d", data, before, hits.Load())
+	}
+
+	// schema 含三地址（参数表单/MCP/备份导入都按 schema 透传新字段）
+	def, ok := DefaultRegistry().Get("briefing-link")
+	if !ok {
+		t.Fatal("briefing-link missing from registry")
+	}
+	params, err := ValidateParams(def, map[string]any{
+		"url": "http://192.168.1.10:8080", "urlWan": "https://brief.example.com",
+		"urlCustom": "http://100.68.2.33:8080",
+	})
+	if err != nil {
+		t.Fatalf("ValidateParams three addresses: %v", err)
+	}
+	if s, _ := params["url"].(string); s == "" {
+		t.Errorf("validated params missing url: %v", params)
+	}
+	others, _ := params["otherUrls"].([]any)
+	if len(others) != 2 || others[0] != "https://brief.example.com" || others[1] != "http://100.68.2.33:8080" {
+		t.Errorf("validated otherUrls = %v, want legacy pair merged", params["otherUrls"])
 	}
 }
 

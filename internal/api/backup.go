@@ -260,7 +260,7 @@ func (s *Server) validateBackup(file backupFile) (store.BackupData, int, error) 
 			LanURL: c.LanURL, WanURL: c.WanURL, Note: c.Note,
 			ContainerName: c.ContainerName, Size: c.Size,
 			IconStyle: c.IconStyle, CustomURL: c.CustomURL, OpenMode: c.OpenMode,
-			HealthCheckOff: c.HealthCheckOff,
+			HealthCheckOff: c.HealthCheckOff, OtherURLs: c.OtherURLs,
 		})
 		if err != nil {
 			return out, 0, fmt.Errorf("卡片「%s」无效：%w", c.Name, err)

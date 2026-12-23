@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS integrations (
 	open_url    TEXT NOT NULL DEFAULT '',
 	open_url_wan    TEXT NOT NULL DEFAULT '',
 	open_url_custom TEXT NOT NULL DEFAULT '',
+	open_other_urls TEXT NOT NULL DEFAULT '[]',
 	enabled     INTEGER NOT NULL DEFAULT 1,
 	sort        INTEGER NOT NULL DEFAULT 0,
 	auth_enc    TEXT NOT NULL DEFAULT '',
@@ -76,6 +77,7 @@ type Integration struct {
 	OpenURL       string
 	OpenURLWan    string
 	OpenURLCustom string
+	OpenOtherURLs []string // full 其他地址 list; Wan/Custom mirror first two
 	Enabled       bool
 	Sort          int
 	AuthEnc       string
@@ -86,16 +88,19 @@ type Integration struct {
 	UpdatedAt     string
 }
 
-const integrationCols = `id, type, name, url, open_url, open_url_wan, open_url_custom, enabled, sort,
+const integrationCols = `id, type, name, url, open_url, open_url_wan, open_url_custom, open_other_urls, enabled, sort,
 	auth_enc, config_json, last_ok_at, last_error, created_at, updated_at`
 
 func scanIntegration(row interface{ Scan(...any) error }) (Integration, error) {
 	var in Integration
 	var enabled int
-	err := row.Scan(&in.ID, &in.Type, &in.Name, &in.URL, &in.OpenURL, &in.OpenURLWan, &in.OpenURLCustom,
+	var otherRaw string
+	err := row.Scan(&in.ID, &in.Type, &in.Name, &in.URL, &in.OpenURL, &in.OpenURLWan, &in.OpenURLCustom, &otherRaw,
 		&enabled, &in.Sort, &in.AuthEnc, &in.ConfigJSON,
 		&in.LastOkAt, &in.LastError, &in.CreatedAt, &in.UpdatedAt)
 	in.Enabled = enabled != 0
+	in.OpenOtherURLs = ParseOtherURLs(otherRaw, in.OpenURLWan, in.OpenURLCustom)
+	in.OpenURLWan, in.OpenURLCustom = LegacyPair(in.OpenOtherURLs)
 	return in, err
 }
 
@@ -142,6 +147,7 @@ func (s *Store) CountIntegrations() (int, error) {
 }
 
 func (s *Store) CreateIntegration(in Integration) (Integration, error) {
+	in.NormalizeAddresses()
 	if err := s.EnsureServiceTables(); err != nil {
 		return Integration{}, err
 	}
@@ -151,11 +157,11 @@ func (s *Store) CreateIntegration(in Integration) (Integration, error) {
 		enabled = 1
 	}
 	res, err := s.db.Exec(`INSERT INTO integrations
-		(type, name, url, open_url, open_url_wan, open_url_custom, enabled, sort, auth_enc, config_json,
+		(type, name, url, open_url, open_url_wan, open_url_custom, open_other_urls, enabled, sort, auth_enc, config_json,
 		 created_at, updated_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort), -1) + 1 FROM integrations),
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort), -1) + 1 FROM integrations),
 		 ?, ?, ?, ?)`,
-		in.Type, in.Name, in.URL, in.OpenURL, in.OpenURLWan, in.OpenURLCustom, enabled,
+		in.Type, in.Name, in.URL, in.OpenURL, in.OpenURLWan, in.OpenURLCustom, MarshalOtherURLs(in.OpenOtherURLs), enabled,
 		in.AuthEnc, in.ConfigJSON, now, now)
 	if err != nil {
 		return Integration{}, err
@@ -168,6 +174,7 @@ func (s *Store) CreateIntegration(in Integration) (Integration, error) {
 }
 
 func (s *Store) UpdateIntegration(in Integration) (Integration, error) {
+	in.NormalizeAddresses()
 	if err := s.EnsureServiceTables(); err != nil {
 		return Integration{}, err
 	}
@@ -176,9 +183,9 @@ func (s *Store) UpdateIntegration(in Integration) (Integration, error) {
 		enabled = 1
 	}
 	res, err := s.db.Exec(`UPDATE integrations SET
-		type=?, name=?, url=?, open_url=?, open_url_wan=?, open_url_custom=?, enabled=?, auth_enc=?,
+		type=?, name=?, url=?, open_url=?, open_url_wan=?, open_url_custom=?, open_other_urls=?, enabled=?, auth_enc=?,
 		config_json=?, updated_at=? WHERE id=?`,
-		in.Type, in.Name, in.URL, in.OpenURL, in.OpenURLWan, in.OpenURLCustom, enabled, in.AuthEnc,
+		in.Type, in.Name, in.URL, in.OpenURL, in.OpenURLWan, in.OpenURLCustom, MarshalOtherURLs(in.OpenOtherURLs), enabled, in.AuthEnc,
 		in.ConfigJSON, time.Now().UTC().Format(time.RFC3339), in.ID)
 	if err != nil {
 		return Integration{}, err

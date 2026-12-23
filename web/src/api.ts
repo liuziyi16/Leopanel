@@ -461,7 +461,10 @@ export const api = {
   deleteGroup: (id: number) => del<{ ok: boolean }>(`/api/groups/${id}`),
   reorderGroups: (ids: number[]) => post<{ ok: boolean }>('/api/groups/reorder', { ids }),
 
-  listCards: () => request<Card[]>('/api/cards').then(asArray),
+  listCards: () =>
+    request<Card[]>('/api/cards').then((r) =>
+      asArray(r).map((c) => ({ ...c, otherUrls: asArray(c?.otherUrls) })),
+    ),
   createCard: (input: CardInput) => post<Card>('/api/cards', input),
   updateCard: (id: number, input: CardInput) => put<Card>(`/api/cards/${id}`, input),
   deleteCard: (id: number) => del<{ ok: boolean }>(`/api/cards/${id}`),

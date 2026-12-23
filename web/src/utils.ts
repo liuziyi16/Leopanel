@@ -93,36 +93,116 @@ export function isTailscaleAddress(raw: string): boolean {
   return a === 100 && b >= 64 && b <= 127
 }
 
-/** 一组可达地址（导航卡片 / 服务打开地址共用同一语义） */
+/** 一组可达地址（导航卡片 / 服务打开地址 / 简报 widget 共用同一语义）。
+ * 存储层沿用 lan/wan/custom 三字段兼容旧数据与备份；用户面只分两类：
+ * 局域网地址 + 其他地址（域名或 Tailscale），类型按地址值自动判断打标签，
+ * 不看填在哪个字段。旧数据 wan+custom 双填时两个「其他」都保留。 */
 export interface AddressSet {
   lan?: string
   wan?: string
   custom?: string
+  /** 其他地址完整列表（可增减，最多 8）；非空时以它为准，
+   * wan/custom 只是前两个的旧字段镜像 */
+  others?: string[]
+}
+
+export const MAX_OTHER_URLS = 8
+
+/** 清理其他地址列表：去空白/空行/重复，截断到上限 */
+export function cleanOtherUrls(list: (string | undefined)[] | undefined): string[] {
+  const out: string[] = []
+  for (const u of list ?? []) {
+    const v = (u ?? '').trim()
+    if (v && !out.includes(v)) out.push(v)
+    if (out.length >= MAX_OTHER_URLS) break
+  }
+  return out
+}
+
+/** 全部地址（局域网在前，其他按用户排列顺序），去重 */
+export function allAddresses(addrs: AddressSet): string[] {
+  const others = cleanOtherUrls(addrs.others)
+  const rest = others.length ? others : cleanOtherUrls([addrs.wan, addrs.custom])
+  return cleanOtherUrls([addrs.lan, ...rest])
+}
+
+export type AddressKind = 'lan' | 'tailscale' | 'wan'
+
+/** 按地址值分类：私网段/localhost/*.local=局域网，100.64.0.0/10 或
+ * *.ts.net=Tailscale，其余域名/公网 IP=外网。空/无法解析返回 ''。 */
+export function classifyAddress(raw: string): AddressKind | '' {
+  const u = (raw ?? '').trim()
+  if (!u) return ''
+  if (isTailscaleAddress(u)) return 'tailscale'
+  let host = u
+  const normalized = normalizeUrl(u)
+  if (normalized) {
+    try { host = new URL(normalized).hostname } catch { return '' }
+  } else {
+    host = u.replace(/^\[|\]$/g, '').split(/[:/]/)[0]
+  }
+  host = host.toLowerCase()
+  if (!host) return ''
+  if (host === 'localhost' || host.endsWith('.local') || host === '::1') return 'lan'
+  if (/^(fe[89ab]|f[cd])/.test(host) && host.includes(':')) return 'lan' // IPv6 链路本地/ULA
+  const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host)
+  if (m) {
+    const a = Number(m[1]), b = Number(m[2])
+    if (a === 10 || a === 127 || (a === 192 && b === 168) ||
+        (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254)) return 'lan'
+    return 'wan'
+  }
+  return 'wan'
+}
+
+export function addressKindLabel(raw: string): string {
+  switch (classifyAddress(raw)) {
+    case 'lan': return '局域网'
+    case 'tailscale': return 'Tailscale'
+    case 'wan': return '外网'
+    default: return ''
+  }
+}
+
+/** 拆成用户面的「局域网 + 其他列表」：按值分类归位，填错字段的
+ * 地址自动纠正；其他地址任意个都不丢弃。 */
+export function splitLanOther(addrs: AddressSet): { lan: string; others: string[] } {
+  const all = allAddresses(addrs)
+  const lan = all.find((u) => classifyAddress(u) === 'lan') ?? ''
+  return { lan, others: all.filter((u) => u !== lan) }
 }
 
 /**
- * 地址选择单一来源：所有「点击打开」入口（导航卡片、服务卡片、Emby
- * 最近入库、下载器详情等）都走这里，不要各写一份。
- * - 自动模式（manual=false）且来源在 Tailscale 段：优先任一字段里的
- *   Tailscale 地址（100.64.0.0/10 或 *.ts.net，自定义 > 外网 > 内网）。
+ * 地址选择单一来源：所有「点击打开」入口都走这里。按地址值分类选，
+ * 不看存储字段：
+ * - 自动模式且来源在 Tailscale 段：优先 Tailscale 地址。
+ * - 内网模式/自动判定内网：优先局域网地址，无则回落其他。
+ * - 外网模式/自动判定外网：优先其他地址（外网域名 > Tailscale），
+ *   无则回落局域网（只有局域网地址时仍打开它，不假装不可达）。
  * - 手动内/外严格按手动语义，不做 Tailscale 优先。
- * - 选定侧为空时回落另一侧，再回落自定义（只有内网地址的服务在
- *   外网模式下仍打开内网地址——没有更好的选择，不假装不可达）。
  */
 export function pickAddress(
   addrs: AddressSet,
   mode: 'lan' | 'wan',
   opts: { manual: boolean; tailscaleClient: boolean },
 ): string {
+  const all = allAddresses(addrs)
+  if (!all.length) return ''
+  const byKind = (k: AddressKind) => all.find((u) => classifyAddress(u) === k)
   if (!opts.manual && opts.tailscaleClient) {
-    const ts = [addrs.custom, addrs.wan, addrs.lan].find(
-      (u) => u?.trim() && isTailscaleAddress(u),
-    )
+    const ts = byKind('tailscale')
     if (ts) return normalizeUrl(ts)
   }
-  const primary = mode === 'lan' ? addrs.lan : addrs.wan
-  const fallback = mode === 'lan' ? addrs.wan : addrs.lan
-  return normalizeUrl(primary || fallback || addrs.custom || '')
+  const picked = mode === 'lan'
+    ? byKind('lan') ?? byKind('wan') ?? byKind('tailscale')
+    : byKind('wan') ?? byKind('tailscale') ?? byKind('lan')
+  return normalizeUrl(picked ?? all[0])
+}
+
+/** 全选框三态：全选/部分（indeterminate）/未选，wizard 与列表共用 */
+export function selectAllState(selected: number, total: number): 'all' | 'some' | 'none' {
+  if (total <= 0 || selected <= 0) return 'none'
+  return selected >= total ? 'all' : 'some'
 }
 
 /** host:port 归一键（默认端口按协议补齐），地址匹配用；解析不了返回 '' */
@@ -146,17 +226,17 @@ export function hostPortKey(raw: string): string {
  */
 export function borrowCardAddresses(
   serviceLanUrl: string,
-  cards: { lanUrl: string; wanUrl: string; customUrl?: string }[],
-): { wan: string; custom: string } {
+  cards: { lanUrl: string; wanUrl: string; customUrl?: string; otherUrls?: string[] }[],
+): { others: string[] } {
   const key = hostPortKey(serviceLanUrl)
-  if (!key) return { wan: '', custom: '' }
+  if (!key) return { others: [] }
   for (const c of cards) {
-    const hit = [c.lanUrl, c.wanUrl, c.customUrl ?? ''].some(
-      (u) => u?.trim() && hostPortKey(u) === key,
-    )
-    if (hit) return { wan: c.wanUrl ?? '', custom: c.customUrl ?? '' }
+    const all = allAddresses({ lan: c.lanUrl, wan: c.wanUrl, custom: c.customUrl, others: c.otherUrls })
+    if (all.some((u) => hostPortKey(u) === key)) {
+      return { others: cleanOtherUrls(c.otherUrls?.length ? c.otherUrls : [c.wanUrl, c.customUrl]) }
+    }
   }
-  return { wan: '', custom: '' }
+  return { others: [] }
 }
 
 /** localStorage 安全访问：隐私模式/配额/被禁用时不抛错 */
@@ -276,13 +356,14 @@ export function resolveCardIcon(card: {
   lanUrl: string
   wanUrl: string
   customUrl?: string
+  otherUrls?: string[]
 }): { imageUrl: string; text: string } {
   const icon = card.icon.trim()
   const isUrl = icon.startsWith('/') || /^https?:\/\//i.test(icon)
   if (card.iconStyle !== 'text' && isUrl) return { imageUrl: icon, text: '' }
   if (icon && !isUrl) return { imageUrl: '', text: icon }
   if (!icon && card.iconStyle !== 'text' && card.iconStyle !== 'image') {
-    const target = normalizeUrl(card.lanUrl || card.wanUrl || card.customUrl || '')
+    const target = normalizeUrl(card.lanUrl || card.otherUrls?.[0] || card.wanUrl || card.customUrl || '')
     if (target) return { imageUrl: `/api/site-icon?url=${encodeURIComponent(target)}`, text: '' }
   }
   return { imageUrl: '', text: '' }

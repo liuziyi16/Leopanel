@@ -1,6 +1,6 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import type { Card } from '../types'
-import { isTailscaleAddress, normalizeUrl } from '../utils'
+import { addressKindLabel, allAddresses, normalizeUrl } from '../utils'
 
 /**
  * 卡片右键 / 长按菜单的共享逻辑（NavCard 与紧凑书签 chip 共用）：
@@ -17,10 +17,11 @@ export interface CardMenuItem {
 }
 
 export interface CardMenuHandlers {
-  openUrl: (card: Card, target: 'default' | 'lan' | 'wan' | 'custom') => void
+  /** target: 'default' 按模式选址，其余为指定地址原文 */
+  openUrl: (card: Card, target: string) => void
   openWindow: (card: Card) => void
   duplicate: (card: Card) => void
-  copyLink: (card: Card, target: 'lan' | 'wan' | 'custom') => void
+  copyLink: (card: Card, url: string) => void
   edit: (card: Card) => void
   remove: (card: Card) => void
 }
@@ -41,21 +42,28 @@ export function useCardMenu(
       { key: 'window', label: '在小窗口打开', action: () => handlers.openWindow(c) },
     ]
     // 地址项按实际配置动态生成：配了哪个地址才出现哪项；
-    // 地址本身是 Tailscale 段/ts.net 时标注「Tailscale 地址」；
+    // 标签按值分类（局域网/Tailscale/外网）；
     // 悬停 title 展示完整地址。
-    const addrFields = [
-      { target: 'lan' as const, name: '内网地址', url: c.lanUrl },
-      { target: 'wan' as const, name: '外网地址', url: c.wanUrl },
-      { target: 'custom' as const, name: '自定义地址', url: c.customUrl ?? '' },
-    ].filter((f) => f.url.trim())
+    // 标签按地址值自动判断（局域网/Tailscale/外网），不看存储字段；同地址去重
+    const seen = new Set<string>()
+    const addrFields = allAddresses({
+      lan: c.lanUrl, wan: c.wanUrl, custom: c.customUrl, others: c.otherUrls,
+    })
+      .map((url, i) => ({ target: `addr-${i}`, url }))
+      .filter((f) => {
+        const key = normalizeUrl(f.url)
+        if (!key || seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
     const addrName = (f: (typeof addrFields)[number]) =>
-      isTailscaleAddress(f.url) ? 'Tailscale 地址' : f.name
+      `${addressKindLabel(f.url) || '其他'}地址`
     for (const f of addrFields)
       items.push({
         key: f.target,
         label: `打开${addrName(f)}`,
         title: normalizeUrl(f.url),
-        action: () => handlers.openUrl(c, f.target),
+        action: () => handlers.openUrl(c, f.url),
       })
     const hasUrl = addrFields.length > 0
     addrFields.forEach((f, i) =>
@@ -64,7 +72,7 @@ export function useCardMenu(
         label: `复制${addrName(f)}`,
         title: normalizeUrl(f.url),
         dividerBefore: i === 0,
-        action: () => handlers.copyLink(c, f.target),
+        action: () => handlers.copyLink(c, f.url),
       }),
     )
     items.push({

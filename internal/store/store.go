@@ -66,7 +66,8 @@ CREATE TABLE IF NOT EXISTS cards (
 	icon_style     TEXT NOT NULL DEFAULT '',
 	custom_url     TEXT NOT NULL DEFAULT '',
 	open_mode      TEXT NOT NULL DEFAULT '',
-	health_check_off INTEGER NOT NULL DEFAULT 0
+	health_check_off INTEGER NOT NULL DEFAULT 0,
+	other_urls     TEXT NOT NULL DEFAULT '[]'
 );
 CREATE TABLE IF NOT EXISTS card_usage (
 	card_id      INTEGER PRIMARY KEY REFERENCES cards(id) ON DELETE CASCADE,
@@ -198,6 +199,7 @@ var additiveColumns = []struct{ table, column, decl string }{
 	{"cards", "custom_url", "TEXT NOT NULL DEFAULT ''"},
 	{"cards", "open_mode", "TEXT NOT NULL DEFAULT ''"},
 	{"cards", "health_check_off", "INTEGER NOT NULL DEFAULT 0"},
+	{"cards", "other_urls", "TEXT NOT NULL DEFAULT '[]'"},
 	// todos / todo_lists (EnsureTodoTables)
 	{"todo_lists", "color", "TEXT NOT NULL DEFAULT '#2563eb'"},
 	{"todo_lists", "sort", "INTEGER NOT NULL DEFAULT 0"},
@@ -218,6 +220,7 @@ var additiveColumns = []struct{ table, column, decl string }{
 	{"integrations", "open_url", "TEXT NOT NULL DEFAULT ''"},
 	{"integrations", "open_url_wan", "TEXT NOT NULL DEFAULT ''"},
 	{"integrations", "open_url_custom", "TEXT NOT NULL DEFAULT ''"},
+	{"integrations", "open_other_urls", "TEXT NOT NULL DEFAULT '[]'"},
 	{"integrations", "enabled", "INTEGER NOT NULL DEFAULT 1"},
 	{"integrations", "sort", "INTEGER NOT NULL DEFAULT 0"},
 	{"integrations", "auth_enc", "TEXT NOT NULL DEFAULT ''"},

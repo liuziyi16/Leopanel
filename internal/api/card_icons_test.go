@@ -167,7 +167,7 @@ func TestGroupPartialUpdateAndCardValidation(t *testing.T) {
 		  "containerName":"nocodb","size":"2x2","iconStyle":"image",
 		  "customUrl":"https://example.com/nocodb"}`, hdr)
 	if code != 200 || out["containerName"] != "nocodb" || out["size"] != "2x2" ||
-		out["iconStyle"] != "image" || out["customUrl"] != "https://example.com/nocodb" {
+		out["iconStyle"] != "image" || out["wanUrl"] != "https://example.com/nocodb" {
 		t.Fatalf("create card: %d %v", code, out)
 	}
 	// Defaults: size 1x2, empty extras.

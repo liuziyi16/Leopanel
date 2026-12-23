@@ -104,8 +104,8 @@ func TestDeadLinksCheck(t *testing.T) {
 		r["cardId"] != okCard["id"] || r["groupId"] != groups[0]["id"] || r["error"] != "" {
 		t.Errorf("OK/lan = %v", r)
 	}
-	if r := results["OK/wan"]; r["status"] != "down" || r["statusCode"] != float64(500) {
-		t.Errorf("OK/wan = %v", r)
+	if r := results["OK/other"]; r["status"] != "down" || r["statusCode"] != float64(500) {
+		t.Errorf("OK/other = %v", r)
 	}
 	if r := results["Bound/lan"]; r["status"] != "down" || r["cardId"] != boundCard["id"] {
 		t.Errorf("Bound/lan (container-bound + health off card) = %v", r)
@@ -114,13 +114,13 @@ func TestDeadLinksCheck(t *testing.T) {
 		r["error"] == "" || r["cardId"] != badCard["id"] {
 		t.Errorf("Bad/lan credentialed = %v", r)
 	}
-	if r := results["Bad/custom"]; r["status"] != "invalid" {
-		t.Errorf("Bad/custom ftp = %v", r)
+	if r := results["Bad/other"]; r["status"] != "invalid" {
+		t.Errorf("Bad/other ftp = %v", r)
 	}
 
 	// kinds filter.
-	out = check(`{"kinds":["wan"]}`)
-	if results := byKey(out); len(results) != 1 || results["OK/wan"] == nil {
+	out = check(`{"kinds":["other"]}`)
+	if results := byKey(out); len(results) != 2 || results["OK/other"] == nil || results["Bad/other"] == nil {
 		t.Errorf("kinds filter = %v", out["results"])
 	}
 	// cardIds filter.

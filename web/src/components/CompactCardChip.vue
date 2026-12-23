@@ -24,10 +24,10 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   click: [card: Card]
-  'open-url': [card: Card, target: 'default' | 'lan' | 'wan' | 'custom']
+  'open-url': [card: Card, target: string]
   'open-window': [card: Card]
   duplicate: [card: Card]
-  'copy-link': [card: Card, target: 'lan' | 'wan' | 'custom']
+  'copy-link': [card: Card, url: string]
   move: [card: Card, dir: -1 | 1]
   edit: [card: Card]
   remove: [card: Card]

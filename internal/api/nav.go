@@ -193,7 +193,8 @@ type cardRequest struct {
 	ContainerName string `json:"containerName"`
 	Size          string `json:"size"`
 	IconStyle     string `json:"iconStyle"`
-	CustomURL     string `json:"customUrl"`
+	CustomURL     string   `json:"customUrl"`
+	OtherURLs     []string `json:"otherUrls"`
 	OpenMode      string `json:"openMode"`
 	// HealthCheckOff: omit/false = homepage health dot probe on.
 	HealthCheckOff bool `json:"healthCheckOff"`
@@ -212,6 +213,7 @@ func validateCardInput(req cardRequest) (store.Card, error) {
 		Size:           strings.TrimSpace(req.Size),
 		IconStyle:      strings.TrimSpace(req.IconStyle),
 		CustomURL:      strings.TrimSpace(req.CustomURL),
+		OtherURLs:      req.OtherURLs,
 		OpenMode:       strings.TrimSpace(req.OpenMode),
 		HealthCheckOff: req.HealthCheckOff,
 	}
@@ -227,6 +229,7 @@ func validateCardInput(req cardRequest) (store.Card, error) {
 	if err := validateCardExtras(card); err != nil {
 		return card, err
 	}
+	card.NormalizeAddresses()
 	return card, nil
 }
 
@@ -345,6 +348,14 @@ func validateCardExtras(card store.Card) error {
 		{"customUrl", card.CustomURL},
 	} {
 		if err := validateCardURL(addr.field, addr.value); err != nil {
+			return err
+		}
+	}
+	if len(card.OtherURLs) > store.MaxOtherURLs {
+		return fmt.Errorf("其他地址最多 %d 个", store.MaxOtherURLs)
+	}
+	for i, u := range card.OtherURLs {
+		if err := validateCardURL(fmt.Sprintf("otherUrls[%d]", i), strings.TrimSpace(u)); err != nil {
 			return err
 		}
 	}

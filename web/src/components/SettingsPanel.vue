@@ -6,6 +6,7 @@ import ConfirmDialog from './ConfirmDialog.vue'
 import IconPicker from './IconPicker.vue'
 import PanelIcon from './PanelIcon.vue'
 import Modal from './Modal.vue'
+import OtherUrlsEditor from './OtherUrlsEditor.vue'
 import {
   SERVICE_TYPE_LABELS,
   serviceApi,
@@ -43,7 +44,7 @@ import type {
   WallpaperSource,
   WeatherProvider,
 } from '../types'
-import { formatDateTime, relativeTime } from '../utils'
+import { addressKindLabel, formatDateTime, relativeTime, cleanOtherUrls, splitLanOther } from '../utils'
 
 const emit = defineEmits<{ logout: [] }>()
 
@@ -449,8 +450,7 @@ interface ServiceForm {
   name: string
   url: string
   openUrl: string
-  openUrlWan: string
-  openUrlCustom: string
+  openOtherUrls: string[]
   enabled: boolean
   hasAuth: boolean
   // 凭据（只写不读，留空沿用）
@@ -513,8 +513,7 @@ function openServiceEditor(item: ServiceIntegration | null) {
       name: '',
       url: '',
       openUrl: '',
-      openUrlWan: '',
-      openUrlCustom: '',
+      openOtherUrls: [''],
       enabled: true,
       hasAuth: false,
       token: '',
@@ -538,8 +537,7 @@ function openServiceEditor(item: ServiceIntegration | null) {
     name: item.name,
     url: item.url,
     openUrl: item.openUrl,
-    openUrlWan: item.openUrlWan ?? '',
-    openUrlCustom: item.openUrlCustom ?? '',
+    openOtherUrls: splitLanOther({ lan: item.openUrl, wan: item.openUrlWan, custom: item.openUrlCustom, others: item.openOtherUrls }).others.length ? splitLanOther({ lan: item.openUrl, wan: item.openUrlWan, custom: item.openUrlCustom, others: item.openOtherUrls }).others : [''],
     enabled: item.enabled,
     hasAuth: item.hasAuth,
     token: '',
@@ -609,9 +607,15 @@ function buildServiceInput(form: ServiceForm): ServiceInput {
     type: form.type,
     name: form.name.trim(),
     url: form.url.trim(),
-    openUrl: form.openUrl.trim(),
-    openUrlWan: form.openUrlWan.trim(),
-    openUrlCustom: form.openUrlCustom.trim(),
+    ...(() => {
+      const split = splitLanOther({ lan: form.openUrl.trim(), others: form.openOtherUrls })
+      return {
+        openUrl: split.lan,
+        openUrlWan: split.others[0] ?? '',
+        openUrlCustom: split.others[1] ?? '',
+        openOtherUrls: split.others,
+      }
+    })(),
     enabled: form.enabled,
     ...(Object.keys(auth).length ? { auth } : {}),
     config,
@@ -688,6 +692,7 @@ async function toggleService(item: ServiceIntegration) {
       openUrl: item.openUrl,
       openUrlWan: item.openUrlWan ?? '',
       openUrlCustom: item.openUrlCustom ?? '',
+      openOtherUrls: item.openOtherUrls ?? [],
       enabled: !item.enabled,
       config: item.config ?? {},
     })
@@ -2127,36 +2132,24 @@ const themes: { value: ThemeMode; label: string }[] = [
           <div class="field-hint">后端从 NAS 侧访问这个地址拉状态，填局域网地址即可。</div>
         </label>
         <label class="field">
-          <span>打开地址 · 内网（可空）</span>
+          <span>打开地址 · 局域网（可空） <span v-if="addressKindLabel(serviceEditor.openUrl)" class="chip">{{ addressKindLabel(serviceEditor.openUrl) }}</span></span>
           <input
             v-model="serviceEditor.openUrl"
             class="mono"
-            placeholder="打开 WebUI 的内网地址，留空回落服务地址"
+            placeholder="打开 WebUI 的局域网地址，留空回落服务地址"
             autocomplete="off"
           />
           <div class="field-hint">
-            点击服务卡片时按顶栏内/外/自动选择，与导航卡片同规则；外网/自定义留空时，
-            若有同地址的导航卡片会自动借用它的外网/自定义地址。
+            地址只分局域网和其他（域名或 Tailscale，自动判断打标签）；点击服务卡片时按
+            顶栏内/外/自动选择，与导航卡片同规则；其他地址留空时，若有同地址的导航
+            卡片会自动借用它的其他地址。
           </div>
         </label>
-        <label class="field">
-          <span>打开地址 · 外网（可空）</span>
-          <input
-            v-model="serviceEditor.openUrlWan"
-            class="mono"
-            placeholder="如 https://qb.example.com，外网模式/自动判定外网时用"
-            autocomplete="off"
-          />
-        </label>
-        <label class="field">
-          <span>打开地址 · 自定义（可空）</span>
-          <input
-            v-model="serviceEditor.openUrlCustom"
-            class="mono"
-            placeholder="如 http://100.68.2.33:8080（Tailscale），自动模式经 Tailscale 访问时优先"
-            autocomplete="off"
-          />
-        </label>
+        <OtherUrlsEditor
+          v-model="serviceEditor.openOtherUrls"
+          label="打开地址 · 其他（可空）"
+          placeholder="域名如 https://qb.example.com，或 Tailscale 如 http://100.68.2.33:8080"
+        />
         <div class="row" style="margin-bottom: 14px">
           <span class="row-label">启用</span>
           <button

@@ -446,9 +446,31 @@ func (s *Server) checkOutbound(ctx context.Context, proxyFor func(string) *url.U
 		var tcpTargets []string
 		for _, inst := range instances {
 			switch inst.WidgetID {
-			case "health-check", "briefing-link":
+			case "health-check":
 				if u, ok := inst.Params["url"].(string); ok && strings.TrimSpace(u) != "" {
 					targets = append(targets, u)
+				}
+			case "briefing-link":
+				// 与 widget 探活一致：优先内网地址，未填依次回落外网、自定义
+				found := ""
+				for _, key := range []string{"url", "urlWan", "urlCustom"} {
+					if u, ok := inst.Params[key].(string); ok && strings.TrimSpace(u) != "" {
+						found = u
+						break
+					}
+				}
+				if found == "" {
+					if list, ok := inst.Params["otherUrls"].([]any); ok {
+						for _, item := range list {
+							if u, ok := item.(string); ok && strings.TrimSpace(u) != "" {
+								found = u
+								break
+							}
+						}
+					}
+				}
+				if found != "" {
+					targets = append(targets, found)
 				}
 			case "device-online":
 				host, _ := inst.Params["host"].(string)

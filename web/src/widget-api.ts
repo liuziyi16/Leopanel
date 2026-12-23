@@ -6,7 +6,7 @@ export type { ImportantDate }
 /** 小组件系统 API 契约（与后端 internal/widgets + internal/api/widgets.go 对应） */
 
 export type WidgetSize = '1x1' | '2x1' | '2x2' | '4x2'
-export type ParamType = 'text' | 'number' | 'url' | 'date'
+export type ParamType = 'text' | 'number' | 'url' | 'url-list' | 'date'
 
 export interface ParamSchema {
   key: string
@@ -127,7 +127,10 @@ export interface CountdownData {
 
 export interface BriefingLinkData {
   title: string
-  url: string
+  url: string // 内网地址
+  urlWan: string // 外网地址
+  urlCustom: string // 旧字段镜像 =otherUrls[1]
+  otherUrls: string[] // 其他地址完整列表
   ok: boolean
   statusCode: number
   latencyMs: number

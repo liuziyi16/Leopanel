@@ -308,12 +308,13 @@ func (s *Store) ApplyBackup(data BackupData, replace bool) (BackupResult, error)
 		if size == "" {
 			size = "1x2"
 		}
+		c.NormalizeAddresses()
 		if _, err := tx.Exec(`INSERT INTO cards(group_id, name, icon, lan_url, wan_url, note, sort,
-			container_name, size, icon_style, custom_url, open_mode, health_check_off)
-			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			container_name, size, icon_style, custom_url, open_mode, health_check_off, other_urls)
+			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			groupID, c.Name, c.Icon, c.LanURL, c.WanURL, c.Note, c.Sort,
 			c.ContainerName, size, c.IconStyle, c.CustomURL, c.OpenMode,
-			boolInt(c.HealthCheckOff)); err != nil {
+			boolInt(c.HealthCheckOff), MarshalOtherURLs(c.OtherURLs)); err != nil {
 			return result, err
 		}
 		result.Cards++

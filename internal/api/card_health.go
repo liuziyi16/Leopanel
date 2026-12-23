@@ -86,7 +86,7 @@ func (s *Server) healthHTTPClient() *http.Client {
 // LAN, so the LAN address is the meaningful target, then WAN, then
 // the custom address. Returns nil when nothing probeable is set.
 func cardProbeURL(c store.Card) *url.URL {
-	for _, raw := range []string{c.LanURL, c.WanURL, c.CustomURL} {
+	for _, raw := range append([]string{c.LanURL}, c.OtherURLs...) {
 		if strings.TrimSpace(raw) == "" {
 			continue
 		}

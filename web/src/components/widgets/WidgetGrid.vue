@@ -11,6 +11,7 @@ import {
 } from '../../widget-api'
 import ConfirmDialog from '../ConfirmDialog.vue'
 import Modal from '../Modal.vue'
+import OtherUrlsEditor from '../OtherUrlsEditor.vue'
 import WidgetShell from './WidgetShell.vue'
 import WidgetCollapseWrap from './WidgetCollapseWrap.vue'
 import { isWidgetCollapsed } from '../../composables/useWidgetCollapse'
@@ -276,7 +277,7 @@ async function addWidget(def: CatalogWidget) {
 
 interface EditorState {
   instance: WidgetInstance
-  values: Record<string, string | number>
+  values: Record<string, string | number | string[]>
   size: WidgetSize
   enabled: boolean
 }
@@ -285,11 +286,23 @@ const saving = ref(false)
 
 function openEditor(inst: WidgetInstance) {
   const def = catalogById.value.get(inst.widgetId)
-  const values: Record<string, string | number> = {}
+  const values: Record<string, string | number | string[]> = {}
   for (const p of def?.paramsSchema ?? []) {
     const v = inst.params[p.key]
-    values[p.key] =
-      typeof v === 'string' || typeof v === 'number' ? v : p.default
+    if (p.type === 'url-list') {
+      const list = Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
+      // 简报入口旧实例只有 urlWan/urlCustom：并入列表打开编辑不丢
+      if (!list.length && inst.widgetId === 'briefing-link') {
+        for (const key of ['urlWan', 'urlCustom']) {
+          const old = inst.params[key]
+          if (typeof old === 'string' && old.trim()) list.push(old)
+        }
+      }
+      values[p.key] = list.length ? list : ['']
+    } else {
+      values[p.key] =
+        typeof v === 'string' || typeof v === 'number' ? v : (p.default as string | number)
+    }
   }
   editor.value = { instance: inst, values, size: inst.size, enabled: inst.enabled }
 }
@@ -616,11 +629,17 @@ function widgetName(inst: WidgetInstance): string {
       @close="editor = null"
     >
       <form @submit.prevent="saveEditor">
-        <label
+        <template
           v-for="p in catalogById.get(editor.instance.widgetId)?.paramsSchema ?? []"
           :key="p.key"
-          class="field"
         >
+        <OtherUrlsEditor
+          v-if="p.type === 'url-list'"
+          :model-value="editor.values[p.key] as string[]"
+          :label="p.label"
+          @update:model-value="editor.values[p.key] = $event"
+        />
+        <label v-else class="field">
           <span>{{ p.label }}</span>
           <input
             v-if="p.type === 'number'"
@@ -641,6 +660,7 @@ function widgetName(inst: WidgetInstance): string {
           />
           <input v-else v-model="editor.values[p.key]" type="text" />
         </label>
+        </template>
         <div class="form-row">
           <label class="field">
             <span>尺寸</span>

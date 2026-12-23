@@ -222,6 +222,24 @@ func objSchema(props map[string]any, required ...string) map[string]any {
 func strProp(desc string) map[string]any {
 	return map[string]any{"type": "string", "description": desc}
 }
+// setOtherSlot sets list[idx]=value (empty removes), padding as needed.
+func setOtherSlot(list *[]string, idx int, value string) {
+	for len(*list) <= idx {
+		*list = append(*list, "")
+	}
+	(*list)[idx] = value
+	out := (*list)[:0]
+	for _, u := range *list {
+		if strings.TrimSpace(u) != "" {
+			out = append(out, u)
+		}
+	}
+	*list = out
+}
+
+func strArrayProp(desc string) map[string]any {
+	return map[string]any{"type": "array", "description": desc, "items": map[string]any{"type": "string"}}
+}
 func intProp(desc string) map[string]any {
 	return map[string]any{"type": "integer", "description": desc}
 }
@@ -234,13 +252,14 @@ func (s *Server) mcpTools() []mcpTool {
 		"groupId":        intProp("所属分组 id（见 list_groups）"),
 		"name":           strProp("卡片名"),
 		"icon":           strProp("图标：emoji/文字或图标 URL，可空"),
-		"lanUrl":         strProp("内网地址，如 http://192.168.1.10:8090"),
-		"wanUrl":         strProp("外网/Tailscale 地址，可空"),
+		"lanUrl":         strProp("局域网地址，如 http://192.168.1.10:8090（地址只分局域网和其他，按值自动分类）"),
+		"wanUrl":         strProp("其他地址：域名或 Tailscale（100.x/*.ts.net），可空；外网模式用它，自动经 Tailscale 访问时优先 Tailscale 地址"),
 		"note":           strProp("备注，可空"),
 		"containerName":  strProp("绑定的 Docker 容器名（显示运行状态），可空"),
 		"size":           enumProp("卡片尺寸（默认 1x2）", "1x1", "1x2", "2x2"),
 		"iconStyle":      enumProp("图标样式（空=自动）", "", "text", "image", "online"),
-		"customUrl":      strProp("自定义图标图片 URL（iconStyle=image 时），可空"),
+		"customUrl":      strProp("其他地址 2（旧字段兼容，=otherUrls[1]），可空"),
+		"otherUrls":      strArrayProp("其他地址完整列表（最多 8 个，域名/Tailscale/备用域名任意增减，按顺序优先）；传了以它为准，wanUrl/customUrl 同步为前两个"),
 		"openMode":       enumProp("打开方式（空=跟随全局默认）", "", "new", "current", "window"),
 		"healthCheckOff": map[string]any{"type": "boolean", "description": "关闭这张卡的健康状态点探测（默认 false=开启；绑定容器的卡不探测、显示容器状态点）"},
 	}
@@ -253,7 +272,7 @@ func (s *Server) mcpTools() []mcpTool {
 			},
 		},
 		{
-			Name: "list_cards", Description: "列出全部导航卡片（含所属分组、内/外网地址、排序、containerName、size、iconStyle、customUrl、openMode、healthCheckOff）",
+			Name: "list_cards", Description: "列出全部导航卡片（含所属分组、局域网地址 lanUrl、其他地址列表 otherUrls（wanUrl/customUrl 为前两个兼容镜像）、排序、containerName、size、iconStyle、openMode、healthCheckOff）",
 			Schema: objSchema(map[string]any{}),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
 				return s.st.ListCards()
@@ -289,7 +308,8 @@ func (s *Server) mcpTools() []mcpTool {
 					ContainerName  *string `json:"containerName"`
 					Size           *string `json:"size"`
 					IconStyle      *string `json:"iconStyle"`
-					CustomURL      *string `json:"customUrl"`
+					CustomURL      *string   `json:"customUrl"`
+					OtherURLs      *[]string `json:"otherUrls"`
 					OpenMode       *string `json:"openMode"`
 					HealthCheckOff *bool   `json:"healthCheckOff"`
 				}
@@ -330,8 +350,17 @@ func (s *Server) mcpTools() []mcpTool {
 				if a.IconStyle != nil {
 					card.IconStyle = strings.TrimSpace(*a.IconStyle)
 				}
-				if a.CustomURL != nil {
-					card.CustomURL = strings.TrimSpace(*a.CustomURL)
+				if a.OtherURLs != nil {
+					card.OtherURLs = *a.OtherURLs
+					card.WanURL, card.CustomURL = "", ""
+				} else {
+					// 旧字段部分更新：改 wan/custom 只动列表对应槽位，其余保留
+					if a.WanURL != nil {
+						setOtherSlot(&card.OtherURLs, 0, strings.TrimSpace(*a.WanURL))
+					}
+					if a.CustomURL != nil {
+						setOtherSlot(&card.OtherURLs, 1, strings.TrimSpace(*a.CustomURL))
+					}
 				}
 				if a.OpenMode != nil {
 					card.OpenMode = strings.TrimSpace(*a.OpenMode)

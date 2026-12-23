@@ -248,14 +248,15 @@ function dailySummary(card: ServiceStatusCard): string {
  * 导航卡片的外网/自定义（如 DockerAPP 里的 qB 卡已维护的地址）。
  */
 function serviceUrl(card: ServiceStatusCard): string {
-  const borrowed =
-    card.openUrlWan || card.openUrlCustom
-      ? { wan: '', custom: '' }
-      : borrowCardAddresses(card.openUrl || '', props.navCards ?? [])
+  const explicit = card.openOtherUrls?.length
+    ? card.openOtherUrls
+    : [card.openUrlWan, card.openUrlCustom].filter(Boolean)
+  const borrowed = explicit.length
+    ? { others: [] as string[] }
+    : borrowCardAddresses(card.openUrl || '', props.navCards ?? [])
   return pickUrl({
     lan: card.openUrl,
-    wan: card.openUrlWan || borrowed.wan,
-    custom: card.openUrlCustom || borrowed.custom,
+    others: explicit.length ? explicit : borrowed.others,
   })
 }
 

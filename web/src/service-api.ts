@@ -38,6 +38,7 @@ export interface ServiceIntegration {
   openUrl: string
   openUrlWan: string
   openUrlCustom: string
+  openOtherUrls: string[]
   enabled: boolean
   sort: number
   hasAuth: boolean
@@ -53,6 +54,7 @@ export interface ServiceInput {
   openUrl: string
   openUrlWan: string
   openUrlCustom: string
+  openOtherUrls: string[]
   enabled: boolean
   auth?: ServiceAuth
   config: ServiceConfig
@@ -99,6 +101,7 @@ export interface ServiceStatusCard {
   openUrl: string
   openUrlWan: string
   openUrlCustom: string
+  openOtherUrls: string[]
   online: boolean
   error: string
   stats: ServiceStat[]
@@ -325,9 +328,10 @@ function del<T>(path: string): Promise<T> {
 
 /* null 数组归一化（见 api.ts asArray 说明） */
 function normIntegration(i: ServiceIntegration): ServiceIntegration {
+  const base = { ...i, openOtherUrls: asArray(i?.openOtherUrls) }
   return i?.config
-    ? { ...i, config: { ...i.config, entities: asArray(i.config.entities) } }
-    : i
+    ? { ...base, config: { ...i.config, entities: asArray(i.config.entities) } }
+    : base
 }
 
 export const serviceApi = {
@@ -355,6 +359,7 @@ export const serviceApi = {
         | undefined
       return {
         ...c,
+        openOtherUrls: asArray(c?.openOtherUrls),
         stats: asArray(c?.stats),
         extra: extra
           ? {

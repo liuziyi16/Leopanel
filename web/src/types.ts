@@ -62,6 +62,7 @@ export interface Card {
   size: CardSize
   iconStyle: CardIconStyle
   customUrl: string
+  otherUrls: string[]
   openMode: CardOpenMode
   /** 关闭健康状态点探测（默认 false = 开启；绑定容器的卡不探测） */
   healthCheckOff: boolean
@@ -85,6 +86,7 @@ export interface CardInput {
   size: CardSize
   iconStyle: CardIconStyle
   customUrl: string
+  otherUrls: string[]
   openMode: CardOpenMode
   healthCheckOff: boolean
 }
@@ -393,6 +395,8 @@ export interface DockerWizardCreateItem {
   lanUrl: string
   wanUrl: string
   customUrl: string
+  otherUrls: string[]
+  healthCheckOff: boolean
   note: string
 }
 
@@ -411,7 +415,7 @@ export interface DockerWizardCreateResult {
 
 /* ---------- 死链检测 ---------- */
 
-export type DeadLinkKind = 'lan' | 'wan' | 'custom'
+export type DeadLinkKind = 'lan' | 'other'
 
 export interface DeadLinkResult {
   cardId: number

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { pickUrl } from '../../composables/useNetwork'
 import { toast } from '../../composables/useToast'
 import type { BriefingLinkData, WidgetInstance } from '../../widget-api'
-import { normalizeUrl } from '../../utils'
 import WidgetShell from './WidgetShell.vue'
 import { paramText } from './format'
 
@@ -17,8 +17,20 @@ const emit = defineEmits<{ refresh: [] }>()
 const title = computed(
   () => props.data?.title || paramText(props.instance.params, 'title', '简报'),
 )
+/** 打开地址跟随内/外/自动（含自动 Tailscale 优先），与导航/服务卡片同一 pickUrl */
 const url = computed(() =>
-  normalizeUrl(props.data?.url || paramText(props.instance.params, 'url', '')),
+  pickUrl({
+    lan: props.data?.url || paramText(props.instance.params, 'url', ''),
+    wan: props.data?.urlWan || paramText(props.instance.params, 'urlWan', ''),
+    custom:
+      props.data?.urlCustom || paramText(props.instance.params, 'urlCustom', ''),
+    others:
+      props.data?.otherUrls?.length
+        ? props.data.otherUrls
+        : Array.isArray(props.instance.params.otherUrls)
+          ? (props.instance.params.otherUrls as string[])
+          : [],
+  }),
 )
 const status = computed<'ok' | 'bad' | 'none'>(() =>
   props.data ? (props.data.ok ? 'ok' : 'bad') : 'none',
@@ -49,11 +61,11 @@ function open() {
           </span>
           <span class="muted small">点击打开 ↗</span>
         </div>
-        <div class="foot faint small" :data-float-tip="data.url">
+        <div class="foot faint small" :data-float-tip="url">
           <template v-if="data.ok">
             HTTP {{ data.statusCode }} · {{ data.latencyMs }} ms
           </template>
-          <template v-else>{{ data.error || data.url }}</template>
+          <template v-else>{{ data.error || url }}</template>
         </div>
       </template>
       <div v-else class="faint small">探活中…</div>

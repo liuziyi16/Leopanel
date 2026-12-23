@@ -118,6 +118,7 @@ function cardMatchScore(card: Card, q: string): number {
   if (card.note.toLowerCase().includes(q)) return 30
   if (
     card.lanUrl.toLowerCase().includes(q) ||
+    (card.otherUrls ?? []).some((u) => u.toLowerCase().includes(q)) ||
     card.wanUrl.toLowerCase().includes(q) ||
     card.customUrl.toLowerCase().includes(q)
   )
@@ -276,7 +277,7 @@ async function resetFrequent() {
 }
 
 function cardUrl(card: Card): string {
-  return pickUrl({ lan: card.lanUrl, wan: card.wanUrl, custom: card.customUrl })
+  return pickUrl({ lan: card.lanUrl, wan: card.wanUrl, custom: card.customUrl, others: card.otherUrls })
 }
 
 function openCard(card: Card) {
@@ -304,15 +305,8 @@ function openUrlByMode(name: string, rawUrl: string, mode: DefaultOpenMode) {
 }
 
 /** 右键菜单打开（编辑模式下也真打开）；target 指定内/外/自定义地址 */
-function openCardUrl(card: Card, target: 'default' | 'lan' | 'wan' | 'custom') {
-  const raw =
-    target === 'lan'
-      ? card.lanUrl
-      : target === 'wan'
-        ? card.wanUrl
-        : target === 'custom'
-          ? card.customUrl
-          : ''
+function openCardUrl(card: Card, target: string) {
+  const raw = target === 'default' ? '' : target
   const url = target === 'default' ? cardUrl(card) : normalizeUrl(raw || '')
   if (!url) {
     toast.info(`「${card.name}」还没有填地址，开启编辑模式补一下`)
@@ -351,8 +345,7 @@ async function duplicateCard(card: Card) {
 }
 
 /** 右键菜单「复制链接」：复制当前网络模式下的地址 */
-async function copyCardLink(card: Card, target: 'lan' | 'wan' | 'custom' = 'wan') {
-  const raw = target === 'lan' ? card.lanUrl : target === 'custom' ? card.customUrl : card.wanUrl
+async function copyCardLink(card: Card, raw: string) {
   const url = normalizeUrl(raw || '')
   if (!url) {
     toast.info(`「${card.name}」还没有填地址`)

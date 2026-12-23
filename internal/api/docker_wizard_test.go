@@ -158,7 +158,7 @@ func TestDockerWizardEndpoints(t *testing.T) {
 	// Create into a new group: 1 created, bound + duplicate + invalid skipped.
 	code, out = doReq(t, "POST", ts.URL+"/api/docker/wizard/create", `{
 		"newGroupName":"Docker 服务","size":"1x2","items":[
-			{"containerName":"jellyfin","name":"Jellyfin","icon":"","iconStyle":"online","lanUrl":"http://127.0.0.1:8096"},
+			{"containerName":"jellyfin","name":"Jellyfin","icon":"","iconStyle":"online","lanUrl":"http://127.0.0.1:8096","healthCheckOff":true},
 			{"containerName":"nocodb","name":"NocoDB","iconStyle":"online","lanUrl":"http://127.0.0.1:8090"},
 			{"containerName":"jellyfin","name":"Jellyfin 2","iconStyle":"online"},
 			{"containerName":"ghost","name":"","iconStyle":"online"},
@@ -175,7 +175,7 @@ func TestDockerWizardEndpoints(t *testing.T) {
 		t.Fatalf("create result = %v", out)
 	}
 	card := created[0].(map[string]any)
-	if card["containerName"] != "jellyfin" || card["groupId"] != group["id"] {
+	if card["containerName"] != "jellyfin" || card["groupId"] != group["id"] || card["healthCheckOff"] != true {
 		t.Errorf("created card = %v", card)
 	}
 	reasons := map[string]string{}

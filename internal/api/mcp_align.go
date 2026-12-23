@@ -98,9 +98,10 @@ func (s *Server) mcpAlignTools() []mcpTool {
 		"type":          strProp("集成类型：ha（Home Assistant）/ qb（qBittorrent）/ transmission / emby"),
 		"name":          strProp("显示名称"),
 		"url":           strProp("服务地址，如 http://192.168.1.10:8123（凭据绑定此地址的 origin，换 host 需重新填凭据）"),
-		"openUrl":       strProp("点击打开地址（内网），可空（空=用 url）；与导航卡片同语义，前端按内/外/自动模式在三者间选择"),
-		"openUrlWan":    strProp("点击打开地址（外网），可空；外网模式/自动判定外网时优先"),
-		"openUrlCustom": strProp("点击打开地址（自定义，如 Tailscale 100.x 或 *.ts.net），可空；自动模式且来源在 Tailscale 段时优先"),
+		"openUrl":       strProp("点击打开地址（局域网），可空（空=用 url）；地址只分局域网和其他、按值自动分类，与导航卡片同语义"),
+		"openUrlWan":    strProp("点击打开地址（其他：域名或 Tailscale），可空；外网模式用它，自动经 Tailscale 访问时优先 Tailscale 地址"),
+		"openUrlCustom": strProp("点击打开地址（其他 2，旧字段兼容 =openOtherUrls[1]），可空"),
+		"openOtherUrls": strArrayProp("点击打开的其他地址完整列表（最多 8 个任意增减）；传了以它为准，openUrlWan/openUrlCustom 同步前两个"),
 		"enabled":       boolProp("是否启用（默认 true）"),
 		"auth": objProp("凭据（只写，永不回显）：{token?, apiKey?, username?, password?, clearToken?, clearApiKey?, clearUsername?, clearPassword?}。" +
 			"HA 用 token，Emby 用 apiKey，qB/TR 用 username+password 或 apiKey。更新时空字段=保留已存凭据（同 origin 时），clearX=true 显式清除"),
@@ -154,10 +155,10 @@ func (s *Server) mcpAlignTools() []mcpTool {
 			},
 		},
 		{
-			Name: "check_dead_links", Description: "死链检测：逐个探测卡片的内/外/自定义地址（含绑容器卡），返回每条地址 ok/down/invalid。cardIds 省略=全部卡，kinds 省略=lan/wan/custom 全查", Write: true,
+			Name: "check_dead_links", Description: "死链检测：逐个探测卡片的局域网+全部其他地址（含绑容器卡），返回每条地址 ok/down/invalid。cardIds 省略=全部卡，kinds 省略=lan/other 全查", Write: true,
 			Schema: objSchema(map[string]any{
 				"cardIds": idsProp("要检测的卡片 id 数组，可省略"),
-				"kinds": map[string]any{"type": "array", "description": "地址种类子集：lan / wan / custom，可省略",
+				"kinds": map[string]any{"type": "array", "description": "地址种类子集：lan / other（旧 wan/custom 兼容为 other），可省略",
 					"items": map[string]any{"type": "string"}},
 			}),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {

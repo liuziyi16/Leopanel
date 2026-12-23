@@ -45,6 +45,9 @@ var almanacFestivals = []almanacFestival{
 	{name: "儿童节", priority: 45, month: 6, day: 1},
 	{name: "父亲节", priority: 60, month: 6, nthWeekday: true, weekday: 6, nth: 3},
 	{name: "国庆节", priority: 90, month: 10, day: 1},
+	{name: "平安夜", priority: 60, month: 12, day: 24},
+	{name: "圣诞节", priority: 65, month: 12, day: 25},
+	{name: "跨年夜", priority: 75, month: 12, day: 31},
 
 	{name: "春节", priority: 100, lunarMonth: 1, lunarDay: 1},
 	{name: "元宵节", priority: 80, lunarMonth: 1, lunarDay: 15},

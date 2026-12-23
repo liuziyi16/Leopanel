@@ -205,14 +205,16 @@ type dockerWizardCreateRequest struct {
 	NewGroupName string `json:"newGroupName"`
 	Size         string `json:"size"`
 	Items        []struct {
-		ContainerName string `json:"containerName"`
-		Name          string `json:"name"`
-		Icon          string `json:"icon"`
-		IconStyle     string `json:"iconStyle"`
-		LanURL        string `json:"lanUrl"`
-		WanURL        string `json:"wanUrl"`
-		CustomURL     string `json:"customUrl"`
-		Note          string `json:"note"`
+		ContainerName  string `json:"containerName"`
+		Name           string `json:"name"`
+		Icon           string `json:"icon"`
+		IconStyle      string `json:"iconStyle"`
+		LanURL         string `json:"lanUrl"`
+		WanURL         string `json:"wanUrl"`
+		CustomURL      string   `json:"customUrl"`
+		OtherURLs      []string `json:"otherUrls"`
+		HealthCheckOff bool   `json:"healthCheckOff"`
+		Note           string `json:"note"`
 	} `json:"items"`
 }
 
@@ -313,16 +315,18 @@ func (s *Server) handleDockerWizardCreate(w http.ResponseWriter, r *http.Request
 			groupID = 1 // placeholder until the new group exists
 		}
 		card, err := validateCardInput(cardRequest{
-			GroupID:       groupID,
-			Name:          item.Name,
-			Icon:          item.Icon,
-			LanURL:        item.LanURL,
-			WanURL:        item.WanURL,
-			Note:          item.Note,
-			ContainerName: containerName,
-			Size:          size,
-			IconStyle:     item.IconStyle,
-			CustomURL:     item.CustomURL,
+			GroupID:        groupID,
+			Name:           item.Name,
+			Icon:           item.Icon,
+			LanURL:         item.LanURL,
+			WanURL:         item.WanURL,
+			Note:           item.Note,
+			ContainerName:  containerName,
+			Size:           size,
+			IconStyle:      item.IconStyle,
+			CustomURL:      item.CustomURL,
+			OtherURLs:      item.OtherURLs,
+			HealthCheckOff: item.HealthCheckOff,
 		})
 		if err != nil {
 			skip(err.Error())

@@ -73,14 +73,15 @@ function openLatest(item: LatestItem) {
   const card = latestCard.value
   if (!card) return
   // 与服务卡片同口径：跟随内/外/自动，显式地址优先、否则借同 host:port 导航卡片
-  const borrowed =
-    card.openUrlWan || card.openUrlCustom
-      ? { wan: '', custom: '' }
-      : borrowCardAddresses(card.openUrl || '', navCards.value)
+  const explicit = card.openOtherUrls?.length
+    ? card.openOtherUrls
+    : [card.openUrlWan, card.openUrlCustom].filter(Boolean)
+  const borrowed = explicit.length
+    ? { others: [] as string[] }
+    : borrowCardAddresses(card.openUrl || '', navCards.value)
   const base = pickUrl({
     lan: card.openUrl,
-    wan: card.openUrlWan || borrowed.wan,
-    custom: card.openUrlCustom || borrowed.custom,
+    others: explicit.length ? explicit : borrowed.others,
   })
   if (!base) return
   window.open(
