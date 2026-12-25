@@ -11,6 +11,7 @@ import type {
   DockerWizardData,
   AutobindPreview,
   IconifyIcon,
+  IpLabel,
   AuthStatus,
   CreatedToken,
   Card,
@@ -463,7 +464,12 @@ export const api = {
 
   listCards: () =>
     request<Card[]>('/api/cards').then((r) =>
-      asArray(r).map((c) => ({ ...c, otherUrls: asArray(c?.otherUrls) })),
+      asArray(r).map((c) => ({
+        ...c,
+        otherUrls: asArray(c?.otherUrls),
+        ipLabelIds: asArray(c?.ipLabelIds),
+        labelUrls: asArray(c?.labelUrls),
+      })),
     ),
   createCard: (input: CardInput) => post<Card>('/api/cards', input),
   updateCard: (id: number, input: CardInput) => put<Card>(`/api/cards/${id}`, input),
@@ -487,6 +493,14 @@ export const api = {
       '/api/site-meta',
       { url },
     ),
+  listIpLabels: () => request<IpLabel[]>('/api/ip-labels').then(asArray),
+  createIpLabel: (input: { name: string; host: string }) =>
+    post<IpLabel>('/api/ip-labels', input),
+  updateIpLabel: (id: number, input: { name: string; host: string }) =>
+    put<IpLabel>(`/api/ip-labels/${id}`, input),
+  deleteIpLabel: (id: number) => del<{ ok: boolean }>(`/api/ip-labels/${id}`),
+  reorderIpLabels: (ids: number[]) =>
+    post<IpLabel[]>('/api/ip-labels/reorder', { ids }).then(asArray),
   reorderCards: (groupId: number, ids: number[]) =>
     post<{ ok: boolean }>('/api/cards/reorder', { groupId, ids }),
 

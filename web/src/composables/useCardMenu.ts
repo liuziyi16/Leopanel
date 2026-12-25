@@ -47,7 +47,7 @@ export function useCardMenu(
     // 标签按地址值自动判断（局域网/Tailscale/外网），不看存储字段；同地址去重
     const seen = new Set<string>()
     const addrFields = allAddresses({
-      lan: c.lanUrl, wan: c.wanUrl, custom: c.customUrl, others: c.otherUrls,
+      lan: c.lanUrl, wan: c.wanUrl, custom: c.customUrl, others: c.otherUrls, labels: c.labelUrls,
     })
       .map((url, i) => ({ target: `addr-${i}`, url }))
       .filter((f) => {

@@ -157,6 +157,12 @@ export const notificationsApi = {
       method: 'POST',
       body: JSON.stringify({ ids }),
     }),
+  /** 恢复未读（继续提醒）；归档消息一并移回收件箱未读 */
+  markUnread: (ids: number[]) =>
+    request<{ ok: boolean; count: number }>('/api/notifications/unread', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    }),
   markAllRead: (category = '') =>
     request<{ ok: boolean; count: number }>('/api/notifications/read', {
       method: 'POST',

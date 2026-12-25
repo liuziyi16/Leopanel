@@ -266,6 +266,9 @@ func (s *Server) mcpTools() []mcpTool {
 		"otherUrls":      strArrayProp("其他地址完整列表（最多 8 个，域名/Tailscale/备用域名任意增减，按顺序优先）；传了以它为准，wanUrl/customUrl 同步为前两个"),
 		"openMode":       enumProp("打开方式（空=跟随全局默认）", "", "new", "current", "window"),
 		"healthCheckOff": map[string]any{"type": "boolean", "description": "关闭这张卡的健康状态点探测（默认 false=开启；绑定容器的卡不探测、显示容器状态点）"},
+		"ipLabelIds":     map[string]any{"type": "array", "description": "勾选的 IP 标签 id 列表（见 list_ip_labels，最多 8 个）；与 labelPort/labelScheme 生成地址 labelUrls，标签改 IP 自动跟随", "items": map[string]any{"type": "integer"}},
+		"labelPort":      intProp("IP 标签地址端口（0=不带端口）"),
+		"labelScheme":    enumProp("IP 标签地址协议（空=http）", "", "http", "https"),
 	}
 	tools := []mcpTool{
 		{
@@ -294,6 +297,9 @@ func (s *Server) mcpTools() []mcpTool {
 				if err != nil {
 					return nil, err
 				}
+				if err := s.checkCardIpLabels(card); err != nil {
+					return nil, err
+				}
 				return s.st.CreateCard(card)
 			},
 		},
@@ -315,7 +321,10 @@ func (s *Server) mcpTools() []mcpTool {
 					CustomURL      *string   `json:"customUrl"`
 					OtherURLs      *[]string `json:"otherUrls"`
 					OpenMode       *string `json:"openMode"`
-					HealthCheckOff *bool   `json:"healthCheckOff"`
+					HealthCheckOff *bool    `json:"healthCheckOff"`
+					IpLabelIds     *[]int64 `json:"ipLabelIds"`
+					LabelPort      *int     `json:"labelPort"`
+					LabelScheme    *string  `json:"labelScheme"`
 				}
 				if err := json.Unmarshal(args, &a); err != nil {
 					return nil, errors.New("参数无效: " + err.Error())
@@ -372,10 +381,22 @@ func (s *Server) mcpTools() []mcpTool {
 				if a.HealthCheckOff != nil {
 					card.HealthCheckOff = *a.HealthCheckOff
 				}
+				if a.IpLabelIds != nil {
+					card.IpLabelIds = store.CleanIpLabelIds(*a.IpLabelIds)
+				}
+				if a.LabelPort != nil {
+					card.LabelPort = *a.LabelPort
+				}
+				if a.LabelScheme != nil {
+					card.LabelScheme = strings.TrimSpace(*a.LabelScheme)
+				}
 				if card.Name == "" {
 					return nil, errors.New("卡片名不能为空")
 				}
 				if err := validateCardExtras(card); err != nil {
+					return nil, err
+				}
+				if err := s.checkCardIpLabels(card); err != nil {
 					return nil, err
 				}
 				return s.st.UpdateCard(card)
@@ -828,6 +849,7 @@ func (s *Server) mcpTools() []mcpTool {
 	tools = append(tools, s.mcpExtraTools()...)
 	tools = append(tools, s.mcpMoviePilotTools()...)
 	tools = append(tools, s.mcpNotificationTools()...)
+	tools = append(tools, s.mcpIpLabelTools()...)
 	return append(tools, s.mcpAlignTools()...)
 }
 

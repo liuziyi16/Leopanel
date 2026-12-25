@@ -34,6 +34,7 @@ import type {
   CardIconStyle,
   BackupFile,
   DefaultOpenMode,
+  IpLabel,
   LayoutDensity,
   SearchEngine,
   Settings,
@@ -144,7 +145,55 @@ async function load() {
     loading.value = false
   }
 }
+/* ---------- IP 标签（点击即生效，独立于设置保存） ---------- */
+const ipLabels = ref<IpLabel[]>([])
+const ipLabelDraft = reactive({ name: '', host: '' })
+const ipLabelBusy = ref(false)
+const ipLabelDeleteTarget = ref<IpLabel | null>(null)
+async function loadIpLabels() {
+  try { ipLabels.value = await api.listIpLabels() } catch { /* 静默，区内可重试添加 */ }
+}
+async function addIpLabel() {
+  if (ipLabelBusy.value) return
+  ipLabelBusy.value = true
+  try {
+    const created = await api.createIpLabel({ name: ipLabelDraft.name.trim(), host: ipLabelDraft.host.trim() })
+    ipLabels.value = [...ipLabels.value, created]
+    ipLabelDraft.name = ''
+    ipLabelDraft.host = ''
+    toast.success(`IP 标签「${created.name}」已添加`)
+  } catch (e) { toast.error(errorText(e)) } finally { ipLabelBusy.value = false }
+}
+async function saveIpLabel(l: IpLabel) {
+  try {
+    const updated = await api.updateIpLabel(l.id, { name: l.name.trim(), host: l.host.trim() })
+    ipLabels.value = ipLabels.value.map((x) => (x.id === l.id ? updated : x))
+    toast.success('IP 标签已更新，引用它的卡片地址已跟随')
+  } catch (e) { toast.error(errorText(e)); loadIpLabels() }
+}
+async function deleteIpLabel() {
+  const t = ipLabelDeleteTarget.value
+  if (!t) return
+  ipLabelBusy.value = true
+  try {
+    await api.deleteIpLabel(t.id)
+    ipLabels.value = ipLabels.value.filter((x) => x.id !== t.id)
+    ipLabelDeleteTarget.value = null
+    toast.success(`IP 标签「${t.name}」已删除`)
+  } catch (e) { toast.error(errorText(e)) } finally { ipLabelBusy.value = false }
+}
+async function moveIpLabel(index: number, delta: number) {
+  const next = [...ipLabels.value]
+  const j = index + delta
+  if (j < 0 || j >= next.length) return
+  ;[next[index], next[j]] = [next[j], next[index]]
+  ipLabels.value = next
+  try { ipLabels.value = await api.reorderIpLabels(next.map((x) => x.id)) }
+  catch (e) { toast.error(errorText(e)); loadIpLabels() }
+}
+
 onMounted(() => {
+  loadIpLabels()
   load()
   loadTokens()
   loadServices()
@@ -1577,6 +1626,29 @@ const themes: { value: ThemeMode; label: string }[] = [
       </div>
 
       <section class="glass panel">
+        <h2>IP 标签</h2>
+        <p class="faint small" style="margin: 0 0 12px">
+          给常用设备 IP 起个名字（如 LAN=192.168.110.33、Tailscale=100.68.2.33）。
+          容器卡片编辑时勾选标签 + 填端口即可生成地址，不必每张手写 IP；
+          这里改 IP，引用它的卡片地址自动跟随。增删改点击即生效。
+        </p>
+        <div v-for="(l, i) in ipLabels" :key="l.id" class="ip-label-row">
+          <input v-model="l.name" placeholder="名称，如 LAN" aria-label="标签名称" />
+          <input v-model="l.host" class="mono" placeholder="IP/主机，如 192.168.110.33" aria-label="标签 IP" />
+          <span v-if="addressKindLabel(l.host)" class="chip">{{ addressKindLabel(l.host) }}</span>
+          <button type="button" class="btn btn-sm" :disabled="i === 0" @click="moveIpLabel(i, -1)">↑</button>
+          <button type="button" class="btn btn-sm" :disabled="i === ipLabels.length - 1" @click="moveIpLabel(i, 1)">↓</button>
+          <button type="button" class="btn btn-sm" @click="saveIpLabel(l)">保存</button>
+          <button type="button" class="btn btn-sm btn-danger" @click="ipLabelDeleteTarget = l">删除</button>
+        </div>
+        <div class="ip-label-row">
+          <input v-model="ipLabelDraft.name" placeholder="新标签名称，如 Tailscale" aria-label="新标签名称" />
+          <input v-model="ipLabelDraft.host" class="mono" placeholder="IP/主机，如 100.68.2.33" aria-label="新标签 IP" @keydown.enter="addIpLabel" />
+          <button type="button" class="btn btn-primary btn-sm" :disabled="ipLabelBusy || !ipLabelDraft.name.trim() || !ipLabelDraft.host.trim()" @click="addIpLabel">添加标签</button>
+        </div>
+      </section>
+
+      <section class="glass panel">
         <h2>外部地址与代理</h2>
         <p class="faint small" style="margin: 0 0 12px">
           下面是服务器会主动访问的全部外部地址。填一个代理服务器后，可逐项勾选哪些走代理、哪些直连；
@@ -2429,6 +2501,16 @@ const themes: { value: ThemeMode; label: string }[] = [
     />
 
     <ConfirmDialog
+      v-if="ipLabelDeleteTarget"
+      title="删除 IP 标签"
+      :message="`确定删除「${ipLabelDeleteTarget.name}」？卡片对它的引用会一并移除（手写地址不受影响）。`"
+      confirm-text="删除"
+      :busy="ipLabelBusy"
+      @confirm="deleteIpLabel"
+      @cancel="ipLabelDeleteTarget = null"
+    />
+
+    <ConfirmDialog
       v-if="revokeTarget"
       title="吊销 Token"
       :message="`确定吊销「${revokeTarget.name}」（${revokeTarget.prefix}…）吗？使用它的智能体/脚本将立即失效。`"
@@ -2931,4 +3013,7 @@ kbd {
     min-height: 44px;
   }
 }
+.ip-label-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+.ip-label-row input { flex: 1; min-width: 120px; }
+@media (max-width: 720px) { .ip-label-row input { min-width: 42%; } }
 </style>

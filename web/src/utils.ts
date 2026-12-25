@@ -104,6 +104,8 @@ export interface AddressSet {
   /** 其他地址完整列表（可增减，最多 8）；非空时以它为准，
    * wan/custom 只是前两个的旧字段镜像 */
   others?: string[]
+  /** IP 标签生成的地址（服务端计算） */
+  labels?: string[]
 }
 
 export const MAX_OTHER_URLS = 8
@@ -123,7 +125,7 @@ export function cleanOtherUrls(list: (string | undefined)[] | undefined): string
 export function allAddresses(addrs: AddressSet): string[] {
   const others = cleanOtherUrls(addrs.others)
   const rest = others.length ? others : cleanOtherUrls([addrs.wan, addrs.custom])
-  return cleanOtherUrls([addrs.lan, ...rest])
+  return cleanOtherUrls([addrs.lan, ...rest, ...(addrs.labels ?? [])])
 }
 
 export type AddressKind = 'lan' | 'tailscale' | 'wan'
@@ -258,14 +260,14 @@ export function hostPortKey(raw: string): string {
  */
 export function borrowCardAddresses(
   serviceLanUrl: string,
-  cards: { lanUrl: string; wanUrl: string; customUrl?: string; otherUrls?: string[] }[],
+  cards: { lanUrl: string; wanUrl: string; customUrl?: string; otherUrls?: string[]; labelUrls?: string[] }[],
 ): { others: string[] } {
   const key = hostPortKey(serviceLanUrl)
   if (!key) return { others: [] }
   for (const c of cards) {
-    const all = allAddresses({ lan: c.lanUrl, wan: c.wanUrl, custom: c.customUrl, others: c.otherUrls })
+    const all = allAddresses({ lan: c.lanUrl, wan: c.wanUrl, custom: c.customUrl, others: c.otherUrls, labels: c.labelUrls })
     if (all.some((u) => hostPortKey(u) === key)) {
-      return { others: cleanOtherUrls(c.otherUrls?.length ? c.otherUrls : [c.wanUrl, c.customUrl]) }
+      return { others: cleanOtherUrls([...(c.otherUrls?.length ? c.otherUrls : [c.wanUrl, c.customUrl]), ...(c.labelUrls ?? [])]) }
     }
   }
   return { others: [] }

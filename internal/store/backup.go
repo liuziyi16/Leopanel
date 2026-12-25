@@ -25,6 +25,10 @@ type BackupData struct {
 	// A non-nil (possibly empty) slice is authoritative: merge
 	// appends with dedupe, replace swaps the whole set.
 	ImportantDates []ImportantDate
+	// IpLabels nil = old backup, leave existing labels (card label
+	// references are dropped); non-nil is authoritative with id
+	// remapping onto existing same name+host labels in merge mode.
+	IpLabels []IpLabel
 }
 
 // BackupSnapshot reads groups/cards/widget instances in a single
@@ -136,6 +140,7 @@ type BackupResult struct {
 	Cards             int
 	Widgets           int
 	ImportantDates    int
+	IpLabels          int
 	SkippedDuplicates int
 }
 
@@ -146,7 +151,7 @@ func backupCardKey(groupName string, c Card) string {
 	if name := strings.TrimSpace(c.ContainerName); name != "" {
 		return groupName + "\x00container\x00" + name
 	}
-	for _, raw := range []string{c.LanURL, c.WanURL, c.CustomURL} {
+	for _, raw := range append([]string{c.LanURL, c.WanURL, c.CustomURL}, c.LabelUrls...) {
 		if u := strings.TrimSpace(raw); u != "" {
 			return groupName + "\x00url\x00" +
 				strings.TrimSuffix(strings.ToLower(u), "/")
@@ -173,6 +178,9 @@ func (s *Store) ApplyBackup(data BackupData, replace bool) (BackupResult, error)
 	if err := s.EnsureImportantDateTables(); err != nil {
 		return result, err
 	}
+	if err := s.EnsureIpLabelTable(); err != nil {
+		return result, err
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return result, err
@@ -190,6 +198,9 @@ func (s *Store) ApplyBackup(data BackupData, replace bool) (BackupResult, error)
 			`DELETE FROM cards`,
 			`DELETE FROM groups`,
 			`DELETE FROM widget_instances`,
+		}
+		if data.IpLabels != nil {
+			stmts = append(stmts, `DELETE FROM ip_labels`)
 		}
 		if data.ImportantDates != nil {
 			// Only a backup that carries the field may wipe the
@@ -259,6 +270,48 @@ func (s *Store) ApplyBackup(data BackupData, replace bool) (BackupResult, error)
 		rows.Close()
 	}
 
+	// IP labels: remap file ids to row ids. Merge reuses an existing
+	// same name+host label; replace starts from an empty table.
+	labelIDs := map[int64]int64{}
+	if data.IpLabels != nil {
+		existing := map[string]int64{}
+		if !replace {
+			rows, err := tx.Query(`SELECT id, name, host FROM ip_labels`)
+			if err != nil {
+				return result, err
+			}
+			for rows.Next() {
+				var id int64
+				var name, host string
+				if err := rows.Scan(&id, &name, &host); err != nil {
+					rows.Close()
+					return result, err
+				}
+				existing[name+"\x00"+host] = id
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return result, err
+			}
+			rows.Close()
+		}
+		for _, l := range data.IpLabels {
+			if id, ok := existing[l.Name+"\x00"+l.Host]; ok {
+				labelIDs[l.ID] = id
+				continue
+			}
+			res, err := tx.Exec(`INSERT INTO ip_labels(name, host, sort) VALUES(?, ?, ?)`,
+				l.Name, l.Host, l.Sort)
+			if err != nil {
+				return result, err
+			}
+			id, _ := res.LastInsertId()
+			labelIDs[l.ID] = id
+			existing[l.Name+"\x00"+l.Host] = id
+			result.IpLabels++
+		}
+	}
+
 	groupIDs := make(map[int64]int64, len(data.Groups))
 	groupNames := make(map[int64]string, len(data.Groups))
 	for _, g := range data.Groups {
@@ -309,12 +362,20 @@ func (s *Store) ApplyBackup(data BackupData, replace bool) (BackupResult, error)
 			size = "1x2"
 		}
 		c.NormalizeAddresses()
+		remapped := []int64{}
+		for _, lid := range c.IpLabelIds {
+			if nid, ok := labelIDs[lid]; ok {
+				remapped = append(remapped, nid)
+			}
+		}
 		if _, err := tx.Exec(`INSERT INTO cards(group_id, name, icon, lan_url, wan_url, note, sort,
-			container_name, size, icon_style, custom_url, open_mode, health_check_off, other_urls)
-			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			container_name, size, icon_style, custom_url, open_mode, health_check_off, other_urls,
+			ip_label_ids, label_port, label_scheme)
+			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			groupID, c.Name, c.Icon, c.LanURL, c.WanURL, c.Note, c.Sort,
 			c.ContainerName, size, c.IconStyle, c.CustomURL, c.OpenMode,
-			boolInt(c.HealthCheckOff), MarshalOtherURLs(c.OtherURLs)); err != nil {
+			boolInt(c.HealthCheckOff), MarshalOtherURLs(c.OtherURLs),
+			MarshalIpLabelIds(remapped), c.LabelPort, c.LabelScheme); err != nil {
 			return result, err
 		}
 		result.Cards++

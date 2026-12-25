@@ -52,7 +52,7 @@ const latest = computed(() => summary.value?.latest ?? [])
     <span class="entry-text">
       <strong>{{ unread }} 条未读通知</strong>
       <span v-for="n in latest" :key="n.id" class="entry-latest">
-        [{{ NOTIFICATION_CATEGORY_LABELS[n.category] ?? n.category }}] {{ n.title }}
+        <span v-if="n.pinned" aria-label="置顶">📌 </span>[{{ NOTIFICATION_CATEGORY_LABELS[n.category] ?? n.category }}] {{ n.title }}
       </span>
     </span>
     <span class="entry-arrow" aria-hidden="true">›</span>

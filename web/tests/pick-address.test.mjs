@@ -84,4 +84,10 @@ eq('panel lan host no derive',pickAddress({lan:A.lan},'wan',{...D,panelHost:'192
 eq('derive keeps path',deriveTailscaleUrl('http://192.168.1.10:8096/web/index.html','nas.tail1234.ts.net'),'http://nas.tail1234.ts.net:8096/web/index.html')
 eq('derive rejects wan addr',deriveTailscaleUrl('https://qb.example.com','100.68.2.33'),'')
 eq('derive rejects lan panel',deriveTailscaleUrl(A.lan,'192.168.1.10'),'')
+// IP 标签生成地址：按值分类参与选址（内网选 LAN 标签、自动+TS 选 TS 标签、外网域名优先）
+const L={labels:['http://192.168.110.33:8080','http://100.68.2.33:8080']}
+eq('label lan mode',pickAddress(L,'lan',{manual:true,tailscaleClient:false}),'http://192.168.110.33:8080')
+eq('label auto ts',pickAddress(L,'wan',{manual:false,tailscaleClient:true}),'http://100.68.2.33:8080')
+eq('label wan fallback ts',pickAddress(L,'wan',{manual:true,tailscaleClient:false}),'http://100.68.2.33:8080')
+eq('label borrow',JSON.stringify(borrowCardAddresses('http://192.168.110.33:8080',[{lanUrl:'',wanUrl:'',labelUrls:L.labels}]).others),JSON.stringify(L.labels))
 process.exit(fail?1:0)

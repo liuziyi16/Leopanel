@@ -119,6 +119,7 @@ function cardMatchScore(card: Card, q: string): number {
   if (
     card.lanUrl.toLowerCase().includes(q) ||
     (card.otherUrls ?? []).some((u) => u.toLowerCase().includes(q)) ||
+    (card.labelUrls ?? []).some((u) => u.toLowerCase().includes(q)) ||
     card.wanUrl.toLowerCase().includes(q) ||
     card.customUrl.toLowerCase().includes(q)
   )
@@ -280,7 +281,7 @@ function cardUrl(card: Card): string {
   // 容器绑定卡与面板同在 NAS 上：只有局域网地址时，自动+Tailscale
   // 访问可用面板 host+原端口派生 Tailscale 地址，不回落局域网。
   return pickUrl(
-    { lan: card.lanUrl, wan: card.wanUrl, custom: card.customUrl, others: card.otherUrls },
+    { lan: card.lanUrl, wan: card.wanUrl, custom: card.customUrl, others: card.otherUrls, labels: card.labelUrls },
     { deriveTailscaleFromLan: !!card.containerName?.trim() },
   )
 }

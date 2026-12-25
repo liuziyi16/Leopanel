@@ -111,6 +111,7 @@ function snapshotUrls() {
       const rec: Record<string, string> = { lan: c.lanUrl ?? '' }
       const others = c.otherUrls?.length ? c.otherUrls : [c.wanUrl, c.customUrl].filter(Boolean)
       others.forEach((u, i) => (rec[i === 0 ? 'other' : `other${i + 1}`] = u))
+      ;(c.labelUrls ?? []).forEach((u, i) => (rec[`label${i + 1}`] = u))
       return [c.id, rec] as [number, Record<string, string>]
     }),
   )
@@ -127,7 +128,9 @@ function mergeResults(incoming: DeadLinkResult[]) {
     const current =
       r.kind === 'lan'
         ? card.lanUrl
-        : others[r.kind === 'other' ? 0 : Number(String(r.kind).slice(5)) - 1] ?? ''
+        : String(r.kind).startsWith('label')
+          ? (card.labelUrls ?? [])[Number(String(r.kind).slice(5)) - 1] ?? ''
+          : others[r.kind === 'other' ? 0 : Number(String(r.kind).slice(5)) - 1] ?? ''
     if (snap !== undefined && (current ?? '') !== snap) continue // 已编辑地址，旧结果作废
     map.set(`${r.cardId}:${r.kind}`, r)
   }

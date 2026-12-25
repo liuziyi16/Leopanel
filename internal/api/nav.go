@@ -198,6 +198,10 @@ type cardRequest struct {
 	OpenMode      string `json:"openMode"`
 	// HealthCheckOff: omit/false = homepage health dot probe on.
 	HealthCheckOff bool `json:"healthCheckOff"`
+	// IP-label mode references (see store.IpLabel).
+	IpLabelIds  []int64 `json:"ipLabelIds"`
+	LabelPort   int     `json:"labelPort"`
+	LabelScheme string  `json:"labelScheme"`
 }
 
 // validateCardInput is shared by the REST handlers and MCP tools.
@@ -216,6 +220,9 @@ func validateCardInput(req cardRequest) (store.Card, error) {
 		OtherURLs:      req.OtherURLs,
 		OpenMode:       strings.TrimSpace(req.OpenMode),
 		HealthCheckOff: req.HealthCheckOff,
+		IpLabelIds:     store.CleanIpLabelIds(req.IpLabelIds),
+		LabelPort:      req.LabelPort,
+		LabelScheme:    strings.TrimSpace(req.LabelScheme),
 	}
 	if card.Name == "" {
 		return card, errors.New("卡片名不能为空")
@@ -362,6 +369,17 @@ func validateCardExtras(card store.Card) error {
 	if err := validateCardIcon(card.Icon, card.IconStyle); err != nil {
 		return err
 	}
+	if len(card.IpLabelIds) > store.MaxOtherURLs {
+		return fmt.Errorf("IP 标签最多勾选 %d 个", store.MaxOtherURLs)
+	}
+	if card.LabelPort < 0 || card.LabelPort > 65535 {
+		return errors.New("labelPort 必须是 0-65535")
+	}
+	switch card.LabelScheme {
+	case "", "http", "https":
+	default:
+		return errors.New("labelScheme 必须是 http / https 或空")
+	}
 	if !validCardOpenMode(card.OpenMode) {
 		return errors.New("openMode 必须是 new / current / window 或空（跟随全局）")
 	}
@@ -375,6 +393,10 @@ func (s *Server) handleCreateCard(w http.ResponseWriter, r *http.Request) {
 	}
 	card, err := validateCardInput(req)
 	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.checkCardIpLabels(card); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -401,6 +423,10 @@ func (s *Server) handleUpdateCard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	card.ID = id
+	if err := s.checkCardIpLabels(card); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	updated, err := s.st.UpdateCard(card)
 	if err != nil {
 		storeError(w, err)

@@ -354,6 +354,31 @@ func (s *Store) MarkNotificationsRead(ids []int64, all bool, category string) (i
 	return int(n), nil
 }
 
+// MarkNotificationsUnread restores the given ids to unread
+// ("恢复未读", keep reminding): read_at is cleared, and an archived
+// row also has archived_at cleared so it returns to the inbox as
+// unread. Rows already unread in the inbox are not counted again.
+// Returns rows changed.
+func (s *Store) MarkNotificationsUnread(ids []int64) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	ph := make([]string, len(ids))
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		ph[i] = "?"
+		args[i] = id
+	}
+	res, err := s.db.Exec(`UPDATE notifications SET read_at='', archived_at=''
+		WHERE (read_at <> '' OR archived_at <> '')
+		AND id IN (`+strings.Join(ph, ",")+`)`, args...)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
+}
+
 func (s *Store) DeleteNotifications(ids []int64) (int, error) {
 	n, _, err := s.DeleteNotificationsReturningImages(ids)
 	return n, err

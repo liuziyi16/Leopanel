@@ -76,8 +76,10 @@ func (s *Server) registerNotificationRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/notifications/archive", s.requireAuth(s.handleArchiveReadNotifications))
 	mux.Handle("POST /api/notifications/archive/delete-month", s.requireAuth(s.handleDeleteArchiveMonth))
 	mux.Handle("POST /api/notifications/read", s.requireAuth(s.handleMarkNotificationsRead))
+	mux.Handle("POST /api/notifications/unread", s.requireAuth(s.handleMarkNotificationsUnread))
 	mux.Handle("POST /api/notifications/delete", s.requireAuth(s.handleDeleteNotifications))
 	mux.Handle("POST /api/notifications/{id}/read", s.requireAuth(s.handleMarkNotificationRead))
+	mux.Handle("POST /api/notifications/{id}/unread", s.requireAuth(s.handleMarkNotificationUnread))
 	mux.Handle("DELETE /api/notifications/{id}", s.requireAuth(s.handleDeleteNotification))
 	mux.Handle("GET /api/notifications/{id}/image", s.requireAuth(s.handleNotificationImage))
 }
@@ -440,6 +442,25 @@ func (s *Server) handleMarkNotificationsRead(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "count": n})
 }
 
+// handleMarkNotificationsUnread restores ids to unread (batch);
+// archived rows return to the inbox unread (see store).
+func (s *Server) handleMarkNotificationsUnread(w http.ResponseWriter, r *http.Request) {
+	var req notificationIDsRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if !validIDs(req.IDs) || len(req.IDs) == 0 {
+		writeError(w, http.StatusBadRequest, "ids 无效（1–1000 个）")
+		return
+	}
+	n, err := s.st.MarkNotificationsUnread(req.IDs)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "count": n})
+}
+
 func (s *Server) handleDeleteNotifications(w http.ResponseWriter, r *http.Request) {
 	var req notificationIDsRequest
 	if !decodeJSON(w, r, &req) {
@@ -464,6 +485,19 @@ func (s *Server) handleMarkNotificationRead(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	n, err := s.st.MarkNotificationsRead([]int64{id}, false, "")
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "count": n})
+}
+
+func (s *Server) handleMarkNotificationUnread(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	n, err := s.st.MarkNotificationsUnread([]int64{id})
 	if err != nil {
 		storeError(w, err)
 		return

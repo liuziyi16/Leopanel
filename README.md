@@ -6,7 +6,7 @@
 
 ## 功能
 
-- **导航卡片**：分组（可折叠/展开、拖拽或上下移排序、状态持久化；可设分组小图标——文字 emoji/图片上传与图库/Iconify——并可隐藏标题只显图标）、卡片拖拽排序、两类地址（局域网 + 其他地址可增减最多 8 个，域名/Tailscale/备用域名按值自动分类打标签）、搜索过滤；右键/长按卡片出菜单（打开各地址/在小窗口打开/复制链接/复制卡片/编辑/删除）；卡片尺寸 1×1/1×2/2×2，编辑器带实时预览、图标风格（文字/图片上传与图库/在线抓取 favicon/Iconify 在线图标搜索，后端代理并缓存 SVG，离线也能显示已选图标）；卡片可绑定 Docker 容器，CPU/RAM 占用条与状态点直接显示在卡片上（需只读挂 docker.sock，10s 刷新）；非容器卡片有健康状态点（后端约每分钟探测地址、优先内网，绿=在线/红=无法访问，悬停看响应时间；每卡可关、设置里有全局开关）；添加卡片可从地址自动填充标题/备注（抓页面 title 与 meta description，只填空字段）；分组可切「紧凑书签」展示（小图标+标题的密集 chips，右键/拖拽/搜索/Ctrl+K 与卡片一致）；编辑模式有 **Docker 一键建卡向导**（列出未绑定容器、多选、自动建议名称/图标/内网地址、选分组与尺寸批量建卡，已绑定的标明跳过）与**浏览器书签 HTML 导入**（Chrome/Edge/Firefox 导出文件，文件夹→分组、预览后按紧凑/普通模式合并导入、可按 URL 去重，仅 session）
+- **导航卡片**：分组（可折叠/展开、拖拽或上下移排序、状态持久化；可设分组小图标——文字 emoji/图片上传与图库/Iconify——并可隐藏标题只显图标）、卡片拖拽排序、两类地址（局域网 + 其他地址可增减最多 8 个，域名/Tailscale/备用域名按值自动分类打标签）+ IP 标签（设置里维护名称+IP，如 LAN/Tailscale，卡片勾选标签+端口生成地址，改标签 IP 全部引用卡自动跟随；Docker 向导可整批勾选、端口自动取映射）、搜索过滤；右键/长按卡片出菜单（打开各地址/在小窗口打开/复制链接/复制卡片/编辑/删除）；卡片尺寸 1×1/1×2/2×2，编辑器带实时预览、图标风格（文字/图片上传与图库/在线抓取 favicon/Iconify 在线图标搜索，后端代理并缓存 SVG，离线也能显示已选图标）；卡片可绑定 Docker 容器，CPU/RAM 占用条与状态点直接显示在卡片上（需只读挂 docker.sock，10s 刷新）；非容器卡片有健康状态点（后端约每分钟探测地址、优先内网，绿=在线/红=无法访问，悬停看响应时间；每卡可关、设置里有全局开关）；添加卡片可从地址自动填充标题/备注（抓页面 title 与 meta description，只填空字段）；分组可切「紧凑书签」展示（小图标+标题的密集 chips，右键/拖拽/搜索/Ctrl+K 与卡片一致）；编辑模式有 **Docker 一键建卡向导**（列出未绑定容器、多选、自动建议名称/图标/内网地址、选分组与尺寸批量建卡，已绑定的标明跳过）与**浏览器书签 HTML 导入**（Chrome/Edge/Firefox 导出文件，文件夹→分组、预览后按紧凑/普通模式合并导入、可按 URL 去重，仅 session）
 - **MoviePilot 订阅**：设置里配置 MoviePilot 地址与 API Token（加密存库、绑定 origin 不回显）后，影视详情可一键订阅（tmdbId/bangumiId 精确或标题+年份搜索匹配、已订阅识别），首页有「MoviePilot 订阅」小组件（订阅中/已完成切换、全部/电影/电视剧分类计数、集数进度与完成日期，5 分钟刷新）；外部地址与代理清单含 MoviePilot 类别（默认直连、真实连接检测）
 - **打开方式**：全局默认（新标签页/当前页/页内小窗口）+ 每卡单独设置；小窗口为可拖动/缩放的内嵌 iframe（标题栏刷新/转新标签页/关闭，站点禁止嵌入时有提示与兜底）
 - **搜索框多引擎**：站内卡片（默认，过滤 + 回车打开首个匹配）/ 百度 / Bing / Google / DuckDuckGo / 自定义模板（`%s` 占位），选择持久化；键盘快捷键 `/` 聚焦搜索、`Ctrl/⌘+K` 快速打开（模糊搜索卡片/分组/小组件/动作，↑↓+Enter）、`Esc` 清空/关闭
@@ -29,8 +29,8 @@
 - **magpie 用量**：控制台「用量查询」tab 对接 yetone/magpie 官方用量 API（今日/7 日/30 日/全部汇总 + 配额卡），每窗总计 token 用中文计量（万/百万/千万/亿）显示并附输入/输出明细；Gateway Key 加密存库、后端 5 分钟缓存；首页小组件同样显示各窗总计
 - **容器启停**：默认关闭，首页小组件编辑模式里开启（明示风险）；需挂 docker.sock
 - **PWA + 手机端**：manifest + service worker 离线壳（需 HTTPS/localhost 安全上下文，局域网 HTTP 下不注册；走 Tailscale serve HTTPS 后生效）；响应式布局、触屏编辑上下移按钮
-- **通知中心**（控制台 tab）：到期日/GitHub 新版/证书到期自动生成通知（同一事件只一条），局域网服务可经接口推送文字或文字+图片消息；按分类/来源筛选、搜索、单条与批量已读/删除/置顶（danger 自动置顶），可按分类/来源免打扰（静音不计未读角标与首页入口），控制台可手动发测试通知；图片落盘缓存（内容去重、200MB LRU），原站失效图还在；首页显示未读数与最新摘要；已读超 30 天或超收件箱 1000 条自动按月归档（归档上限 5000 条，可按月查看/搜索/删除），未读不自动归档或删除
-- **API Token + 内置 MCP 服务端**：给智能体/脚本长期凭据（只读/读写/仅通知、可过期、可吊销），100 个 MCP 工具管理卡片/分组/待办/小组件/服务集成/设置与代理路由/用量/通知（见下）
+- **通知中心**（控制台 tab）：到期日/GitHub 新版/证书到期自动生成通知（同一事件只一条），局域网服务可经接口推送文字或文字+图片消息；按分类/来源筛选、搜索、单条与批量已读/恢复未读/删除/置顶（danger 自动置顶；恢复未读继续提醒，归档消息恢复时移回收件箱），可按分类/来源免打扰（静音不计未读角标与首页入口），控制台可手动发测试通知；图片落盘缓存（内容去重、200MB LRU），原站失效图还在；首页显示未读数与最新未读摘要（置顶未读最前、带 📌，已读置顶与静音不进）；已读超 30 天或超收件箱 1000 条自动按月归档（归档上限 5000 条，可按月查看/搜索/删除），未读不自动归档或删除
+- **API Token + 内置 MCP 服务端**：给智能体/脚本长期凭据（只读/读写/仅通知、可过期、可吊销），106 个 MCP 工具管理卡片/分组/待办/小组件/服务集成/设置与代理路由/用量/通知（见下）
 - **安全**：单账号登录（bcrypt + HttpOnly Cookie）、第三方凭据 AES-256-GCM 加密存库不回显、主密钥环境变量注入
 
 
@@ -138,6 +138,8 @@ curl -X POST http://<主机IP>:3003/mcp \
 | `create_card` / `update_card` / `delete_card` / `move_card` / `duplicate_card` / `reorder_cards` | 写 | 卡片增删改、复制、跨组移动与排序 |
 | `create_group` / `update_group` / `delete_group` / `move_group` / `reorder_groups` | 写 | 分组增删改与排序（删组连带删卡） |
 | `get_card_usage` / `get_cards_health` | 读 | 最近常用统计 / 卡片健康状态点 |
+| `list_ip_labels` | 读 | IP 标签列表（卡片 ipLabelIds 勾选 + labelPort/labelScheme 生成 labelUrls） |
+| `create_ip_label` / `update_ip_label` / `delete_ip_label` / `reorder_ip_labels` | 写 | IP 标签增删改排序（改 IP 引用卡自动跟随，删除清引用） |
 | `remove_card_usage` / `reset_card_usage` / `check_dead_links` | 写 | 常用统计清理 / 死链检测 |
 | `list_containers` / `container_action` | 读 / 写 | 容器列表与占用 / 启停重启（受面板启停开关门控，开关只能浏览器打开） |
 | `get_settings` / `update_settings` | 读 / 写 | 面板设置（Key 只写、只报是否已设置，永不回显） |
@@ -152,7 +154,7 @@ curl -X POST http://<主机IP>:3003/mcp \
 | `list_ports` / `block_port_container` / `unblock_port_container` / `add_manual_port` / `update_manual_port` / `delete_manual_port` | 读 / 写×5 | 端口清单、屏蔽名单与手动登记 |
 | `get_alerts` | 读 | 临期证书 + GitHub 新版 + 重要日期提醒汇总 |
 | `list_notifications` / `get_notification_summary` / `get_notification_mutes` | 读 | 通知中心列表（分类/来源/未读/归档月份/搜索筛选）/ 未读汇总（静音不计）/ 免打扰规则 |
-| `send_notification` / `mark_notifications_read` / `delete_notifications` / `set_notification_mute` / `pin_notifications` | 写 | 发送通知（文字/图片 URL/dedupeKey 防重复）/ 批量已读 / 批量删除 / 按分类或来源免打扰 / 批量置顶 |
+| `send_notification` / `mark_notifications_read` / `mark_notifications_unread` / `delete_notifications` / `set_notification_mute` / `pin_notifications` | 写 | 发送通知（文字/图片 URL/dedupeKey 防重复）/ 批量已读 / 批量恢复未读（归档移回收件箱）/ 批量删除 / 按分类或来源免打扰 / 批量置顶 |
 | `list_todos` | 读 | 待办列表（myday/important/planned/done/trash/list:{id}）+ 清单计数 |
 | `create_todo` / `update_todo` / `complete_todo` / `delete_todo` / `restore_todo` / `purge_todo` / `reorder_todos` | 写 | 待办增改、完成/取消、回收站生命周期、排序 |
 | `create_todo_list` / `update_todo_list` / `delete_todo_list` | 写 | 待办清单增删改 |

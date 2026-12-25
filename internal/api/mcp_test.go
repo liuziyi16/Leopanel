@@ -190,8 +190,8 @@ func TestMCPFlow(t *testing.T) {
 	// tools/list contains the full set
 	_, out = rpc(t, ts, readTok, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
 	tools := out["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 100 {
-		t.Fatalf("tools count = %d, want 100", len(tools))
+	if len(tools) != 106 {
+		t.Fatalf("tools count = %d, want 106", len(tools))
 	}
 	// read token write tool -> isError result (not transport error)
 	_, out = rpc(t, ts, readTok,

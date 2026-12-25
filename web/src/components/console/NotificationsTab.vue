@@ -129,6 +129,24 @@ async function markRead(ids: number[]) {
   }
 }
 
+async function markUnread(ids: number[]) {
+  if (!ids.length) return
+  batchBusy.value = true
+  try {
+    const res = await notificationsApi.markUnread(ids)
+    toast.success(
+      res.count ? `已恢复 ${res.count} 条未读，将继续提醒` : '所选通知已是未读',
+    )
+    // 恢复后排序（置顶未读最前）与归档归属都会变，整表刷新同置顶操作；
+    // 角标随列表 unreadTotal 更新，首页入口下次轮询同源 summary。
+    await load()
+  } catch (e) {
+    toast.error(errorText(e))
+  } finally {
+    batchBusy.value = false
+  }
+}
+
 async function loadCountsOnly() {
   try {
     const res = await notificationsApi.summary()
@@ -455,6 +473,9 @@ function levelLabel(level: string): string {
       <button v-if="view === 'inbox'" class="btn btn-sm btn-primary" :disabled="batchBusy" @click="markRead([...selected])">
         批量已读
       </button>
+      <button class="btn btn-sm" :disabled="batchBusy" @click="markUnread([...selected])">
+        批量恢复未读
+      </button>
       <button v-if="view === 'inbox'" class="btn btn-sm" :disabled="batchBusy" @click="pinItems([...selected], true)">
         批量置顶
       </button>
@@ -537,6 +558,15 @@ function levelLabel(level: string): string {
               {{ n.pinned ? '取消置顶' : '置顶' }}
             </button>
             <button v-if="!n.read" class="btn btn-ghost btn-sm" @click="markRead([n.id])">已读</button>
+            <button
+              v-if="n.read || n.archived"
+              class="btn btn-ghost btn-sm"
+              :disabled="batchBusy"
+              :title="n.archived ? '恢复未读并移回收件箱，继续提醒' : '恢复未读，继续提醒'"
+              @click="markUnread([n.id])"
+            >
+              恢复未读
+            </button>
             <button class="icon-btn danger" title="删除" @click="deleteOne(n)">✕</button>
           </div>
         </li>
@@ -796,6 +826,11 @@ function levelLabel(level: string): string {
   }
   .item-image {
     max-width: 100%;
+  }
+  .item-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: 48%;
   }
   .item-actions .btn {
     min-height: 40px;

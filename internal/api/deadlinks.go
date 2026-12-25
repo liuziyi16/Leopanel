@@ -92,6 +92,9 @@ func (s *Server) handleDeadLinksCheck(w http.ResponseWriter, r *http.Request) {
 			}
 			addrs = append(addrs, struct{ kind, raw string }{kind, u})
 		}
+		for i, u := range c.LabelUrls {
+			addrs = append(addrs, struct{ kind, raw string }{"label" + strconv.Itoa(i+1), u})
+		}
 		for _, addr := range addrs {
 			group := "other"
 			if addr.kind == "lan" {

@@ -215,6 +215,9 @@ type dockerWizardCreateRequest struct {
 		OtherURLs      []string `json:"otherUrls"`
 		HealthCheckOff bool   `json:"healthCheckOff"`
 		Note           string `json:"note"`
+		IpLabelIds     []int64 `json:"ipLabelIds"`
+		LabelPort      int     `json:"labelPort"`
+		LabelScheme    string  `json:"labelScheme"`
 	} `json:"items"`
 }
 
@@ -327,8 +330,15 @@ func (s *Server) handleDockerWizardCreate(w http.ResponseWriter, r *http.Request
 			CustomURL:      item.CustomURL,
 			OtherURLs:      item.OtherURLs,
 			HealthCheckOff: item.HealthCheckOff,
+			IpLabelIds:     item.IpLabelIds,
+			LabelPort:      item.LabelPort,
+			LabelScheme:    item.LabelScheme,
 		})
 		if err != nil {
+			skip(err.Error())
+			continue
+		}
+		if err := s.checkCardIpLabels(card); err != nil {
 			skip(err.Error())
 			continue
 		}

@@ -184,3 +184,102 @@ func TestNotificationArchiveCapDeletesOldest(t *testing.T) {
 		t.Fatalf("archive total after cap=%d", total)
 	}
 }
+
+func TestMarkNotificationsUnread(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mk := func(title string) Notification {
+		n, _, err := st.CreateNotification(Notification{
+			Category: "external", Source: "s", Title: title,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	a, b, c := mk("a"), mk("b"), mk("c")
+	if _, err := st.MarkNotificationsRead([]int64{a.ID, b.ID, c.ID}, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	// Archive all three, then restore one: back in inbox, unread,
+	// read_at + archived_at both cleared.
+	if n, err := st.ArchiveReadNotifications(); err != nil || n != 3 {
+		t.Fatalf("archive: %d %v", n, err)
+	}
+	if n, err := st.MarkNotificationsUnread([]int64{a.ID}); err != nil || n != 1 {
+		t.Fatalf("restore archived: %d %v", n, err)
+	}
+	got, err := st.GetNotification(a.ID)
+	if err != nil || got.Read || got.ReadAt != "" || got.Archived {
+		t.Fatalf("restored archived row: %+v %v", got, err)
+	}
+	if _, total, _ := st.ListNotifications(NotificationFilter{}); total != 1 {
+		t.Fatalf("inbox total after restore=%d", total)
+	}
+	// Already unread in inbox: not counted again.
+	if n, err := st.MarkNotificationsUnread([]int64{a.ID}); err != nil || n != 0 {
+		t.Fatalf("already unread recount: %d %v", n, err)
+	}
+	// Batch: b,c archived + a already unread -> only 2 changed.
+	if n, err := st.MarkNotificationsUnread([]int64{a.ID, b.ID, c.ID}); err != nil || n != 2 {
+		t.Fatalf("batch restore: %d %v", n, err)
+	}
+	// Plain read (not archived) restore, and empty ids no-op.
+	st.MarkNotificationsRead([]int64{b.ID}, false, "")
+	if n, err := st.MarkNotificationsUnread([]int64{b.ID}); err != nil || n != 1 {
+		t.Fatalf("restore read: %d %v", n, err)
+	}
+	if n, err := st.MarkNotificationsUnread(nil); err != nil || n != 0 {
+		t.Fatalf("empty ids: %d %v", n, err)
+	}
+	if _, _, unread, _ := st.NotificationCounts(); unread != 3 {
+		t.Fatalf("unread after restores=%d", unread)
+	}
+}
+
+// Summary surface regression （首页入口）: unread only, pinned unread
+// ahead of newer plain unread, read pinned and muted never appear.
+func TestNotificationSummaryOrderPinnedUnreadFirst(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mk := func(src, title, created string, pinned bool) Notification {
+		n, _, err := st.CreateNotification(Notification{
+			Category: "external", Source: src, Title: title,
+			CreatedAt: created, Pinned: pinned,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	oldPinned := mk("s", "旧置顶未读", "2026-12-20T00:00:00Z", true)
+	newer := mk("s", "更新普通未读", "2026-12-25T00:00:00Z", false)
+	readPinned := mk("s", "已读置顶", "2026-12-26T00:00:00Z", true)
+	muted := mk("吵闹", "静音未读", "2026-12-27T00:00:00Z", false)
+	st.MarkNotificationsRead([]int64{readPinned.ID}, false, "")
+	if err := st.SetNotificationMute("source", "吵闹", true); err != nil {
+		t.Fatal(err)
+	}
+	_ = muted
+	latest, total, err := st.ListNotifications(NotificationFilter{
+		UnreadOnly: true, ExcludeMuted: true, Limit: 3,
+	})
+	if err != nil || total != 2 || len(latest) != 2 {
+		t.Fatalf("summary list: total=%d len=%d err=%v", total, len(latest), err)
+	}
+	if latest[0].ID != oldPinned.ID || !latest[0].Pinned {
+		t.Fatalf("pinned unread must lead summary: %+v", latest[0])
+	}
+	if latest[1].ID != newer.ID {
+		t.Fatalf("newer plain unread second: %+v", latest[1])
+	}
+	for _, n := range latest {
+		if n.ID == readPinned.ID || n.ID == muted.ID || n.Read {
+			t.Fatalf("read pinned / muted leaked into summary: %+v", n)
+		}
+	}
+}

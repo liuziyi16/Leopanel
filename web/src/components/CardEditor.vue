@@ -16,6 +16,7 @@ import type {
   CardSize,
   Group,
   IconifyIcon,
+  IpLabel,
 } from '../types'
 
 const props = withDefaults(
@@ -51,6 +52,9 @@ const form = reactive<CardInput>({
   otherUrls: [],
   openMode: '',
   healthCheckOff: false,
+  ipLabelIds: [],
+  labelPort: 0,
+  labelScheme: '',
 })
 const error = ref('')
 const submitting = ref(false)
@@ -114,6 +118,9 @@ watch(
         otherUrls: card.otherUrls ?? [],
         openMode: card.openMode ?? '',
         healthCheckOff: card.healthCheckOff ?? false,
+        ipLabelIds: [...(card.ipLabelIds ?? [])],
+        labelPort: card.labelPort ?? 0,
+        labelScheme: card.labelScheme ?? '',
       })
     } else {
       Object.assign(form, {
@@ -130,6 +137,9 @@ watch(
         otherUrls: [],
         openMode: '' as CardOpenMode,
         healthCheckOff: false,
+        ipLabelIds: [],
+        labelPort: 0,
+        labelScheme: '',
       })
     }
     const split = splitLanOther({
@@ -147,7 +157,9 @@ const containers = ref<ContainerInfo[]>([])
 const containersLoaded = ref(false)
 const containersAvailable = ref(true)
 
+const ipLabels = ref<IpLabel[]>([])
 onMounted(async () => {
+  api.listIpLabels().then((l) => (ipLabels.value = l)).catch(() => {})
   try {
     const res = await widgetApi.containers()
     containers.value = res.containers ?? []
@@ -188,6 +200,30 @@ function onContainerChange() {
   if (form.containerName && !form.name.trim()) form.name = form.containerName
 }
 
+/* ---------- IP 标签 ---------- */
+const boundPorts = computed(() => {
+  const c = containers.value.find((x) => x.name === form.containerName)
+  const ports = (c?.ports ?? []).filter((p) => p.hostPort > 0).map((p) => p.hostPort)
+  return [...new Set(ports)]
+})
+function toggleIpLabel(id: number) {
+  const i = form.ipLabelIds.indexOf(id)
+  if (i >= 0) form.ipLabelIds.splice(i, 1)
+  else {
+    form.ipLabelIds.push(id)
+    // 首次勾选自动带端口：已有手写地址的端口 > 绑定容器第一个映射端口
+    if (!form.labelPort) {
+      const m = form.lanUrl.match(/:(\d{2,5})(\/|$)/)
+      form.labelPort = m ? Number(m[1]) : (boundPorts.value[0] ?? 0)
+    }
+  }
+}
+const labelPreviewUrls = computed(() =>
+  ipLabels.value
+    .filter((l) => form.ipLabelIds.includes(l.id))
+    .map((l) => `${form.labelScheme || 'http'}://${l.host.includes(':') ? `[${l.host}]` : l.host}${form.labelPort ? `:${form.labelPort}` : ''}`),
+)
+
 /* ---------- 实时预览 ---------- */
 const previewCard = computed<Card>(() => ({
   id: props.card?.id ?? 0,
@@ -205,6 +241,10 @@ const previewCard = computed<Card>(() => ({
   otherUrls: cleanOtherUrls(otherUrls.value),
   openMode: form.openMode,
   healthCheckOff: form.healthCheckOff,
+  ipLabelIds: [...form.ipLabelIds],
+  labelPort: form.labelPort,
+  labelScheme: form.labelScheme,
+  labelUrls: labelPreviewUrls.value,
 }))
 
 /* ---------- 图标：在线抓取 / 图库 / 上传 ---------- */
@@ -401,6 +441,9 @@ async function submit() {
       iconStyle: form.iconStyle,
       openMode: form.openMode,
       healthCheckOff: form.healthCheckOff,
+      ipLabelIds: [...form.ipLabelIds],
+      labelPort: form.labelPort || 0,
+      labelScheme: form.labelScheme,
     },
     props.card?.id ?? null,
   )
@@ -663,6 +706,50 @@ const sizes: { value: CardSize; label: string }[] = [
         同类按排列顺序优先。内网模式用局域网地址，外网模式用其他地址（域名优先于 Tailscale），
         自动模式经 Tailscale 访问时优先 Tailscale 地址。
       </p>
+
+      <!-- IP 标签：勾选设置里维护的名称+IP，与端口组合生成地址 -->
+      <div class="field">
+        <span>IP 标签</span>
+        <div v-if="ipLabels.length" class="ip-label-chips">
+          <button
+            v-for="l in ipLabels"
+            :key="l.id"
+            type="button"
+            class="ip-label-chip"
+            :class="{ active: form.ipLabelIds.includes(l.id) }"
+            :aria-pressed="form.ipLabelIds.includes(l.id)"
+            @click="toggleIpLabel(l.id)"
+          >
+            {{ form.ipLabelIds.includes(l.id) ? '✓ ' : '' }}{{ l.name }} · {{ l.host }}
+          </button>
+        </div>
+        <p v-else class="field-hint">还没有 IP 标签，先到「设置 → IP 标签」添加（如 LAN=192.168.110.33、Tailscale=100.68.2.33），容器卡勾选即可，不必每张手写 IP。</p>
+        <div v-if="form.ipLabelIds.length" class="ip-label-port-row">
+          <select v-model="form.labelScheme" aria-label="标签地址协议">
+            <option value="">http</option>
+            <option value="https">https</option>
+          </select>
+          <input
+            v-model.number="form.labelPort"
+            type="number"
+            min="0"
+            max="65535"
+            placeholder="端口（0=不带）"
+            aria-label="标签地址端口"
+          />
+          <select
+            v-if="boundPorts.length"
+            aria-label="自动获取端口"
+            @change="form.labelPort = Number(($event.target as HTMLSelectElement).value)"
+          >
+            <option value="">自动端口…</option>
+            <option v-for="p in boundPorts" :key="p" :value="p">{{ p }}</option>
+          </select>
+        </div>
+        <p v-if="labelPreviewUrls.length" class="field-hint">
+          生成地址：{{ labelPreviewUrls.join('、') }}（按值自动分类，内/外/自动照常选；标签改 IP 后自动跟随）
+        </p>
+      </div>
 
       <div class="form-row">
         <label class="field">
@@ -985,5 +1072,18 @@ const sizes: { value: CardSize; label: string }[] = [
     padding-left: 18px;
     padding-right: 18px;
   }
+}
+.ip-label-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.ip-label-chip {
+  min-height: 36px; padding: 6px 12px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface);
+  color: var(--text-2); cursor: pointer; font-size: 13px;
+}
+.ip-label-chip.active { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.ip-label-port-row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.ip-label-port-row input { width: 140px; }
+@media (max-width: 720px) {
+  .ip-label-chip { min-height: 40px; }
+  .ip-label-port-row input { flex: 1; min-width: 110px; }
 }
 </style>

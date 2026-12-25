@@ -7,6 +7,7 @@ import type {
   DockerWizardCreateResult,
   DockerWizardItem,
   Group,
+  IpLabel,
 } from '../types'
 import { addressKindLabel, deriveTailscaleUrl, nameHue, selectAllState } from '../utils'
 import Modal from './Modal.vue'
@@ -62,8 +63,17 @@ watchEffect(() => {
 })
 /** 本批建卡是否开启健康状态点（绑定容器的卡显示容器状态点，解绑后按此开关探测） */
 const healthCheck = ref(true)
+/** 本批建卡勾选的 IP 标签（端口取各容器自动映射端口） */
+const ipLabels = ref<IpLabel[]>([])
+const selectedLabelIds = ref<number[]>([])
+function toggleWizardLabel(id: number) {
+  const i = selectedLabelIds.value.indexOf(id)
+  if (i >= 0) selectedLabelIds.value.splice(i, 1)
+  else selectedLabelIds.value.push(id)
+}
 
 async function load() {
+  api.listIpLabels().then((l) => (ipLabels.value = l)).catch(() => {})
   loading.value = true
   loadError.value = ''
   result.value = null
@@ -172,18 +182,26 @@ async function create() {
         name: row.name.trim() || row.item.name,
         icon: iconOf(row.item).icon,
         iconStyle: iconOf(row.item).style,
-        lanUrl: row.lanUrl.trim(),
+        // 勾了 IP 标签就只用标签生成地址（不写静态局域网 IP，避免
+        // 标签改 IP 后旧地址抢先命中）；端口取容器自动映射端口，
+        // 无映射时从手写地址解析。
+        lanUrl: selectedLabelIds.value.length ? '' : row.lanUrl.trim(),
         wanUrl: row.item.wanUrl ?? '',
         customUrl: row.item.customUrl ?? '',
-        // 经 Tailscale 打开面板建卡时，顺带把面板 host+端口写成其他
-        // 地址（容器与面板同机），之后自动+Tailscale 直接命中。
         otherUrls: [
           row.item.wanUrl,
           row.item.customUrl,
-          deriveTailscaleUrl(row.lanUrl.trim(), location.hostname),
+          selectedLabelIds.value.length
+            ? ''
+            : deriveTailscaleUrl(row.lanUrl.trim(), location.hostname),
         ].filter(Boolean) as string[],
         healthCheckOff: !healthCheck.value,
         note: '',
+        ipLabelIds: [...selectedLabelIds.value],
+        labelPort:
+          row.item.ports?.find((p) => p.hostPort > 0)?.hostPort ??
+          Number(row.lanUrl.match(/:(\d{2,5})(\/|$)/)?.[1] ?? 0),
+        labelScheme: '',
       })),
     })
     emit('created')
@@ -359,6 +377,23 @@ async function create() {
           </label>
           <p class="field-hint">绑定容器的卡显示容器状态点；解绑后按此开关决定是否探测地址。</p>
         </div>
+        <div v-if="ipLabels.length" class="field">
+          <span>IP 标签（本批建卡）</span>
+          <div class="wizard-label-chips">
+            <button
+              v-for="l in ipLabels"
+              :key="l.id"
+              type="button"
+              class="wizard-label-chip"
+              :class="{ active: selectedLabelIds.includes(l.id) }"
+              :aria-pressed="selectedLabelIds.includes(l.id)"
+              @click="toggleWizardLabel(l.id)"
+            >
+              {{ selectedLabelIds.includes(l.id) ? '✓ ' : '' }}{{ l.name }} · {{ l.host }}
+            </button>
+          </div>
+          <p class="field-hint">勾选后卡片地址由标签 IP + 各容器自动端口生成，不再写静态局域网 IP；标签改 IP 自动跟随。</p>
+        </div>
         <div class="field">
           <span>卡片尺寸</span>
           <div class="segmented">
@@ -530,4 +565,8 @@ async function create() {
     max-width: none;
   }
 }
+.wizard-label-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.wizard-label-chip { min-height: 36px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); cursor: pointer; font-size: 13px; }
+.wizard-label-chip.active { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+@media (max-width: 720px) { .wizard-label-chip { min-height: 40px; } }
 </style>

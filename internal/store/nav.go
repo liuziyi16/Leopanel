@@ -70,6 +70,13 @@ type Card struct {
 	// probe. Inverted (default false = probe on) so old backups and
 	// MCP payloads that omit the field keep the default behavior.
 	HealthCheckOff bool `json:"healthCheckOff"`
+	// IP-label mode: referencing label ids + shared port/scheme.
+	// LabelUrls is computed at read time from the labels' current
+	// hosts (never stored), so label edits follow automatically.
+	IpLabelIds  []int64  `json:"ipLabelIds"`
+	LabelPort   int      `json:"labelPort"`
+	LabelScheme string   `json:"labelScheme"`
+	LabelUrls   []string `json:"labelUrls"`
 }
 
 const groupCols = `id, name, sort, collapsed, icon, icon_style, hide_title, display_mode`
@@ -86,15 +93,18 @@ func scanGroup(scan func(...any) error) (Group, error) {
 }
 
 const cardCols = `id, group_id, name, icon, lan_url, wan_url, note, sort,
-	container_name, size, icon_style, custom_url, open_mode, health_check_off, other_urls`
+	container_name, size, icon_style, custom_url, open_mode, health_check_off, other_urls,
+	ip_label_ids, label_port, label_scheme`
 
 func scanCard(scan func(...any) error) (Card, error) {
 	var c Card
 	var healthOff int
-	var otherRaw string
+	var otherRaw, labelRaw string
 	err := scan(&c.ID, &c.GroupID, &c.Name, &c.Icon, &c.LanURL, &c.WanURL,
 		&c.Note, &c.Sort, &c.ContainerName, &c.Size, &c.IconStyle, &c.CustomURL,
-		&c.OpenMode, &healthOff, &otherRaw)
+		&c.OpenMode, &healthOff, &otherRaw, &labelRaw, &c.LabelPort, &c.LabelScheme)
+	c.IpLabelIds = ParseIpLabelIds(labelRaw)
+	c.LabelUrls = []string{}
 	c.HealthCheckOff = healthOff != 0
 	c.OtherURLs = ParseOtherURLs(otherRaw, c.WanURL, c.CustomURL)
 	c.WanURL, c.CustomURL = LegacyPair(c.OtherURLs)
@@ -267,7 +277,13 @@ func (s *Store) ListCards() ([]Card, error) {
 		}
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.fillLabelURLs(out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (s *Store) getCard(id int64) (Card, error) {
@@ -276,7 +292,14 @@ func (s *Store) getCard(id int64) (Card, error) {
 	if err == sql.ErrNoRows {
 		return c, ErrNotFound
 	}
-	return c, err
+	if err != nil {
+		return c, err
+	}
+	cards := []Card{c}
+	if err := s.fillLabelURLs(cards); err != nil {
+		return c, err
+	}
+	return cards[0], nil
 }
 
 // GetCard returns one card by id (MCP update/move need the current row).
@@ -347,12 +370,14 @@ func (s *Store) CreateCard(c Card) (Card, error) {
 		c.Size = "1x2"
 	}
 	res, err := s.db.Exec(`INSERT INTO cards(group_id, name, icon, lan_url, wan_url, note, sort,
-		container_name, size, icon_style, custom_url, open_mode, health_check_off, other_urls)
+		container_name, size, icon_style, custom_url, open_mode, health_check_off, other_urls,
+		ip_label_ids, label_port, label_scheme)
 		VALUES(?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort), -1) + 1 FROM cards WHERE group_id=?),
-		?, ?, ?, ?, ?, ?, ?)`,
+		?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.GroupID, c.Name, c.Icon, c.LanURL, c.WanURL, c.Note, c.GroupID,
 		c.ContainerName, c.Size, c.IconStyle, c.CustomURL, c.OpenMode,
-		boolInt(c.HealthCheckOff), MarshalOtherURLs(c.OtherURLs))
+		boolInt(c.HealthCheckOff), MarshalOtherURLs(c.OtherURLs),
+		MarshalIpLabelIds(c.IpLabelIds), c.LabelPort, c.LabelScheme)
 	if err != nil {
 		return Card{}, wrapContainerConflict(err)
 	}
@@ -369,10 +394,12 @@ func (s *Store) UpdateCard(c Card) (Card, error) {
 		c.Size = "1x2"
 	}
 	res, err := s.db.Exec(`UPDATE cards SET group_id=?, name=?, icon=?, lan_url=?, wan_url=?, note=?,
-		container_name=?, size=?, icon_style=?, custom_url=?, open_mode=?, health_check_off=?, other_urls=?
+		container_name=?, size=?, icon_style=?, custom_url=?, open_mode=?, health_check_off=?, other_urls=?,
+		ip_label_ids=?, label_port=?, label_scheme=?
 		WHERE id=?`, c.GroupID, c.Name, c.Icon, c.LanURL, c.WanURL, c.Note,
 		c.ContainerName, c.Size, c.IconStyle, c.CustomURL, c.OpenMode,
-		boolInt(c.HealthCheckOff), MarshalOtherURLs(c.OtherURLs), c.ID)
+		boolInt(c.HealthCheckOff), MarshalOtherURLs(c.OtherURLs),
+		MarshalIpLabelIds(c.IpLabelIds), c.LabelPort, c.LabelScheme, c.ID)
 	if err != nil {
 		return Card{}, wrapContainerConflict(err)
 	}
@@ -431,11 +458,13 @@ func (s *Store) DuplicateCard(id int64) (Card, error) {
 		return Card{}, err
 	}
 	res, err := tx.Exec(`INSERT INTO cards(group_id, name, icon, lan_url, wan_url, note, sort,
-		container_name, size, icon_style, custom_url, open_mode, health_check_off, other_urls)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		container_name, size, icon_style, custom_url, open_mode, health_check_off, other_urls,
+		ip_label_ids, label_port, label_scheme)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		orig.GroupID, orig.Name+" 副本", orig.Icon, orig.LanURL, orig.WanURL,
 		orig.Note, orig.Sort+1, "", orig.Size, orig.IconStyle,
-		orig.CustomURL, orig.OpenMode, boolInt(orig.HealthCheckOff), MarshalOtherURLs(orig.OtherURLs))
+		orig.CustomURL, orig.OpenMode, boolInt(orig.HealthCheckOff), MarshalOtherURLs(orig.OtherURLs),
+		MarshalIpLabelIds(orig.IpLabelIds), orig.LabelPort, orig.LabelScheme)
 	if err != nil {
 		return Card{}, err
 	}
@@ -525,11 +554,13 @@ func (s *Store) CreateGroupsAndCards(items []GroupCards) (groupsCreated, cardsCr
 			}
 			c.NormalizeAddresses()
 			if _, err := tx.Exec(`INSERT INTO cards(group_id, name, icon, lan_url, wan_url, note, sort,
-				container_name, size, icon_style, custom_url, open_mode, health_check_off, other_urls)
-				VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				container_name, size, icon_style, custom_url, open_mode, health_check_off, other_urls,
+				ip_label_ids, label_port, label_scheme)
+				VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				groupID, c.Name, c.Icon, c.LanURL, c.WanURL, c.Note, nextCardSort,
 				c.ContainerName, size, c.IconStyle, c.CustomURL, c.OpenMode,
-				boolInt(c.HealthCheckOff), MarshalOtherURLs(c.OtherURLs)); err != nil {
+				boolInt(c.HealthCheckOff), MarshalOtherURLs(c.OtherURLs),
+				MarshalIpLabelIds(c.IpLabelIds), c.LabelPort, c.LabelScheme); err != nil {
 				return 0, 0, err
 			}
 			nextCardSort++

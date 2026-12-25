@@ -56,7 +56,7 @@ const initial = computed(() => (props.card.name.trim()[0] ?? '?').toUpperCase())
  */
 const iconFailed = ref(false)
 watch(
-  () => [props.card.icon, props.card.iconStyle, props.card.lanUrl, props.card.wanUrl, props.card.customUrl, ...(props.card.otherUrls ?? [])],
+  () => [props.card.icon, props.card.iconStyle, props.card.lanUrl, props.card.wanUrl, props.card.customUrl, ...(props.card.otherUrls ?? []), ...(props.card.labelUrls ?? [])],
   () => (iconFailed.value = false),
 )
 const iconIsUrl = computed(() => {
@@ -69,7 +69,7 @@ const storedIconUrl = computed(() =>
 const autoIconUrl = computed(() => {
   if (props.card.iconStyle === 'text' || props.card.iconStyle === 'image') return ''
   if (props.card.icon.trim()) return ''
-  const target = normalizeUrl(props.card.lanUrl || props.card.otherUrls?.[0] || props.card.wanUrl || props.card.customUrl)
+  const target = normalizeUrl(props.card.lanUrl || props.card.labelUrls?.[0] || props.card.otherUrls?.[0] || props.card.wanUrl || props.card.customUrl)
   return target ? `/api/site-icon?url=${encodeURIComponent(target)}` : ''
 })
 const iconUrl = computed(() => storedIconUrl.value || autoIconUrl.value)
@@ -116,7 +116,7 @@ const showHealthDot = computed(
     !bound.value &&
     !props.card.healthCheckOff &&
     !!props.health &&
-    !!(props.card.lanUrl.trim() || props.card.otherUrls?.length || props.card.wanUrl.trim() || props.card.customUrl?.trim()),
+    !!(props.card.lanUrl.trim() || props.card.otherUrls?.length || props.card.labelUrls?.length || props.card.wanUrl.trim() || props.card.customUrl?.trim()),
 )
 const healthDotClass = computed(() => {
   switch (props.health?.status) {

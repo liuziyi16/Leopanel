@@ -362,7 +362,7 @@ func (s *Server) handleBookmarksImport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, c := range cards {
-			for _, raw := range append([]string{c.LanURL}, c.OtherURLs...) {
+			for _, raw := range c.AllURLs() {
 				if strings.TrimSpace(raw) != "" {
 					seenURL[normalizeBookmarkURL(raw)] = true
 				}

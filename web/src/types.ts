@@ -66,6 +66,19 @@ export interface Card {
   openMode: CardOpenMode
   /** 关闭健康状态点探测（默认 false = 开启；绑定容器的卡不探测） */
   healthCheckOff: boolean
+  /** 勾选的 IP 标签 id（设置里维护名称+IP） */
+  ipLabelIds: number[]
+  labelPort: number
+  labelScheme: string
+  /** 标签生成的地址（服务端按标签当前 IP 计算，改标签自动跟随） */
+  labelUrls: string[]
+}
+
+export interface IpLabel {
+  id: number
+  name: string
+  host: string
+  sort: number
 }
 
 /** 卡片点击统计（GET /api/cards/usage，已按常用度排序） */
@@ -89,6 +102,9 @@ export interface CardInput {
   otherUrls: string[]
   openMode: CardOpenMode
   healthCheckOff: boolean
+  ipLabelIds: number[]
+  labelPort: number
+  labelScheme: string
 }
 
 /** 卡片健康探测结果（GET /api/cards/health 的 items 元素） */
@@ -398,6 +414,9 @@ export interface DockerWizardCreateItem {
   otherUrls: string[]
   healthCheckOff: boolean
   note: string
+  ipLabelIds: number[]
+  labelPort: number
+  labelScheme: string
 }
 
 export interface DockerWizardCreateInput {

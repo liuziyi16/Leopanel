@@ -318,3 +318,93 @@ func TestNotificationsMutePinManualArchive(t *testing.T) {
 		t.Fatalf("delete month: %d %v", code, out)
 	}
 }
+
+func TestNotificationsMarkUnreadAuthAndArchiveRestore(t *testing.T) {
+	ts, cookie := testServer(t)
+	readTok, _ := createToken(t, ts, cookie, "read")
+	writeTok, _ := createToken(t, ts, cookie, "write")
+	notifyTok, _ := createToken(t, ts, cookie, "notify")
+
+	send := func(title, level string) int64 {
+		code, out := doReq(t, "POST", ts.URL+"/api/notifications",
+			fmt.Sprintf(`{"source":"Svc","title":%q,"level":%q}`, title, level),
+			bearer(writeTok))
+		if code != 200 {
+			t.Fatalf("send %s: %d %v", title, code, out)
+		}
+		return int64(out["notification"].(map[string]any)["id"].(float64))
+	}
+	pinnedID := send("置顶旧消息", "danger") // auto-pinned
+	plainID := send("普通新消息", "info")
+
+	// Auth mirrors mark read: unauth 401, read/notify token 403.
+	if code, _ := doReq(t, "POST", fmt.Sprintf("%s/api/notifications/%d/unread", ts.URL, pinnedID), "", nil); code != 401 {
+		t.Fatalf("unauth unread want 401, got %d", code)
+	}
+	if code, _ := doReq(t, "POST", fmt.Sprintf("%s/api/notifications/%d/unread", ts.URL, pinnedID), "", bearer(readTok)); code != 403 {
+		t.Fatalf("read token unread want 403, got %d", code)
+	}
+	if code, _ := doReq(t, "POST", ts.URL+"/api/notifications/unread",
+		fmt.Sprintf(`{"ids":[%d]}`, pinnedID), bearer(notifyTok)); code != 403 {
+		t.Fatalf("notify token batch unread want 403, got %d", code)
+	}
+	if code, _ := doReq(t, "POST", ts.URL+"/api/notifications/unread", `{"ids":[]}`, bearer(writeTok)); code != 400 {
+		t.Fatalf("empty ids want 400, got %d", code)
+	}
+
+	// Read + archive the pinned one: summary shows only plain unread.
+	doReq(t, "POST", fmt.Sprintf("%s/api/notifications/%d/read", ts.URL, pinnedID), "", bearer(writeTok))
+	if code, out := doReq(t, "POST", ts.URL+"/api/notifications/archive", `{}`, bearer(writeTok)); code != 200 || out["count"].(float64) != 1 {
+		t.Fatalf("archive: %d %v", code, out)
+	}
+	_, summary := doReq(t, "GET", ts.URL+"/api/notifications/summary", "", bearer(readTok))
+	latest := summary["latest"].([]any)
+	if summary["unreadTotal"].(float64) != 1 || len(latest) != 1 ||
+		int64(latest[0].(map[string]any)["id"].(float64)) != plainID {
+		t.Fatalf("summary before restore: %v", summary)
+	}
+
+	// Restore archived pinned single: back in inbox unread and leads
+	// the summary ahead of the newer plain unread.
+	code, out := doReq(t, "POST", fmt.Sprintf("%s/api/notifications/%d/unread", ts.URL, pinnedID), "", bearer(writeTok))
+	if code != 200 || out["count"].(float64) != 1 {
+		t.Fatalf("restore archived: %d %v", code, out)
+	}
+	_, summary = doReq(t, "GET", ts.URL+"/api/notifications/summary", "", bearer(readTok))
+	latest = summary["latest"].([]any)
+	if summary["unreadTotal"].(float64) != 2 || len(latest) != 2 ||
+		int64(latest[0].(map[string]any)["id"].(float64)) != pinnedID ||
+		latest[0].(map[string]any)["pinned"] != true ||
+		int64(latest[1].(map[string]any)["id"].(float64)) != plainID {
+		t.Fatalf("summary after restore (pinned first): %v", summary)
+	}
+	_, list := doReq(t, "GET", ts.URL+"/api/notifications?archived=1", "", bearer(writeTok))
+	if list["total"].(float64) != 0 {
+		t.Fatalf("archive must be empty after restore: %v", list)
+	}
+	// Already unread: count 0, no recount.
+	if code, out := doReq(t, "POST", fmt.Sprintf("%s/api/notifications/%d/unread", ts.URL, pinnedID), "", bearer(writeTok)); code != 200 || out["count"].(float64) != 0 {
+		t.Fatalf("already unread: %d %v", code, out)
+	}
+
+	// Batch restore via REST, then MCP parity (write ok, read denied).
+	doReq(t, "POST", ts.URL+"/api/notifications/read", `{"all":true}`, bearer(writeTok))
+	if code, out := doReq(t, "POST", ts.URL+"/api/notifications/unread",
+		fmt.Sprintf(`{"ids":[%d,%d]}`, pinnedID, plainID), bearer(writeTok)); code != 200 || out["count"].(float64) != 2 {
+		t.Fatalf("batch unread: %d %v", code, out)
+	}
+	doReq(t, "POST", ts.URL+"/api/notifications/read", `{"all":true}`, bearer(writeTok))
+	if _, isErr := mcpCall(t, ts, readTok, "mark_notifications_unread",
+		fmt.Sprintf(`{"ids":[%d]}`, pinnedID)); !isErr {
+		t.Fatal("read token MCP mark_notifications_unread must be denied")
+	}
+	sc, isErr := mcpCall(t, ts, writeTok, "mark_notifications_unread",
+		fmt.Sprintf(`{"ids":[%d]}`, pinnedID))
+	if isErr || sc["count"].(float64) != 1 {
+		t.Fatalf("MCP mark_notifications_unread: %v isErr=%v", sc, isErr)
+	}
+	_, summary = doReq(t, "GET", ts.URL+"/api/notifications/summary", "", bearer(readTok))
+	if summary["unreadTotal"].(float64) != 1 {
+		t.Fatalf("summary after MCP restore: %v", summary)
+	}
+}

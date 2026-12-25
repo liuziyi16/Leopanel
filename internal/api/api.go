@@ -159,6 +159,11 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/cards/usage", s.requireAuth(s.handleResetCardUsage))
 	mux.Handle("DELETE /api/cards/{id}/usage", s.requireAuth(s.handleRemoveCardUsage))
 	mux.Handle("GET /api/cards/health", s.requireAuth(s.handleCardsHealth))
+	mux.Handle("GET /api/ip-labels", s.requireAuth(s.handleListIpLabels))
+	mux.Handle("POST /api/ip-labels", s.requireAuth(s.handleCreateIpLabel))
+	mux.Handle("POST /api/ip-labels/reorder", s.requireAuth(s.handleReorderIpLabels))
+	mux.Handle("PUT /api/ip-labels/{id}", s.requireAuth(s.handleUpdateIpLabel))
+	mux.Handle("DELETE /api/ip-labels/{id}", s.requireAuth(s.handleDeleteIpLabel))
 	mux.Handle("POST /api/cards/deadlinks/check", s.requireAuth(s.handleDeadLinksCheck))
 	mux.Handle("POST /api/site-meta", s.requireAuth(s.handleSiteMeta))
 

@@ -71,7 +71,9 @@ type backupFile struct {
 	// authoritative on replace-import, while a missing field (old
 	// backups, nil slice) leaves existing entries untouched.
 	ImportantDates []store.ImportantDate `json:"importantDates"`
-	Settings       backupSettings        `json:"settings"`
+	// IpLabels: nil in old backups (leave existing, drop card refs).
+	IpLabels []store.IpLabel `json:"ipLabels"`
+	Settings backupSettings  `json:"settings"`
 }
 
 func strPtr(v string) *string { return &v }
@@ -87,6 +89,10 @@ func (s *Server) buildBackup() (backupFile, error) {
 	if err != nil {
 		return backupFile{}, err
 	}
+	labels, err := s.st.ListIpLabels()
+	if err != nil {
+		return backupFile{}, err
+	}
 	view := s.settingsViewOf()
 	return backupFile{
 		App:            backupAppSignature,
@@ -96,6 +102,7 @@ func (s *Server) buildBackup() (backupFile, error) {
 		Cards:          cards,
 		Widgets:        instances,
 		ImportantDates: dates,
+		IpLabels:       labels,
 		Settings: backupSettings{
 			WeatherCity:       strPtr(view.WeatherCity),
 			WeatherProvider:   strPtr(view.WeatherProvider),
@@ -202,6 +209,7 @@ func (s *Server) handleBackupImport(w http.ResponseWriter, r *http.Request) {
 		"cards":             result.Cards,
 		"widgets":           result.Widgets,
 		"importantDates":    result.ImportantDates,
+		"ipLabels":          result.IpLabels,
 		"skippedWidgets":    skippedWidgets,
 		"skippedDuplicates": result.SkippedDuplicates,
 	})
@@ -251,6 +259,23 @@ func (s *Server) validateBackup(file backupFile) (store.BackupData, int, error) 
 		out.Groups = append(out.Groups, g)
 	}
 
+	if file.IpLabels != nil {
+		out.IpLabels = []store.IpLabel{}
+		seenLabel := map[int64]bool{}
+		for _, l := range file.IpLabels {
+			l.Name = strings.TrimSpace(l.Name)
+			l.Host = strings.TrimSpace(l.Host)
+			if l.ID <= 0 || seenLabel[l.ID] || l.Name == "" || len([]rune(l.Name)) > 32 {
+				return out, 0, fmt.Errorf("IP 标签无效：%q", l.Name)
+			}
+			if err := store.ValidateIpLabelHost(l.Host); err != nil {
+				return out, 0, fmt.Errorf("IP 标签「%s」无效：%w", l.Name, err)
+			}
+			seenLabel[l.ID] = true
+			out.IpLabels = append(out.IpLabels, l)
+		}
+	}
+
 	for _, c := range file.Cards {
 		if !groupIDs[c.GroupID] {
 			return out, 0, fmt.Errorf("卡片「%s」引用了不存在的分组 %d", c.Name, c.GroupID)
@@ -261,6 +286,7 @@ func (s *Server) validateBackup(file backupFile) (store.BackupData, int, error) 
 			ContainerName: c.ContainerName, Size: c.Size,
 			IconStyle: c.IconStyle, CustomURL: c.CustomURL, OpenMode: c.OpenMode,
 			HealthCheckOff: c.HealthCheckOff, OtherURLs: c.OtherURLs,
+			IpLabelIds: c.IpLabelIds, LabelPort: c.LabelPort, LabelScheme: c.LabelScheme,
 		})
 		if err != nil {
 			return out, 0, fmt.Errorf("卡片「%s」无效：%w", c.Name, err)

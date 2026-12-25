@@ -110,6 +110,28 @@ func (s *Server) mcpNotificationTools() []mcpTool {
 			},
 		},
 		{
+			Name:        "mark_notifications_unread",
+			Description: "恢复通知未读（ids 列表，继续提醒）：已读清 read_at，归档消息一并移回收件箱未读；已是未读的不重复计",
+			Write:       true,
+			Schema: objSchema(map[string]any{
+				"ids": map[string]any{"type": "array", "description": "通知 id 列表", "items": map[string]any{"type": "integer"}},
+			}, "ids"),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				var req notificationIDsRequest
+				if err := json.Unmarshal(args, &req); err != nil {
+					return nil, errors.New("参数无效: " + err.Error())
+				}
+				if !validIDs(req.IDs) || len(req.IDs) == 0 {
+					return nil, errors.New("ids 无效（1–1000 个）")
+				}
+				n, err := s.st.MarkNotificationsUnread(req.IDs)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"ok": true, "count": n}, nil
+			},
+		},
+		{
 			Name:        "delete_notifications",
 			Description: "批量删除通知（ids 列表）",
 			Write:       true, Destructive: true,
