@@ -389,15 +389,16 @@ function onSearchKeydown(e: KeyboardEvent) {
   max-width: var(--page-max, 1600px);
   margin: 0 auto;
   padding: 8px var(--page-pad-x, 24px);
-  display: flex;
+  /* Grid 三列：品牌（内容宽）| 搜索（剩余空间）| 右侧按钮（内容宽）。
+     搜索在中间列居中，左右间距天然相等——此前品牌/右侧等宽弹性
+     夹住搜索居中，但品牌内容比按钮组窄，搜索左边空白远大于右边。
+     列间不设 gap，等距间距由搜索居中产生（最小 12px，见 .search-box）。 */
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 12px;
   overflow: visible;
 }
 .brand {
-  /* 三大块平均分布：品牌块与右侧按钮块等宽弹性（flex:1 basis 0），
-     搜索被夹在正中；按钮不再紧贴搜索栏，靠右成簇 */
-  flex: 1 1 0;
   min-width: 0;
   justify-content: flex-start;
   display: inline-flex;
@@ -487,14 +488,18 @@ function onSearchKeydown(e: KeyboardEvent) {
   outline-offset: 1px;
 }
 
-/* ---------- 搜索（桌面 ≤340px，移动端整行） ---------- */
+/* ---------- 搜索（桌面 680px，移动端整行） ----------
+   680 = 原 340 的二倍；中间列不够宽时按列宽减左右各 12px
+   最小间距收缩。justify-self:center 使左右间距始终相等，
+   按钮展开全称、搜索缩短后同理（见下方动态展开）。 */
 .search-box {
-  flex: 0 1 340px;
-  min-width: 190px;
+  justify-self: center;
+  width: min(680px, calc(100% - 24px));
+  min-width: 0;
   /* 按钮区展开全称时搜索栏同步收缩让位（见下方动态展开）；
      150ms 延迟只作用于收起方向（展开规则里清零），指针短暂
      滑出边缘再回来不闪（B-lite 收起迟滞） */
-  transition: flex-basis 0.28s ease 0.15s, min-width 0.28s ease 0.15s;
+  transition: width 0.28s ease 0.15s;
   position: relative;
   display: flex;
   align-items: center;
@@ -635,13 +640,12 @@ function onSearchKeydown(e: KeyboardEvent) {
 }
 
 /* ---------- 右侧统一悬停区：内/外/快/编 + 页签 ----------
-   桌面 flex:1 与品牌块等宽弹性（三大块均布、搜索居中不变）；
-   home-actions 与页签之间的 12px 间隙成为容器内部，鼠标停在
-   「编/首」之间也算悬停——此前两区不相连，展开时按钮左移、
-   鼠标落入间隙触发收起、按钮移回再展开，来回闪动。
+   桌面占 Grid 右列（内容宽，按钮靠右成簇）；home-actions 与
+   页签之间的 12px 间隙成为容器内部，鼠标停在「编/首」之间
+   也算悬停——此前两区不相连，展开时按钮左移、鼠标落入间隙
+   触发收起、按钮移回再展开，来回闪动。
    手机端 display:contents（见 ≤720px），两行 Grid 区域不变。 */
 .topbar-right {
-  flex: 1 1 0;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -653,9 +657,8 @@ function onSearchKeydown(e: KeyboardEvent) {
 
 /* ---------- 内/外（自）+ 快/编 ---------- */
 .home-actions {
-  /* 与品牌块等宽弹性、内容靠右：内/外/自/快/编 与页签同在右侧成簇，
-     展开全称时向左借自身弹性空间，不挤搜索与品牌 */
-  flex: 1 1 0;
+  /* 内容宽：内/外/自/快/编 与页签同在右侧成簇；展开全称时
+     右列变宽、中间列变窄，搜索同步缩短让位（见动态展开） */
   min-width: 0;
   display: flex;
   align-items: center;
@@ -739,10 +742,11 @@ function onSearchKeydown(e: KeyboardEvent) {
     .expand-label.lbl-4 {
     width: 4em;
   }
+  /* 搜索按原规则缩短：原 340→200 缩 140px，现 680→540 同量收缩；
+     中间列更窄时由 calc(100%-24px) 继续压，居中保证左右等距 */
   .topbar-inner:has(.topbar-right:hover, .topbar-right:focus-within)
     .search-box {
-    flex-basis: 200px;
-    min-width: 150px;
+    width: min(540px, calc(100% - 24px));
   }
   .topbar-inner:has(.topbar-right:hover, .topbar-right:focus-within)
     :is(.home-actions, .main-nav)
@@ -755,8 +759,8 @@ function onSearchKeydown(e: KeyboardEvent) {
     transition-delay: 0s;
   }
 }
-/* 中宽桌面：品牌名已先隐藏（≤1080px），展开时再压搜索下限与按钮内边距，
-   保证 721px 起展开也不溢出、不挤掉控件 */
+/* 中宽桌面：品牌名已先隐藏（≤1080px），展开时再压按钮内边距与
+   引擎框宽，搜索由中间列宽自动压，保证 721px 起展开不溢出 */
 @media (hover: hover) and (min-width: 721px) and (max-width: 920px) {
   :is(.topbar-single-btn, .main-nav button) {
     transition:
@@ -764,11 +768,6 @@ function onSearchKeydown(e: KeyboardEvent) {
       color 0.15s ease,
       padding-left 0.28s ease 0.15s,
       padding-right 0.28s ease 0.15s;
-  }
-  .topbar-inner:has(.topbar-right:hover, .topbar-right:focus-within)
-    .search-box {
-    flex-basis: 150px;
-    min-width: 110px;
   }
   .topbar-inner:has(.topbar-right:hover, .topbar-right:focus-within)
     :is(.topbar-single-btn, .main-nav button) {
@@ -842,6 +841,9 @@ function onSearchKeydown(e: KeyboardEvent) {
   }
   .search-box {
     grid-area: search;
+    /* 覆盖桌面 680px 居中规则：第二行整格拉伸，布局零变化 */
+    justify-self: stretch;
+    width: auto;
     max-width: none;
     min-width: 0;
   }
