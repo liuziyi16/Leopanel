@@ -339,7 +339,7 @@ export interface Alerts {
   importantDates?: ImportantDate[]
 }
 
-export type TokenScope = 'read' | 'write'
+export type TokenScope = 'read' | 'write' | 'notify'
 
 export interface ApiToken {
   id: number

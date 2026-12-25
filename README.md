@@ -29,7 +29,8 @@
 - **magpie 用量**：控制台「用量查询」tab 对接 yetone/magpie 官方用量 API（今日/7 日/30 日/全部汇总 + 配额卡），每窗总计 token 用中文计量（万/百万/千万/亿）显示并附输入/输出明细；Gateway Key 加密存库、后端 5 分钟缓存；首页小组件同样显示各窗总计
 - **容器启停**：默认关闭，首页小组件编辑模式里开启（明示风险）；需挂 docker.sock
 - **PWA + 手机端**：manifest + service worker 离线壳（需 HTTPS/localhost 安全上下文，局域网 HTTP 下不注册；走 Tailscale serve HTTPS 后生效）；响应式布局、触屏编辑上下移按钮
-- **API Token + 内置 MCP 服务端**：给智能体/脚本长期凭据（只读/读写、可过期、可吊销），92 个 MCP 工具管理卡片/分组/待办/小组件/服务集成/设置与代理路由/用量（见下）
+- **通知中心**（控制台 tab）：到期日/GitHub 新版/证书到期自动生成通知（同一事件只一条），局域网服务可经接口推送文字或文字+图片消息；按分类/来源筛选、搜索、单条与批量已读/删除/置顶（danger 自动置顶），可按分类/来源免打扰（静音不计未读角标与首页入口），控制台可手动发测试通知；图片落盘缓存（内容去重、200MB LRU），原站失效图还在；首页显示未读数与最新摘要；已读超 30 天或超收件箱 1000 条自动按月归档（归档上限 5000 条，可按月查看/搜索/删除），未读不自动归档或删除
+- **API Token + 内置 MCP 服务端**：给智能体/脚本长期凭据（只读/读写/仅通知、可过期、可吊销），100 个 MCP 工具管理卡片/分组/待办/小组件/服务集成/设置与代理路由/用量/通知（见下）
 - **安全**：单账号登录（bcrypt + HttpOnly Cookie）、第三方凭据 AES-256-GCM 加密存库不回显、主密钥环境变量注入
 
 
@@ -93,9 +94,18 @@ docker compose up -d --build
 
 让智能体（Hermes、Claude Code 等）或脚本管理面板，不用浏览器登录态。
 
-**创建 Token**：面板「设置 → API Token 与 MCP」里创建（名称、只读/读写、可选过期时间）。明文只显示一次，库里只存 SHA-256 哈希；列表只显示前缀、创建/过期与最后使用时间，可随时吊销。
+**创建 Token**：面板「设置 → API Token 与 MCP」里创建（名称、只读/读写/仅通知、可选过期时间）。明文只显示一次，库里只存 SHA-256 哈希；列表只显示前缀、创建/过期与最后使用时间，可随时吊销。「仅通知」是最小权限：只能向通知中心发消息，不能读任何数据、不能用 MCP，适合给局域网其他服务。
 
 **REST API**：现有 `/api/*` 全部支持 `Authorization: Bearer leo_...`（与 session 并行）。只读 Token 的写操作返回 403。例外：改密码与 Token 管理只认浏览器 session，Token 不能给自己扩权。
+
+**通知推送接口**：局域网服务用「仅通知」或读写 Token 向通知中心发消息（文字或文字+图片，图片由服务端代理拉取、同源展示；同 source 每小时上限 60 条，`dedupeKey` 相同的重复发送只保留一条）：
+
+```bash
+curl -X POST http://<主机IP>:3003/api/notifications \
+  -H "Authorization: Bearer <redacted>" \
+  -H "Content-Type: application/json" \
+  -d '{"source":"MoviePilot","title":"订阅完成","body":"某剧已入库","imageUrl":"http://192.168.1.10:3003/poster.jpg","level":"info","dedupeKey":"sub-123"}'
+```
 
 **MCP 服务端**：内置于同一进程，端点 `POST /mcp`（Streamable HTTP，JSON-RPC 2.0，协议 2025-03-26，无状态），同样用 Bearer Token 认证；只读 Token 调用写工具会被拒绝。MCP 客户端配置示例：
 
@@ -141,6 +151,8 @@ curl -X POST http://<主机IP>:3003/mcp \
 | `get_github_repo_detail` | 读 | GitHub 仓库详情（简介/Star/Topics/最新正式版，含是否已监控） |
 | `list_ports` / `block_port_container` / `unblock_port_container` / `add_manual_port` / `update_manual_port` / `delete_manual_port` | 读 / 写×5 | 端口清单、屏蔽名单与手动登记 |
 | `get_alerts` | 读 | 临期证书 + GitHub 新版 + 重要日期提醒汇总 |
+| `list_notifications` / `get_notification_summary` / `get_notification_mutes` | 读 | 通知中心列表（分类/来源/未读/归档月份/搜索筛选）/ 未读汇总（静音不计）/ 免打扰规则 |
+| `send_notification` / `mark_notifications_read` / `delete_notifications` / `set_notification_mute` / `pin_notifications` | 写 | 发送通知（文字/图片 URL/dedupeKey 防重复）/ 批量已读 / 批量删除 / 按分类或来源免打扰 / 批量置顶 |
 | `list_todos` | 读 | 待办列表（myday/important/planned/done/trash/list:{id}）+ 清单计数 |
 | `create_todo` / `update_todo` / `complete_todo` / `delete_todo` / `restore_todo` / `purge_todo` / `reorder_todos` | 写 | 待办增改、完成/取消、回收站生命周期、排序 |
 | `create_todo_list` / `update_todo_list` / `delete_todo_list` | 写 | 待办清单增删改 |

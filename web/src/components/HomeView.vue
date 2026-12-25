@@ -34,7 +34,7 @@ import type {
 } from '../types'
 import { copyText, isImeComposing, normalizeUrl, sessionGet, sessionSet } from '../utils'
 import { widgetApi, type ContainerInfo } from '../widget-api'
-import AlertsBar from './AlertsBar.vue'
+import NotificationEntry from './NotificationEntry.vue'
 import BookmarkImportModal from './BookmarkImportModal.vue'
 import CompactCardChip from './CompactCardChip.vue'
 import DockerWizardModal from './DockerWizardModal.vue'
@@ -66,7 +66,7 @@ onActivated(() => {
 })
 
 const emit = defineEmits<{
-  navigateConsole: [tab: 'certs' | 'github' | 'deadlinks']
+  navigateConsole: [tab: 'notifications' | 'certs' | 'github' | 'deadlinks']
   openTodos: []
   navigateSettings: []
 }>()
@@ -530,6 +530,7 @@ const launcherActions = computed<LauncherAction[]>(() => [
     label: '重要日期提醒',
     keywords: 'birthday anniversary 生日 纪念日 忌日 农历 倒数日 提醒',
   },
+  { key: 'console-notifications', label: '控制台 · 通知中心', keywords: 'notification 通知 提醒 未读' },
   { key: 'console-certs', label: '控制台 · 证书监控', keywords: 'cert ssl 证书' },
   { key: 'console-github', label: '控制台 · GitHub 发布', keywords: 'github release' },
   { key: 'settings', label: '打开设置', keywords: 'settings 设置 外观 主题' },
@@ -556,6 +557,9 @@ function onLauncherAction(key: string) {
       break
     case 'important-dates':
       importantDatesOpen.value = true
+      break
+    case 'console-notifications':
+      emit('navigateConsole', 'notifications')
       break
     case 'console-certs':
       emit('navigateConsole', 'certs')
@@ -1023,7 +1027,7 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
       <WeatherCapsule />
     </div>
 
-    <AlertsBar @navigate="emit('navigateConsole', $event)" />
+    <NotificationEntry @navigate="emit('navigateConsole', $event)" />
 
     <FrequentBar
       v-if="frequentItems.length && !searching"

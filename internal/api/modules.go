@@ -511,11 +511,13 @@ type certAlert struct {
 	Domain   string `json:"domain"`
 	Label    string `json:"label"`
 	DaysLeft int    `json:"daysLeft"`
+	NotAfter string `json:"notAfter"`
 }
 
 type githubAlert struct {
 	FullName  string `json:"fullName"`
 	LatestTag string `json:"latestTag"`
+	LatestURL string `json:"latestUrl"`
 }
 
 type alertsView struct {
@@ -538,6 +540,7 @@ func (s *Server) alertsOf() (alertsView, error) {
 		if c.DaysLeft != nil && *c.DaysLeft <= 15 {
 			certExpiring = append(certExpiring, certAlert{
 				Domain: c.Domain, Label: c.Label, DaysLeft: *c.DaysLeft,
+				NotAfter: c.NotAfter,
 			})
 		}
 	}
@@ -554,6 +557,7 @@ func (s *Server) alertsOf() (alertsView, error) {
 		if repo.Enabled && repo.IsNew {
 			githubNew = append(githubNew, githubAlert{
 				FullName: repo.FullName, LatestTag: repo.LatestTag,
+				LatestURL: repo.LatestURL,
 			})
 		}
 	}

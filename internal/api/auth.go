@@ -90,7 +90,14 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.Handler {
 				writeError(w, http.StatusUnauthorized, "invalid_token")
 				return
 			}
-			if r.Method != http.MethodGet && r.Method != http.MethodHead && tok.Scope != "write" {
+			// notify scope is least-privilege for LAN services: it may
+			// only push notifications, nothing else (not even reads).
+			if tok.Scope == "notify" {
+				if r.Method != http.MethodPost || r.URL.Path != "/api/notifications" {
+					writeError(w, http.StatusForbidden, "通知 Token 只能发送通知")
+					return
+				}
+			} else if r.Method != http.MethodGet && r.Method != http.MethodHead && tok.Scope != "write" {
 				writeError(w, http.StatusForbidden, "只读 Token 不能执行写操作")
 				return
 			}

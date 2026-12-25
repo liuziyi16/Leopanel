@@ -27,7 +27,7 @@ func (s *Server) handleListTokens(w http.ResponseWriter, r *http.Request) {
 
 type createTokenRequest struct {
 	Name      string `json:"name"`
-	Scope     string `json:"scope"`     // "read" | "write"
+	Scope     string `json:"scope"`     // "read" | "write" | "notify"（仅发通知）
 	ExpiresIn int    `json:"expiresIn"` // days; 0 = never expires
 }
 
@@ -49,8 +49,8 @@ func (s *Server) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 	if scope == "" {
 		scope = "read"
 	}
-	if scope != "read" && scope != "write" {
-		writeError(w, http.StatusBadRequest, "scope 只能是 read 或 write")
+	if scope != "read" && scope != "write" && scope != "notify" {
+		writeError(w, http.StatusBadRequest, "scope 只能是 read、write 或 notify")
 		return
 	}
 	if req.ExpiresIn < 0 || req.ExpiresIn > 3650 {

@@ -99,6 +99,10 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "invalid_token")
 		return
 	}
+	if tok.Scope == "notify" {
+		writeError(w, http.StatusForbidden, "通知 Token 不能使用 MCP")
+		return
+	}
 
 	body := http.MaxBytesReader(w, r.Body, 1<<20)
 	var raw json.RawMessage
@@ -823,6 +827,7 @@ func (s *Server) mcpTools() []mcpTool {
 	}
 	tools = append(tools, s.mcpExtraTools()...)
 	tools = append(tools, s.mcpMoviePilotTools()...)
+	tools = append(tools, s.mcpNotificationTools()...)
 	return append(tools, s.mcpAlignTools()...)
 }
 

@@ -3,10 +3,17 @@ import { onErrorCaptured, ref, watch } from 'vue'
 import CertsTab from './console/CertsTab.vue'
 import DeadLinksTab from './console/DeadLinksTab.vue'
 import GithubTab from './console/GithubTab.vue'
+import NotificationsTab from './console/NotificationsTab.vue'
 import PortsTab from './console/PortsTab.vue'
 import UsageTab from './console/UsageTab.vue'
 
-export type ConsoleTab = 'usage' | 'certs' | 'github' | 'ports' | 'deadlinks'
+export type ConsoleTab =
+  | 'notifications'
+  | 'usage'
+  | 'certs'
+  | 'github'
+  | 'ports'
+  | 'deadlinks'
 
 const props = defineProps<{ tab: ConsoleTab }>()
 const emit = defineEmits<{ 'update:tab': [tab: ConsoleTab] }>()
@@ -30,6 +37,7 @@ function retryTab() {
 }
 
 const tabs: { value: ConsoleTab; label: string }[] = [
+  { value: 'notifications', label: '通知中心' },
   { value: 'usage', label: '用量查询' },
   { value: 'certs', label: '证书监控' },
   { value: 'github', label: 'GitHub 发布' },
@@ -59,7 +67,8 @@ const tabs: { value: ConsoleTab; label: string }[] = [
       <button class="btn" @click="retryTab">重新加载</button>
     </div>
     <div v-else :key="remountKey">
-      <UsageTab v-if="tab === 'usage'" />
+      <NotificationsTab v-if="tab === 'notifications'" />
+      <UsageTab v-else-if="tab === 'usage'" />
       <CertsTab v-else-if="tab === 'certs'" />
       <GithubTab v-else-if="tab === 'github'" />
       <PortsTab v-else-if="tab === 'ports'" />

@@ -1900,7 +1900,7 @@ const themes: { value: ThemeMode; label: string }[] = [
                 <td class="mono small">{{ t.prefix }}…</td>
                 <td>
                   <span class="chip" :class="t.scope === 'write' ? 'amber' : 'green'">
-                    {{ t.scope === 'write' ? '读写' : '只读' }}
+                    {{ t.scope === 'write' ? '读写' : t.scope === 'notify' ? '仅通知' : '只读' }}
                   </span>
                 </td>
                 <td class="small muted">
@@ -1946,6 +1946,13 @@ const themes: { value: ThemeMode; label: string }[] = [
               @click="tokenForm.scope = 'write'"
             >
               读写
+            </button>
+            <button
+              :class="{ active: tokenForm.scope === 'notify' }"
+              title="最小权限：只能向通知中心发消息，适合给局域网其他服务"
+              @click="tokenForm.scope = 'notify'"
+            >
+              仅通知
             </button>
           </div>
         </div>

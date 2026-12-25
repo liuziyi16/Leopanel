@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { api } from '../../api'
 import { errorText, toast } from '../../composables/useToast'
 import type { ManualPort, ManualPortInput, PortsData } from '../../types'
@@ -155,6 +155,17 @@ const allVisibleSelected = computed(
     visibleContainers.value.length > 0 &&
     visibleContainers.value.every((n) => selected.value.has(n)),
 )
+const someVisibleSelected = computed(
+  () =>
+    visibleContainers.value.some((n) => selected.value.has(n)) &&
+    !allVisibleSelected.value,
+)
+const selectAllRef = ref<HTMLInputElement | null>(null)
+const selectAllBlockedRef = ref<HTMLInputElement | null>(null)
+watch([allVisibleSelected, someVisibleSelected], async () => {
+  await nextTick()
+  if (selectAllRef.value) selectAllRef.value.indeterminate = someVisibleSelected.value
+})
 function toggleSelect(name: string) {
   const next = new Set(selected.value)
   if (next.has(name)) next.delete(name)
@@ -177,6 +188,16 @@ const allBlockedSelected = computed(
     !!data.value?.blocked?.length &&
     data.value.blocked.every((b) => selectedBlocked.value.has(b.name)),
 )
+const someBlockedSelected = computed(
+  () =>
+    !!data.value?.blocked?.some((b) => selectedBlocked.value.has(b.name)) &&
+    !allBlockedSelected.value,
+)
+watch([allBlockedSelected, someBlockedSelected], async () => {
+  await nextTick()
+  if (selectAllBlockedRef.value)
+    selectAllBlockedRef.value.indeterminate = someBlockedSelected.value
+})
 function toggleSelectAllBlocked() {
   selectedBlocked.value = allBlockedSelected.value
     ? new Set()
@@ -339,6 +360,7 @@ async function confirmDelete() {
               <tr>
                 <th class="check-col">
                   <input
+                    ref="selectAllRef"
                     type="checkbox"
                     :checked="allVisibleSelected"
                     title="全选当前列表的容器"
@@ -366,7 +388,17 @@ async function confirmDelete() {
                     @change="toggleSelect(row.container)"
                   />
                 </td>
-                <td class="mono cell-name">{{ row.container }}</td>
+                <td class="mono cell-name">
+                  <button
+                    type="button"
+                    class="name-toggle"
+                    :class="{ picked: selected.has(row.container) }"
+                    :title="`点击${selected.has(row.container) ? '取消选择' : '选择'} ${row.container}（批量屏蔽）`"
+                    @click="toggleSelect(row.container)"
+                  >
+                    {{ row.container }}
+                  </button>
+                </td>
                 <td class="mono muted cell-image">{{ row.image }}</td>
                 <td><span class="chip" :class="stateChip(row.state)">{{ row.state }}</span></td>
                 <td class="mono" :class="{ 'port-conflict': row.conflict }">
@@ -444,6 +476,7 @@ async function confirmDelete() {
               <tr>
                 <th class="check-col">
                   <input
+                    ref="selectAllBlockedRef"
                     type="checkbox"
                     :checked="allBlockedSelected"
                     title="全选已屏蔽容器"
@@ -467,7 +500,17 @@ async function confirmDelete() {
                     @change="toggleSelectBlocked(b.name)"
                   />
                 </td>
-                <td class="mono cell-name">{{ b.name }}</td>
+                <td class="mono cell-name">
+                  <button
+                    type="button"
+                    class="name-toggle"
+                    :class="{ picked: selectedBlocked.has(b.name) }"
+                    :title="`点击${selectedBlocked.has(b.name) ? '取消选择' : '选择'} ${b.name}（批量恢复）`"
+                    @click="toggleSelectBlocked(b.name)"
+                  >
+                    {{ b.name }}
+                  </button>
+                </td>
                 <td class="mono muted cell-image">{{ b.exists ? b.image || '—' : '容器已不存在' }}</td>
                 <td>
                   <span v-if="b.exists" class="chip" :class="stateChip(b.state || '')">
@@ -636,6 +679,26 @@ th.sortable:hover {
 }
 .cell-name {
   font-weight: 600;
+}
+/* 容器名可点复选：与勾选框同效，hover 下划线+变色提示可点，
+   已选时 accent 色与勾选框同步 */
+.name-toggle {
+  border: none;
+  background: transparent;
+  padding: 2px 0;
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.name-toggle:hover {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.name-toggle.picked {
+  color: var(--accent);
 }
 .cell-image {
   max-width: 280px;

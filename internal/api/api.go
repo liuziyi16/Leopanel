@@ -216,6 +216,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/ports/unblock/batch", s.requireAuth(s.handleUnblockPortContainers))
 
 	mux.Handle("GET /api/alerts", s.requireAuth(s.handleAlerts))
+	s.registerNotificationRoutes(mux)
 
 	// MVP+ service integrations + magpie, phase-2 todos and widgets.
 	s.registerServiceRoutes(mux)

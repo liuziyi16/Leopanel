@@ -70,7 +70,7 @@ export const SNAPSHOT_PATHS = [
   '/api/widgets/catalog',
   '/api/services/status',
   '/api/cards/usage',
-  '/api/alerts',
+  '/api/notifications/summary',
 ] as const
 export type SnapshotPath = (typeof SNAPSHOT_PATHS)[number]
 
