@@ -4,6 +4,7 @@ import { ApiError } from '../../api'
 import { panelSettings } from '../../composables/useSettings'
 import { isImeComposing } from '../../utils'
 import { errorText, toast } from '../../composables/useToast'
+import { useEscapeClose } from '../../composables/useOverlay'
 import {
   countdownLabel,
   importantDateDisplayTitle,
@@ -133,6 +134,8 @@ function jumpTo(year: number, month: number) {
 function onPickerKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape') pickerOpen.value = false
 }
+// 焦点不在面板内时 Esc 也能关（进 Esc 栈，弹窗在上层时先关弹窗）
+useEscapeClose(() => (pickerOpen.value = false), pickerOpen)
 
 const weekdayLabels = computed(() =>
   weekStart.value === 'monday'

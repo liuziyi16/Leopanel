@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { Group } from '../types'
 import { storageGet, storageRemove, storageSet } from '../utils'
 import PanelIcon from './PanelIcon.vue'
+import { useEscapeClose } from '../composables/useOverlay'
 
 /**
  * 分组目录 / 快速跳转：
@@ -300,9 +301,14 @@ function onMobileMql(e: MediaQueryListEvent) {
   isMobile.value = e.matches
   mobileOpen.value = false
 }
-function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape' && expanded.value) collapseNow()
-}
+// Esc 进共享栈：有弹窗在上层时先关弹窗，不连带收起目录
+useEscapeClose(
+  () => {
+    collapseNow()
+    mobileOpen.value = false
+  },
+  computed(() => expanded.value || mobileOpen.value),
+)
 function onDocPointerDown(e: PointerEvent) {
   // 触屏桌面（无悬停）/ 手机悬浮面板：点面板外收起
   if (rootEl.value && !rootEl.value.contains(e.target as Node)) {
@@ -372,7 +378,6 @@ onMounted(() => {
   mobileMql.addEventListener('change', onMobileMql)
   window.addEventListener('pointermove', onPointerMove, { passive: true })
   window.addEventListener('resize', onResize)
-  window.addEventListener('keydown', onKeydown)
   document.addEventListener('pointerdown', onDocPointerDown)
 })
 onBeforeUnmount(() => {
@@ -380,7 +385,6 @@ onBeforeUnmount(() => {
   if (moveRaf) cancelAnimationFrame(moveRaf)
   window.removeEventListener('pointermove', onPointerMove)
   window.removeEventListener('resize', onResize)
-  window.removeEventListener('keydown', onKeydown)
   document.removeEventListener('pointerdown', onDocPointerDown)
   window.removeEventListener('pointermove', onDragMove)
   window.removeEventListener('pointermove', onMobileDragMove)

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { useModalOverlay } from '../composables/useOverlay'
+import { computed, onUnmounted, reactive, ref } from 'vue'
 import { normalizeUrl } from '../utils'
 
 /**
@@ -73,19 +74,16 @@ function refresh() {
 function openInNewTab() {
   if (safeUrl.value) window.open(safeUrl.value, '_blank', 'noopener')
 }
-function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') emit('close')
-}
-onMounted(() => window.addEventListener('keydown', onKey))
+const backdropEl = ref<HTMLElement | null>(null)
+const overlay = useModalOverlay(() => emit('close'), backdropEl)
 onUnmounted(() => {
-  window.removeEventListener('keydown', onKey)
   endDrag()
 })
 </script>
 
 <template>
   <Teleport to="body">
-    <div class="card-window-backdrop" @mousedown.self="emit('close')">
+    <div ref="backdropEl" class="card-window-backdrop" @mousedown="overlay.onBackdropMouseDown" @mouseup="overlay.onBackdropMouseUp">
       <div
         class="card-window"
         role="dialog"

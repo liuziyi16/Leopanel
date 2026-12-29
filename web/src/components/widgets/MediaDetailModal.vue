@@ -5,6 +5,7 @@
 // 「打开原站」保留外跳。页脚「订阅」一键订阅到 MoviePilot：
 // 打开先查订阅状态（详情带回 tmdbId/bangumiId 后再精确复查一次）。
 // Esc / 点遮罩关闭；手机端底部抽屉式。
+import { useModalOverlay } from '../../composables/useOverlay'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { errorText } from '../../composables/useToast'
 import {
@@ -227,13 +228,11 @@ const subHint = computed(() => {
     return subMessage.value
   return ''
 })
-function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') emit('close')
-}
 const closeBtn = ref<HTMLButtonElement | null>(null)
+const backdropEl = ref<HTMLElement | null>(null)
+const overlay = useModalOverlay(() => emit('close'), backdropEl)
 
 onMounted(async () => {
-  window.addEventListener('keydown', onKey)
   closeBtn.value?.focus()
   // 先用列表元数据查订阅状态，按钮尽快可用；详情回来带
   // tmdbId/bangumiId 时再精确复查（未订阅/未配置才需要）。
@@ -255,14 +254,13 @@ onMounted(async () => {
   }
 })
 onUnmounted(() => {
-  window.removeEventListener('keydown', onKey)
   subSeq++ // 在途订阅请求回写失效
 })
 </script>
 
 <template>
   <Teleport to="body">
-    <div class="modal-backdrop media-detail-backdrop" @mousedown.self="emit('close')">
+    <div ref="backdropEl" class="modal-backdrop media-detail-backdrop" @mousedown="overlay.onBackdropMouseDown" @mouseup="overlay.onBackdropMouseUp">
       <div
         class="modal-card media-detail-card"
         role="dialog"

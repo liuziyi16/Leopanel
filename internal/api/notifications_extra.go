@@ -63,9 +63,54 @@ func (s *Server) handleSetNotificationMute(w http.ResponseWriter, r *http.Reques
 
 // --- pin ---
 
+// pinNotificationsRequest: scope "" or "item" is the item pin
+// （本条置顶， the historical {ids,pinned} shape, batch allowed);
+// scope "category" is the category pin （本类置顶， exactly one id —
+// it takes the category slot from the previous holder).
 type pinNotificationsRequest struct {
 	IDs    []int64 `json:"ids"`
 	Pinned bool    `json:"pinned"`
+	Scope  string  `json:"scope"`
+}
+
+type pinNotificationsResult struct {
+	OK       bool              `json:"ok"`
+	Count    int               `json:"count"`
+	Scope    string            `json:"scope"`    // item | category
+	Replaced *notificationView `json:"replaced"` // previous category holder displaced, else null
+}
+
+func (s *Server) pinNotifications(req pinNotificationsRequest) (pinNotificationsResult, error) {
+	scope := strings.TrimSpace(req.Scope)
+	if scope == "" {
+		scope = "item"
+	}
+	if scope != "item" && scope != "category" {
+		return pinNotificationsResult{}, errors.New("scope 只能是 item（本条置顶）/ category（本类置顶）")
+	}
+	if !validIDs(req.IDs) || len(req.IDs) == 0 {
+		return pinNotificationsResult{}, errors.New("ids 无效（1–1000 个）")
+	}
+	if scope == "category" {
+		if len(req.IDs) != 1 {
+			return pinNotificationsResult{}, errors.New("本类置顶一次只能选一条")
+		}
+		n, replaced, err := s.st.SetCategoryPin(req.IDs[0], req.Pinned)
+		if err != nil {
+			return pinNotificationsResult{}, err
+		}
+		out := pinNotificationsResult{OK: true, Count: n, Scope: scope}
+		if replaced != nil {
+			v := viewNotification(*replaced)
+			out.Replaced = &v
+		}
+		return out, nil
+	}
+	n, err := s.st.PinNotifications(req.IDs, req.Pinned)
+	if err != nil {
+		return pinNotificationsResult{}, err
+	}
+	return pinNotificationsResult{OK: true, Count: n, Scope: scope}, nil
 }
 
 func (s *Server) handlePinNotifications(w http.ResponseWriter, r *http.Request) {
@@ -73,16 +118,16 @@ func (s *Server) handlePinNotifications(w http.ResponseWriter, r *http.Request) 
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if !validIDs(req.IDs) || len(req.IDs) == 0 {
-		writeError(w, http.StatusBadRequest, "ids 无效（1–1000 个）")
-		return
-	}
-	n, err := s.st.PinNotifications(req.IDs, req.Pinned)
+	out, err := s.pinNotifications(req)
 	if err != nil {
-		storeError(w, err)
+		if errors.Is(err, store.ErrNotFound) {
+			storeError(w, err)
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "count": n})
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) handlePinNotification(w http.ResponseWriter, r *http.Request) {
@@ -94,12 +139,17 @@ func (s *Server) handlePinNotification(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	n, err := s.st.PinNotifications([]int64{id}, req.Pinned)
+	req.IDs = []int64{id}
+	out, err := s.pinNotifications(req)
 	if err != nil {
-		storeError(w, err)
+		if errors.Is(err, store.ErrNotFound) {
+			storeError(w, err)
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "count": n})
+	writeJSON(w, http.StatusOK, out)
 }
 
 // --- manual test send (console form) ---

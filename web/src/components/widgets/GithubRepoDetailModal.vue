@@ -4,6 +4,7 @@
 // 最新正式版+发布说明摘要/是否已监控）。页脚「进入项目首页」外跳，
 // 「加入监控」一键进发布监控（已监控则禁用提示）。Esc / 点遮罩
 // 关闭；手机端底部抽屉式，与影视详情弹窗一致。
+import { useModalOverlay } from '../../composables/useOverlay'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api } from '../../api'
 import { errorText, toast } from '../../composables/useToast'
@@ -92,13 +93,11 @@ const monButtonLabel = computed(() => {
   }
 })
 
-function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') emit('close')
-}
 const closeBtn = ref<HTMLButtonElement | null>(null)
+const backdropEl = ref<HTMLElement | null>(null)
+const overlay = useModalOverlay(() => emit('close'), backdropEl)
 
 onMounted(async () => {
-  window.addEventListener('keydown', onKey)
   closeBtn.value?.focus()
   const my = seq
   try {
@@ -114,14 +113,13 @@ onMounted(async () => {
   }
 })
 onUnmounted(() => {
-  window.removeEventListener('keydown', onKey)
   seq++ // 在途请求回写失效
 })
 </script>
 
 <template>
   <Teleport to="body">
-    <div class="modal-backdrop repo-detail-backdrop" @mousedown.self="emit('close')">
+    <div ref="backdropEl" class="modal-backdrop repo-detail-backdrop" @mousedown="overlay.onBackdropMouseDown" @mouseup="overlay.onBackdropMouseUp">
       <div
         class="modal-card repo-detail-card"
         role="dialog"

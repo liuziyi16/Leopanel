@@ -14,20 +14,21 @@ import (
 // repeated generation of the same event idempotent: the same event
 // yields one row whose text refreshes, never a daily re-post.
 type Notification struct {
-	ID        int64  `json:"id"`
-	Category  string `json:"category"` // important-date | github | cert | external | system
-	Source    string `json:"source"`
-	Title     string `json:"title"`
-	Body      string `json:"body"`
-	ImageURL  string `json:"imageUrl"` // original URL; API rewrites to proxy path
-	Link      string `json:"link"`
-	Level     string `json:"level"` // info | warn | danger
-	Read      bool   `json:"read"`
-	Pinned    bool   `json:"pinned"`   // danger auto-pins on create; manual toggle
-	Muted     bool   `json:"muted"`    // computed from mute rules; stored anyway
-	Archived  bool   `json:"archived"` // read + moved to monthly archive
-	CreatedAt string `json:"createdAt"`
-	ReadAt    string `json:"readAt"`
+	ID             int64  `json:"id"`
+	Category       string `json:"category"` // important-date | github | cert | external | system
+	Source         string `json:"source"`
+	Title          string `json:"title"`
+	Body           string `json:"body"`
+	ImageURL       string `json:"imageUrl"` // original URL; API rewrites to proxy path
+	Link           string `json:"link"`
+	Level          string `json:"level"` // info | warn | danger
+	Read           bool   `json:"read"`
+	Pinned         bool   `json:"pinned"`         // item pin （本条置顶）: danger auto-pins; manual toggle
+	CategoryPinned bool   `json:"categoryPinned"` // category pin （本类置顶）: at most one current row per category; a newer non-muted row of the category replaces it
+	Muted          bool   `json:"muted"`          // computed from mute rules; stored anyway
+	Archived       bool   `json:"archived"`       // read + moved to monthly archive
+	CreatedAt      string `json:"createdAt"`
+	ReadAt         string `json:"readAt"`
 
 	DedupeKey string `json:"-"`
 }
@@ -44,6 +45,7 @@ CREATE TABLE IF NOT EXISTS notifications (
 	level      TEXT NOT NULL DEFAULT 'info',
 	dedupe_key TEXT NOT NULL DEFAULT '',
 	pinned     INTEGER NOT NULL DEFAULT 0,
+	category_pinned INTEGER NOT NULL DEFAULT 0,
 	read_at    TEXT NOT NULL DEFAULT '',
 	archived_at TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL DEFAULT ''
@@ -71,22 +73,43 @@ func (s *Store) EnsureNotificationTables() error {
 	if _, err := s.db.Exec(notificationSchema); err != nil {
 		return err
 	}
-	// Existing tables predate pinned/archived_at.
-	return addMissingColumns(s.db, "notifications")
+	// Existing tables predate pinned/archived_at/category_pinned.
+	if err := addMissingColumns(s.db, "notifications"); err != nil {
+		return err
+	}
+	return ensureCategoryPinIndex(s.db)
+}
+
+// ensureCategoryPinIndex enforces at most one category-pin holder
+// per category. Legacy/hand-edited duplicates keep the newest row;
+// the rest lose only the category pin (item pin/read state intact).
+func ensureCategoryPinIndex(db interface {
+	Exec(string, ...any) (sql.Result, error)
+}) error {
+	if _, err := db.Exec(`UPDATE notifications SET category_pinned=0
+		WHERE category_pinned <> 0 AND id NOT IN (
+			SELECT MAX(id) FROM notifications
+			WHERE category_pinned <> 0 GROUP BY category)`); err != nil {
+		return err
+	}
+	_, err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_category_pin
+		ON notifications(category) WHERE category_pinned <> 0`)
+	return err
 }
 
 const notificationCols = `id, category, source, title, body, image_url, link,
-	level, dedupe_key, pinned, read_at, archived_at, created_at`
+	level, dedupe_key, pinned, category_pinned, read_at, archived_at, created_at`
 
 func scanNotification(rows interface{ Scan(...any) error }) (Notification, error) {
 	var n Notification
-	var pinned int
+	var pinned, categoryPinned int
 	var archivedAt string
 	err := rows.Scan(&n.ID, &n.Category, &n.Source, &n.Title, &n.Body,
-		&n.ImageURL, &n.Link, &n.Level, &n.DedupeKey, &pinned,
+		&n.ImageURL, &n.Link, &n.Level, &n.DedupeKey, &pinned, &categoryPinned,
 		&n.ReadAt, &archivedAt, &n.CreatedAt)
 	n.Read = n.ReadAt != ""
 	n.Pinned = pinned != 0
+	n.CategoryPinned = categoryPinned != 0
 	n.Archived = archivedAt != ""
 	return n, err
 }
@@ -124,17 +147,55 @@ func (s *Store) CreateNotification(n Notification) (out Notification, created bo
 	if n.Pinned || n.Level == "danger" {
 		pinned = 1
 	}
+	// Insert without the category pin even when requested: the
+	// unique index would reject the row while the previous holder
+	// still owns the slot. Succession below moves it over.
+	categoryPinned := 0
 	res, err := s.db.Exec(`INSERT INTO notifications
-		(category, source, title, body, image_url, link, level, dedupe_key, pinned, created_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(category, source, title, body, image_url, link, level, dedupe_key, pinned, category_pinned, created_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		n.Category, n.Source, n.Title, n.Body, n.ImageURL, n.Link, n.Level,
-		n.DedupeKey, pinned, n.CreatedAt)
+		n.DedupeKey, pinned, categoryPinned, n.CreatedAt)
 	if err != nil {
 		return Notification{}, false, err
 	}
 	id, _ := res.LastInsertId()
+	// Category pin （本类置顶） succession: when the category already
+	// has a current holder, a newly inserted non-muted row takes
+	// over automatically (the old row keeps its item pin and read
+	// state). A muted arrival never steals the slot, and a dedupe
+	// refresh returned above never reaches here, so it cannot
+	// either. Explicit CategoryPinned on create also takes over.
+	mutes, merr := s.notificationMuteSet()
+	if merr != nil {
+		return Notification{}, false, merr
+	}
+	if n.CategoryPinned || !mutes.muted(n.Category, n.Source) {
+		var holderID int64
+		herr := s.db.QueryRow(`SELECT id FROM notifications
+			WHERE category=? AND category_pinned <> 0 AND id <> ?`,
+			n.Category, id).Scan(&holderID)
+		switch {
+		case herr == nil:
+			if _, uerr := s.db.Exec(`UPDATE notifications SET category_pinned=0 WHERE id=?`, holderID); uerr != nil {
+				return Notification{}, false, uerr
+			}
+			if _, uerr := s.db.Exec(`UPDATE notifications SET category_pinned=1 WHERE id=?`, id); uerr != nil {
+				return Notification{}, false, uerr
+			}
+		case herr == sql.ErrNoRows && n.CategoryPinned:
+			if _, uerr := s.db.Exec(`UPDATE notifications SET category_pinned=1 WHERE id=?`, id); uerr != nil {
+				return Notification{}, false, uerr
+			}
+		case herr != sql.ErrNoRows:
+			return Notification{}, false, herr
+		}
+	}
 	out, err = scanNotification(s.db.QueryRow(
 		`SELECT `+notificationCols+` FROM notifications WHERE id=?`, id))
+	if err == nil {
+		out.Muted = mutes.muted(out.Category, out.Source)
+	}
 	return out, err == nil, err
 }
 
@@ -149,16 +210,17 @@ func (s *Store) GetNotification(id int64) (Notification, error) {
 
 // NotificationFilter narrows ListNotifications; zero values match all.
 type NotificationFilter struct {
-	Category     string
-	Source       string
-	UnreadOnly   bool
-	ExcludeMuted bool   // summary/homepage: muted never surfaces there
-	Archived     bool   // false = inbox only; true = archive only
-	Month        string // archive month by read_at, "2006-01"
-	PinnedOnly   bool
-	Query        string // substring over title/body/source
-	Limit        int    // <=0 = 50, capped 200
-	Offset       int
+	Category      string
+	Source        string
+	UnreadOnly    bool
+	ExcludeMuted  bool   // summary/homepage: muted never surfaces there
+	Archived      bool   // false = inbox only; true = archive only
+	Month         string // archive month by read_at, "2006-01"
+	PinnedOnly    bool   // item pin or category pin
+	ExcludePinned bool   // summary latest: pinned rows listed separately
+	Query         string // substring over title/body/source
+	Limit         int    // <=0 = 50, capped 200
+	Offset        int
 }
 
 func (f NotificationFilter) where() (string, []any) {
@@ -174,7 +236,10 @@ func (f NotificationFilter) where() (string, []any) {
 		args = append(args, f.Month)
 	}
 	if f.PinnedOnly {
-		clauses = append(clauses, "pinned <> 0")
+		clauses = append(clauses, "(pinned <> 0 OR category_pinned <> 0)")
+	}
+	if f.ExcludePinned {
+		clauses = append(clauses, "pinned = 0 AND category_pinned = 0")
 	}
 	if f.Category != "" {
 		clauses = append(clauses, "category=?")
@@ -220,7 +285,7 @@ func (s *Store) ListNotifications(f NotificationFilter) ([]Notification, int, er
 	if offset < 0 {
 		offset = 0
 	}
-	order := `pinned DESC, (read_at='') DESC, created_at DESC, id DESC`
+	order := `(pinned <> 0 OR category_pinned <> 0) DESC, (read_at='') DESC, created_at DESC, id DESC`
 	if f.Archived {
 		order = `read_at DESC, id DESC`
 	}
@@ -446,8 +511,12 @@ func (s *Store) NotificationImageURLReferenced(url string) (bool, error) {
 func (s *Store) ArchiveNotifications(readMaxAge time.Duration, readCap, archiveCap int) (archived int, deletedImageURLs []string, err error) {
 	now := time.Now().UTC().Format(time.RFC3339)
 	cutoff := time.Now().UTC().Add(-readMaxAge).Format(time.RFC3339)
+	// Pinned rows (item or category) are exempt from every automatic
+	// archive/cap path: they stay on the homepage until manually
+	// unpinned, then normal retention applies again.
 	res, err := s.db.Exec(`UPDATE notifications SET archived_at=?
-		WHERE archived_at='' AND read_at <> '' AND read_at < ?`, now, cutoff)
+		WHERE archived_at='' AND read_at <> '' AND read_at < ?
+		AND pinned = 0 AND category_pinned = 0`, now, cutoff)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -455,8 +524,10 @@ func (s *Store) ArchiveNotifications(readMaxAge time.Duration, readCap, archiveC
 	archived += int(n)
 	if readCap > 0 {
 		res, err = s.db.Exec(`UPDATE notifications SET archived_at=?
-			WHERE archived_at='' AND read_at <> '' AND id NOT IN (
+			WHERE archived_at='' AND read_at <> ''
+			AND pinned = 0 AND category_pinned = 0 AND id NOT IN (
 				SELECT id FROM notifications WHERE archived_at='' AND read_at <> ''
+				AND pinned = 0 AND category_pinned = 0
 				ORDER BY read_at DESC, id DESC LIMIT ?)`, now, readCap)
 		if err != nil {
 			return archived, nil, err
@@ -465,8 +536,9 @@ func (s *Store) ArchiveNotifications(readMaxAge time.Duration, readCap, archiveC
 		archived += int(n)
 	}
 	if archiveCap > 0 {
-		where := `archived_at <> '' AND id NOT IN (
+		where := `archived_at <> '' AND pinned = 0 AND category_pinned = 0 AND id NOT IN (
 			SELECT id FROM notifications WHERE archived_at <> ''
+			AND pinned = 0 AND category_pinned = 0
 			ORDER BY read_at DESC, id DESC LIMIT ?)`
 		deletedImageURLs, err = s.notificationImageURLs(where, []any{archiveCap})
 		if err != nil {
@@ -480,10 +552,11 @@ func (s *Store) ArchiveNotifications(readMaxAge time.Duration, readCap, archiveC
 }
 
 // ArchiveReadNotifications moves every read inbox row to the archive
-// (manual "归档已读"). Unread rows stay.
+// (manual "归档已读"). Unread and pinned rows stay.
 func (s *Store) ArchiveReadNotifications() (int, error) {
 	res, err := s.db.Exec(`UPDATE notifications SET archived_at=?
-		WHERE archived_at='' AND read_at <> ''`,
+		WHERE archived_at='' AND read_at <> ''
+		AND pinned = 0 AND category_pinned = 0`,
 		time.Now().UTC().Format(time.RFC3339))
 	if err != nil {
 		return 0, err
@@ -521,7 +594,10 @@ func (s *Store) NotificationArchiveMonths() ([]NotificationArchiveMonth, error) 
 // DeleteArchivedMonth permanently deletes one archive month,
 // returning referenced image URLs for cache cleanup.
 func (s *Store) DeleteArchivedMonth(month string) (int, []string, error) {
-	where := `archived_at <> '' AND substr(read_at, 1, 7) = ?`
+	// Pinned archived rows (legacy) survive a month delete too:
+	// unpin first, then they follow normal archive rules.
+	where := `archived_at <> '' AND pinned = 0 AND category_pinned = 0
+		AND substr(read_at, 1, 7) = ?`
 	urls, err := s.notificationImageURLs(where, []any{month})
 	if err != nil {
 		return 0, nil, err
@@ -534,29 +610,96 @@ func (s *Store) DeleteArchivedMonth(month string) (int, []string, error) {
 	return int(n), urls, nil
 }
 
-// PinNotifications sets or clears the pin on the given ids (batch
-// compatible). Returns rows changed.
+// PinNotifications sets or clears the item pin （本条置顶） on the
+// given ids (batch compatible). Pinning an archived row also returns
+// it to the inbox so it surfaces on the homepage again. The category
+// pin is untouched. Returns rows changed.
 func (s *Store) PinNotifications(ids []int64, pinned bool) (int, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	v := 0
-	if pinned {
-		v = 1
-	}
 	ph := make([]string, len(ids))
-	args := []any{v, v}
+	args := make([]any, len(ids))
 	for i, id := range ids {
 		ph[i] = "?"
-		args = append(args, id)
+		args[i] = id
 	}
-	res, err := s.db.Exec(`UPDATE notifications SET pinned=?
-		WHERE pinned <> ? AND id IN (`+strings.Join(ph, ",")+`)`, args...)
+	in := strings.Join(ph, ",")
+	var res sql.Result
+	var err error
+	if pinned {
+		res, err = s.db.Exec(`UPDATE notifications SET pinned=1, archived_at=''
+			WHERE (pinned = 0 OR archived_at <> '') AND id IN (`+in+`)`, args...)
+	} else {
+		res, err = s.db.Exec(`UPDATE notifications SET pinned=0
+			WHERE pinned <> 0 AND id IN (`+in+`)`, args...)
+	}
 	if err != nil {
 		return 0, err
 	}
 	n, _ := res.RowsAffected()
 	return int(n), nil
+}
+
+// SetCategoryPin sets or clears the category pin （本类置顶） on one
+// row. Setting it takes the slot from the category's previous holder
+// (returned as replaced, nil when none) and returns an archived row
+// to the inbox; clearing only affects this row's category pin. The
+// item pin is untouched either way.
+func (s *Store) SetCategoryPin(id int64, pinned bool) (changed int, replaced *Notification, err error) {
+	row, err := s.GetNotification(id)
+	if err != nil {
+		return 0, nil, err
+	}
+	if !pinned {
+		res, err := s.db.Exec(`UPDATE notifications SET category_pinned=0
+			WHERE id=? AND category_pinned <> 0`, id)
+		if err != nil {
+			return 0, nil, err
+		}
+		n, _ := res.RowsAffected()
+		return int(n), nil, nil
+	}
+	var holder Notification
+	herr := func() error {
+		h, e := scanNotification(s.db.QueryRow(
+			`SELECT `+notificationCols+` FROM notifications
+			WHERE category=? AND category_pinned <> 0 AND id <> ?`, row.Category, id))
+		holder = h
+		return e
+	}()
+	if herr != nil && herr != sql.ErrNoRows {
+		return 0, nil, herr
+	}
+	if herr == nil {
+		if _, err := s.db.Exec(`UPDATE notifications SET category_pinned=0 WHERE id=?`, holder.ID); err != nil {
+			return 0, nil, err
+		}
+		replaced = &holder
+	}
+	res, err := s.db.Exec(`UPDATE notifications SET category_pinned=1, archived_at=''
+		WHERE id=? AND (category_pinned = 0 OR archived_at <> '')`, id)
+	if err != nil {
+		return 0, nil, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), replaced, nil
+}
+
+// NotificationPinnedCount counts inbox rows carrying either pin.
+// excludeMuted matches the homepage/summary surface (muted pinned
+// rows stay in the console but never surface at home).
+func (s *Store) NotificationPinnedCount(excludeMuted bool) (int, error) {
+	q := `SELECT COUNT(*) FROM notifications
+		WHERE archived_at='' AND (pinned <> 0 OR category_pinned <> 0)`
+	if excludeMuted {
+		q += ` AND NOT EXISTS (SELECT 1 FROM notification_mutes m
+			WHERE (m.kind='category' AND m.value=notifications.category)
+			   OR (m.kind='source' AND m.value=notifications.source))`
+	}
+	var n int
+	err := s.db.QueryRow(q).Scan(&n)
+	return n, err
 }
 
 // --- mute rules （免打扰） ---

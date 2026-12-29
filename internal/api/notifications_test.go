@@ -274,9 +274,12 @@ func TestNotificationsMutePinManualArchive(t *testing.T) {
 	if code != 200 || summary["unreadTotal"].(float64) != 1 {
 		t.Fatalf("summary after mute (muted excluded): %d %v", code, summary)
 	}
-	if latest := summary["latest"].([]any); len(latest) != 1 ||
-		latest[0].(map[string]any)["id"].(float64) != float64(manualID) {
-		t.Fatalf("summary latest must skip muted: %v", latest)
+	if latest := summary["latest"].([]any); len(latest) != 0 {
+		t.Fatalf("summary latest must skip muted and pinned: %v", latest)
+	}
+	if pinned := summary["pinned"].([]any); len(pinned) != 1 ||
+		pinned[0].(map[string]any)["id"].(float64) != float64(manualID) {
+		t.Fatalf("summary pinned must hold the danger row: %v", pinned)
 	}
 	// Muted row still listable with muted flag; bad mute rejected.
 	code, list := doReq(t, "GET", ts.URL+"/api/notifications?category=external", "", bearer(writeTok))
@@ -352,16 +355,21 @@ func TestNotificationsMarkUnreadAuthAndArchiveRestore(t *testing.T) {
 		t.Fatalf("empty ids want 400, got %d", code)
 	}
 
-	// Read + archive the pinned one: summary shows only plain unread.
+	// Read the pinned one: archive exempts it, and the summary keeps
+	// it in pinned (read) while latest shows only the plain unread;
+	// unreadTotal does not count the read pinned row.
 	doReq(t, "POST", fmt.Sprintf("%s/api/notifications/%d/read", ts.URL, pinnedID), "", bearer(writeTok))
-	if code, out := doReq(t, "POST", ts.URL+"/api/notifications/archive", `{}`, bearer(writeTok)); code != 200 || out["count"].(float64) != 1 {
-		t.Fatalf("archive: %d %v", code, out)
+	if code, out := doReq(t, "POST", ts.URL+"/api/notifications/archive", `{}`, bearer(writeTok)); code != 200 || out["count"].(float64) != 0 {
+		t.Fatalf("archive must exempt pinned: %d %v", code, out)
 	}
 	_, summary := doReq(t, "GET", ts.URL+"/api/notifications/summary", "", bearer(readTok))
 	latest := summary["latest"].([]any)
-	if summary["unreadTotal"].(float64) != 1 || len(latest) != 1 ||
-		int64(latest[0].(map[string]any)["id"].(float64)) != plainID {
-		t.Fatalf("summary before restore: %v", summary)
+	pinnedList := summary["pinned"].([]any)
+	if summary["unreadTotal"].(float64) != 1 || summary["pinnedTotal"].(float64) != 1 ||
+		len(latest) != 1 || int64(latest[0].(map[string]any)["id"].(float64)) != plainID ||
+		len(pinnedList) != 1 || int64(pinnedList[0].(map[string]any)["id"].(float64)) != pinnedID ||
+		pinnedList[0].(map[string]any)["read"] != true {
+		t.Fatalf("summary with read pinned: %v", summary)
 	}
 
 	// Restore archived pinned single: back in inbox unread and leads
@@ -372,11 +380,14 @@ func TestNotificationsMarkUnreadAuthAndArchiveRestore(t *testing.T) {
 	}
 	_, summary = doReq(t, "GET", ts.URL+"/api/notifications/summary", "", bearer(readTok))
 	latest = summary["latest"].([]any)
-	if summary["unreadTotal"].(float64) != 2 || len(latest) != 2 ||
-		int64(latest[0].(map[string]any)["id"].(float64)) != pinnedID ||
-		latest[0].(map[string]any)["pinned"] != true ||
-		int64(latest[1].(map[string]any)["id"].(float64)) != plainID {
-		t.Fatalf("summary after restore (pinned first): %v", summary)
+	pinnedList = summary["pinned"].([]any)
+	if summary["unreadTotal"].(float64) != 2 || len(latest) != 1 ||
+		int64(latest[0].(map[string]any)["id"].(float64)) != plainID ||
+		len(pinnedList) != 1 ||
+		int64(pinnedList[0].(map[string]any)["id"].(float64)) != pinnedID ||
+		pinnedList[0].(map[string]any)["pinned"] != true ||
+		pinnedList[0].(map[string]any)["read"] != false {
+		t.Fatalf("summary after restore (pinned separate, no dup): %v", summary)
 	}
 	_, list := doReq(t, "GET", ts.URL+"/api/notifications?archived=1", "", bearer(writeTok))
 	if list["total"].(float64) != 0 {

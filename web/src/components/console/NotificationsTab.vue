@@ -13,12 +13,14 @@ import {
   type PanelNotification,
 } from '../../notifications-api'
 import ConfirmDialog from '../ConfirmDialog.vue'
+import { useEscapeClose } from '../../composables/useOverlay'
 
 const PAGE_SIZE = 50
 
 const items = ref<PanelNotification[]>([])
 const total = ref(0)
 const unreadTotal = ref(0)
+const pinnedTotal = ref(0)
 const categoryCounts = ref(
   new Map<string, { total: number; unread: number; mutedUnread: number }>(),
 )
@@ -60,6 +62,7 @@ async function load(reset = true) {
     items.value = reset ? res.items : [...items.value, ...res.items]
     total.value = res.total
     unreadTotal.value = res.unreadTotal
+    pinnedTotal.value = res.pinnedTotal
     categoryCounts.value = new Map(
       res.categories.map((c) => [
         c.category,
@@ -151,6 +154,7 @@ async function loadCountsOnly() {
   try {
     const res = await notificationsApi.summary()
     unreadTotal.value = res.unreadTotal
+    pinnedTotal.value = res.pinnedTotal
     categoryCounts.value = new Map(
       res.categories.map((c) => [
         c.category,
@@ -166,7 +170,11 @@ async function markAllRead() {
   batchBusy.value = true
   try {
     const res = await notificationsApi.markAllRead(category.value)
-    toast.success(res.count ? `已标记 ${res.count} 条已读` : '没有未读通知')
+    toast.success(
+      res.count
+        ? `已标记 ${res.count} 条已读${pinnedTotal.value ? '，置顶条仍常驻首页' : ''}`
+        : '没有未读通知',
+    )
     await load()
   } catch (e) {
     toast.error(errorText(e))
@@ -244,9 +252,89 @@ async function toggleMute(kind: 'category' | 'source', value: string) {
 
 async function pinItems(ids: number[], pinned: boolean) {
   if (!ids.length) return
+  const categoryPinnedSelected = items.value.some(
+    (n) => ids.includes(n.id) && n.categoryPinned,
+  )
   try {
-    await notificationsApi.pin(ids, pinned)
-    toast.success(pinned ? '已置顶' : '已取消置顶')
+    await notificationsApi.pin(ids, pinned, 'item')
+    toast.success(
+      pinned
+        ? `已本条置顶 ${ids.length} 条，常驻首页`
+        : `已取消本条置顶${categoryPinnedSelected ? '（本类置顶不受影响，需单条取消）' : ''}`,
+    )
+    await load()
+  } catch (e) {
+    toast.error(errorText(e))
+  }
+}
+
+/* 单条置顶菜单：本条置顶 / 本类置顶二选一可叠加、互相独立取消。
+ * Teleport + fixed 定位钳制视口，移动端不被列表裁剪。 */
+const pinMenu = ref<{ n: PanelNotification; x: number; y: number } | null>(null)
+const pinMenuOpen = computed(() => pinMenu.value !== null)
+useEscapeClose(() => (pinMenu.value = null), pinMenuOpen)
+function openPinMenu(n: PanelNotification, e: MouseEvent) {
+  if (pinMenu.value?.n.id === n.id) {
+    pinMenu.value = null
+    return
+  }
+  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+  const width = 272
+  const height = 196
+  const x = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8))
+  const y =
+    rect.bottom + 6 + height <= window.innerHeight
+      ? rect.bottom + 6
+      : Math.max(8, rect.top - height - 6)
+  pinMenu.value = { n, x, y }
+}
+function onPinMenuOutside(e: PointerEvent) {
+  const el = e.target as HTMLElement
+  if (!el.closest('.pin-menu') && !el.closest('[aria-haspopup="menu"]'))
+    pinMenu.value = null
+}
+watch(pinMenu, (m) => {
+  if (m) {
+    document.addEventListener('pointerdown', onPinMenuOutside, true)
+    window.addEventListener('scroll', closePinMenu, true)
+    window.addEventListener('resize', closePinMenu)
+  } else {
+    document.removeEventListener('pointerdown', onPinMenuOutside, true)
+    window.removeEventListener('scroll', closePinMenu, true)
+    window.removeEventListener('resize', closePinMenu)
+  }
+})
+function closePinMenu() {
+  pinMenu.value = null
+}
+async function togglePin(n: PanelNotification, scope: 'item' | 'category') {
+  const cat = NOTIFICATION_CATEGORY_LABELS[n.category] ?? n.category
+  const next = scope === 'item' ? !n.pinned : !n.categoryPinned
+  pinMenu.value = null
+  try {
+    const res = await notificationsApi.pin([n.id], next, scope)
+    if (scope === 'item') {
+      toast.success(
+        next
+          ? n.archived
+            ? '已本条置顶并移回收件箱，常驻首页'
+            : '已本条置顶，常驻首页（已读也不消失）'
+          : n.categoryPinned
+            ? '已取消本条置顶（本类置顶仍在）'
+            : '已取消本条置顶',
+      )
+    } else if (next) {
+      toast.success(
+        (res.replaced
+          ? `已设为${cat}类置顶，顶替「${res.replaced.title}」；同类新消息将自动顶替本条`
+          : `已设为${cat}类置顶；同类新消息将自动顶替本条`) +
+          (n.muted ? '（当前静音，恢复提醒后才上首页）' : ''),
+      )
+    } else {
+      toast.success(
+        n.pinned ? `已取消${cat}类置顶（本条置顶仍在）` : `已取消${cat}类置顶`,
+      )
+    }
     await load()
   } catch (e) {
     toast.error(errorText(e))
@@ -279,7 +367,13 @@ async function archiveRead() {
   archiveBusy.value = true
   try {
     const res = await notificationsApi.archiveRead()
-    toast.success(res.count ? `已归档 ${res.count} 条已读通知` : '没有可归档的已读通知')
+    toast.success(
+      res.count
+        ? `已归档 ${res.count} 条已读通知${pinnedTotal.value ? '（置顶条未归档）' : ''}`
+        : pinnedTotal.value
+          ? '没有可归档的已读通知（置顶条不归档）'
+          : '没有可归档的已读通知',
+    )
     await load()
   } catch (e) {
     toast.error(errorText(e))
@@ -341,7 +435,7 @@ function levelLabel(level: string): string {
       </div>
 
       <div v-if="showMutePanel" class="panel-box">
-        <p class="panel-hint">免打扰的消息仍入库可查，但不计入未读角标和首页提醒。点击即生效。</p>
+        <p class="panel-hint">免打扰的消息仍入库可查，但不计入未读角标和首页提醒（置顶条静音时也不上首页）；静音新消息不会顶替本类置顶。点击即生效。</p>
         <div class="mute-group">
           <span class="mute-label">按分类</span>
           <button
@@ -388,7 +482,7 @@ function levelLabel(level: string): string {
             <select v-model="manual.level">
               <option value="info">普通</option>
               <option value="warn">警告</option>
-              <option value="danger">重要（自动置顶）</option>
+              <option value="danger">重要（自动本条置顶）</option>
             </select>
           </label>
           <label class="manual-wide">标题<input v-model="manual.title" placeholder="测试通知标题" /></label>
@@ -414,7 +508,7 @@ function levelLabel(level: string): string {
         >
           {{ m.month }}（{{ m.total }}）
         </button>
-        <span v-if="!archiveMonths.length" class="faint small">还没有归档。已读通知超 30 天或收件箱已读超 1000 条会自动归档，也可点「归档已读」立即归档。</span>
+        <span v-if="!archiveMonths.length" class="faint small">还没有归档。已读通知超 30 天或收件箱已读超 1000 条会自动归档，也可点「归档已读」立即归档；置顶条（本条/本类）免归档，取消置顶后才按正常规则走。</span>
         <span class="spacer" />
         <button
           v-if="month"
@@ -476,11 +570,11 @@ function levelLabel(level: string): string {
       <button class="btn btn-sm" :disabled="batchBusy" @click="markUnread([...selected])">
         批量恢复未读
       </button>
-      <button v-if="view === 'inbox'" class="btn btn-sm" :disabled="batchBusy" @click="pinItems([...selected], true)">
-        批量置顶
+      <button class="btn btn-sm" :disabled="batchBusy" @click="pinItems([...selected], true)">
+        批量本条置顶
       </button>
-      <button v-if="view === 'inbox'" class="btn btn-sm" :disabled="batchBusy" @click="pinItems([...selected], false)">
-        取消置顶
+      <button class="btn btn-sm" :disabled="batchBusy" @click="pinItems([...selected], false)">
+        取消本条置顶
       </button>
       <button class="btn btn-sm btn-danger" :disabled="batchBusy" @click="pendingBatchDelete = true">
         批量删除
@@ -505,7 +599,7 @@ function levelLabel(level: string): string {
           全选
         </label>
         <span class="faint small">
-          共 {{ total }} 条<template v-if="view === 'inbox'">，未读 {{ unreadTotal }} 条（静音不计）</template>
+          共 {{ total }} 条<template v-if="view === 'inbox'">，未读 {{ unreadTotal }} 条（静音不计）<template v-if="pinnedTotal">，📌 {{ pinnedTotal }} 条置顶常驻首页</template></template>
         </span>
       </div>
       <ul class="notify-list">
@@ -513,7 +607,7 @@ function levelLabel(level: string): string {
           v-for="n in items"
           :key="n.id"
           class="notify-item glass"
-          :class="{ unread: !n.read, pinned: n.pinned, muted: n.muted, [`level-${n.level}`]: true }"
+          :class="{ unread: !n.read, pinned: n.pinned || n.categoryPinned, muted: n.muted, [`level-${n.level}`]: true }"
         >
           <input
             type="checkbox"
@@ -529,7 +623,10 @@ function levelLabel(level: string): string {
               <span v-if="levelLabel(n.level)" class="chip" :class="n.level === 'danger' ? 'red' : 'amber'">
                 {{ levelLabel(n.level) }}
               </span>
-              <span v-if="n.pinned" class="chip pin-chip">📌 置顶</span>
+              <span v-if="n.pinned" class="chip pin-chip">📌 本条置顶</span>
+              <span v-if="n.categoryPinned" class="chip pin-chip">
+                📌 {{ NOTIFICATION_CATEGORY_LABELS[n.category] ?? n.category }}类置顶
+              </span>
               <span v-if="n.muted" class="chip">🔕 静音</span>
             </div>
             <p v-if="n.body" class="item-body">{{ n.body }}</p>
@@ -550,12 +647,13 @@ function levelLabel(level: string): string {
           </div>
           <div class="item-actions">
             <button
-              v-if="view === 'inbox'"
               class="btn btn-ghost btn-sm"
-              :title="n.pinned ? '取消置顶' : '置顶'"
-              @click="pinItems([n.id], !n.pinned)"
+              aria-haspopup="menu"
+              :aria-expanded="pinMenu?.n.id === n.id"
+              title="置顶方式：本条置顶 / 本类置顶"
+              @click.stop="openPinMenu(n, $event)"
             >
-              {{ n.pinned ? '取消置顶' : '置顶' }}
+              {{ n.pinned || n.categoryPinned ? '📌 置顶' : '置顶' }} ▾
             </button>
             <button v-if="!n.read" class="btn btn-ghost btn-sm" @click="markRead([n.id])">已读</button>
             <button
@@ -579,10 +677,41 @@ function levelLabel(level: string): string {
       </div>
     </template>
 
+    <Teleport to="body">
+      <div
+        v-if="pinMenu"
+        class="pin-menu glass"
+        role="menu"
+        aria-label="置顶方式"
+        :style="{ left: `${pinMenu.x}px`, top: `${pinMenu.y}px` }"
+      >
+        <button class="pin-menu-item" role="menuitem" @click="togglePin(pinMenu.n, 'item')">
+          <span class="pin-menu-check">{{ pinMenu.n.pinned ? '✓' : '' }}</span>
+          <span class="pin-menu-text">
+            <strong>{{ pinMenu.n.pinned ? '取消本条置顶' : '本条置顶' }}</strong>
+            <small>粘在这一条上，已读也常驻首页</small>
+          </span>
+        </button>
+        <button class="pin-menu-item" role="menuitem" @click="togglePin(pinMenu.n, 'category')">
+          <span class="pin-menu-check">{{ pinMenu.n.categoryPinned ? '✓' : '' }}</span>
+          <span class="pin-menu-text">
+            <strong>
+              {{
+                pinMenu.n.categoryPinned
+                  ? `取消${NOTIFICATION_CATEGORY_LABELS[pinMenu.n.category] ?? pinMenu.n.category}类置顶`
+                  : `${NOTIFICATION_CATEGORY_LABELS[pinMenu.n.category] ?? pinMenu.n.category}类置顶`
+              }}
+            </strong>
+            <small>同类新消息自动顶替本条，首页始终提示最新一条</small>
+          </span>
+        </button>
+      </div>
+    </Teleport>
+
     <ConfirmDialog
       v-if="pendingDeleteMonth"
       title="删除整月归档"
-      :message="`确定永久删除 ${month} 的全部归档通知？删除后不可恢复，相关图片缓存会一并清理。`"
+      :message="`确定永久删除 ${month} 的归档通知？置顶条（本条/本类）不会被删，其余删除后不可恢复，相关图片缓存会一并清理。`"
       confirm-text="删除整月"
       :busy="archiveBusy"
       @confirm="confirmDeleteMonth"
@@ -924,6 +1053,58 @@ function levelLabel(level: string): string {
 .pin-chip {
   color: var(--amber);
   border-color: color-mix(in srgb, var(--amber) 50%, transparent);
+}
+.pin-menu {
+  position: fixed;
+  z-index: 320;
+  width: 272px;
+  max-width: calc(100vw - 16px);
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--surface-solid);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg);
+  animation: modal-in 0.12s ease;
+  overscroll-behavior: contain;
+}
+.pin-menu-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  padding: 10px;
+  border-radius: 10px;
+  cursor: pointer;
+  min-height: 52px;
+}
+.pin-menu-item:hover {
+  background: var(--chip-bg);
+}
+.pin-menu-check {
+  flex: none;
+  width: 16px;
+  color: var(--amber);
+  font-weight: 700;
+  line-height: 1.5;
+}
+.pin-menu-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.pin-menu-text strong {
+  font-size: 14px;
+}
+.pin-menu-text small {
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.45;
 }
 @media (max-width: 720px) {
   .manual-grid {

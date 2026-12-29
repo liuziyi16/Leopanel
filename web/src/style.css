@@ -536,7 +536,22 @@ table.data tbody tr:hover {
   background: var(--chip-bg);
 }
 
-/* 弹窗 */
+/* 弹窗：背景滚动锁定由 useOverlay 引用计数管理（overflow 锁 +
+ * wheel/touch 守卫）；这里 overscroll-behavior 兜底滚动链——
+ * 弹窗内部滚到顶/底、或指针在 backdrop 空白处滚动，都不带动背景。
+ * 非弹窗浮层（搜索下拉/右键菜单/目录/年月选择）不锁背景，但其
+ * 自身滚动同样不链式带动页面。 */
+.modal-backdrop,
+.card-window-backdrop,
+.quick-launcher-backdrop,
+.modal-card,
+.launcher-list,
+.card-context-menu,
+.search-dropdown,
+.picker-panel,
+.dir-panel {
+  overscroll-behavior: contain;
+}
 .modal-backdrop {
   position: fixed;
   inset: 0;

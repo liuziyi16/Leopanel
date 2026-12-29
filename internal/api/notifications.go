@@ -25,7 +25,12 @@ import (
 // beyond the newest 1000 read inbox rows (archive capped at 5000,
 // oldest deleted); unread rows are never auto-archived or deleted.
 // Muted categories/sources are stored and listable but never count
-// toward unread badges or the homepage entry. danger auto-pins.
+// toward unread badges or the homepage entry. danger auto-pins
+// (item pin). Two pin kinds: item pin （本条置顶） sticks to one row;
+// category pin （本类置顶） keeps one current row per category and a
+// newer non-muted row of that category replaces it automatically.
+// Either pin keeps the row on the homepage entry read or unread and
+// exempts it from automatic archiving until manually unpinned.
 
 const (
 	notifyReadMaxAge = 30 * 24 * time.Hour
@@ -183,6 +188,7 @@ type notificationListView struct {
 	Items         []notificationView                `json:"items"`
 	Total         int                               `json:"total"`
 	UnreadTotal   int                               `json:"unreadTotal"` // unread, muted excluded
+	PinnedTotal   int                               `json:"pinnedTotal"` // homepage-visible pinned (muted excluded), same definition as summary
 	Categories    []store.NotificationCategoryCount `json:"categories"`
 	Sources       []store.NotificationSourceCount   `json:"sources"`
 	Mutes         []store.NotificationMute          `json:"mutes"`
@@ -209,9 +215,14 @@ func (s *Server) listNotifications(f store.NotificationFilter) (notificationList
 	if err != nil {
 		return notificationListView{}, err
 	}
+	pinnedTotal, err := s.st.NotificationPinnedCount(true)
+	if err != nil {
+		return notificationListView{}, err
+	}
 	return notificationListView{
 		Items: viewNotifications(items), Total: total,
-		UnreadTotal: unread, Categories: cats, Sources: sources,
+		UnreadTotal: unread, PinnedTotal: pinnedTotal,
+		Categories: cats, Sources: sources,
 		Mutes: mutes, ArchiveMonths: months,
 	}, nil
 }
@@ -238,18 +249,35 @@ func (s *Server) handleListNotifications(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, view)
 }
 
+// notificationSummaryView is the single source for the homepage
+// entry and the MCP summary tool. Pinned rows (item or category pin,
+// read or unread, muted excluded) always surface, capped at
+// summaryPinnedCap lines with PinnedMore counting the rest; Latest
+// is the newest unread non-pinned rows so nothing is listed twice.
+// UnreadTotal never counts read pinned rows.
+const summaryPinnedCap = 5
+
 type notificationSummaryView struct {
 	UnreadTotal int                               `json:"unreadTotal"`
+	PinnedTotal int                               `json:"pinnedTotal"`
+	PinnedMore  int                               `json:"pinnedMore"` // pinned beyond the cap
 	Categories  []store.NotificationCategoryCount `json:"categories"`
-	Latest      []notificationView                `json:"latest"` // newest unread, up to 3
+	Pinned      []notificationView                `json:"pinned"`
+	Latest      []notificationView                `json:"latest"` // newest unread non-pinned, up to 3
 }
 
 func (s *Server) notificationSummary() (notificationSummaryView, error) {
 	if err := s.syncSystemNotifications(); err != nil {
 		return notificationSummaryView{}, err
 	}
+	pinned, pinnedTotal, err := s.st.ListNotifications(store.NotificationFilter{
+		PinnedOnly: true, ExcludeMuted: true, Limit: summaryPinnedCap,
+	})
+	if err != nil {
+		return notificationSummaryView{}, err
+	}
 	latest, _, err := s.st.ListNotifications(store.NotificationFilter{
-		UnreadOnly: true, ExcludeMuted: true, Limit: 3,
+		UnreadOnly: true, ExcludeMuted: true, ExcludePinned: true, Limit: 3,
 	})
 	if err != nil {
 		return notificationSummaryView{}, err
@@ -258,9 +286,15 @@ func (s *Server) notificationSummary() (notificationSummaryView, error) {
 	if err != nil {
 		return notificationSummaryView{}, err
 	}
+	more := pinnedTotal - len(pinned)
+	if more < 0 {
+		more = 0
+	}
 	return notificationSummaryView{
-		UnreadTotal: unread, Categories: cats,
-		Latest: viewNotifications(latest),
+		UnreadTotal: unread, PinnedTotal: pinnedTotal, PinnedMore: more,
+		Categories: cats,
+		Pinned:     viewNotifications(pinned),
+		Latest:     viewNotifications(latest),
 	}, nil
 }
 

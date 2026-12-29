@@ -29,7 +29,7 @@
 - **magpie 用量**：控制台「用量查询」tab 对接 yetone/magpie 官方用量 API（今日/7 日/30 日/全部汇总 + 配额卡），每窗总计 token 用中文计量（万/百万/千万/亿）显示并附输入/输出明细；Gateway Key 加密存库、后端 5 分钟缓存；首页小组件同样显示各窗总计
 - **容器启停**：默认关闭，首页小组件编辑模式里开启（明示风险）；需挂 docker.sock
 - **PWA + 手机端**：manifest + service worker 离线壳（需 HTTPS/localhost 安全上下文，局域网 HTTP 下不注册；走 Tailscale serve HTTPS 后生效）；响应式布局、触屏编辑上下移按钮
-- **通知中心**（控制台 tab）：到期日/GitHub 新版/证书到期自动生成通知（同一事件只一条），局域网服务可经接口推送文字或文字+图片消息；按分类/来源筛选、搜索、单条与批量已读/恢复未读/删除/置顶（danger 自动置顶；恢复未读继续提醒，归档消息恢复时移回收件箱），可按分类/来源免打扰（静音不计未读角标与首页入口），控制台可手动发测试通知；图片落盘缓存（内容去重、200MB LRU），原站失效图还在；首页显示未读数与最新未读摘要（置顶未读最前、带 📌，已读置顶与静音不进）；已读超 30 天或超收件箱 1000 条自动按月归档（归档上限 5000 条，可按月查看/搜索/删除），未读不自动归档或删除
+- **通知中心**（控制台 tab）：到期日/GitHub 新版/证书到期自动生成通知（同一事件只一条），局域网服务可经接口推送文字或文字+图片消息；按分类/来源筛选、搜索、单条与批量已读/恢复未读/删除（恢复未读继续提醒，归档消息恢复时移回收件箱），可按分类/来源免打扰（静音不计未读角标与首页入口），控制台可手动发测试通知；图片落盘缓存（内容去重、200MB LRU），原站失效图还在。**两种置顶**：本条置顶粘在单条上（danger 自动本条置顶，可批量），本类置顶每类至多一条当前条、同类新到非静音消息自动顶替旧条（静音新消息与 dedupe 刷新不抢位），两者可叠加、独立取消；置顶条无论已读未读都常驻首页通知入口（最多列 5 条 +「还有 N 条置顶」，其后是最新未读不重复列，已读置顶不虚增未读数），且免自动/手动归档与容量裁剪，直到手动取消置顶才回归正常规则。已读超 30 天或超收件箱 1000 条自动按月归档（归档上限 5000 条，可按月查看/搜索/删除），未读与置顶不自动归档或删除。弹窗打开时背景滚动锁定（嵌套只关最上层 Esc、内部滚到底不带动背景）
 - **API Token + 内置 MCP 服务端**：给智能体/脚本长期凭据（只读/读写/仅通知、可过期、可吊销），106 个 MCP 工具管理卡片/分组/待办/小组件/服务集成/设置与代理路由/用量/通知（见下）
 - **安全**：单账号登录（bcrypt + HttpOnly Cookie）、第三方凭据 AES-256-GCM 加密存库不回显、主密钥环境变量注入
 
@@ -153,8 +153,8 @@ curl -X POST http://<主机IP>:3003/mcp \
 | `get_github_repo_detail` | 读 | GitHub 仓库详情（简介/Star/Topics/最新正式版，含是否已监控） |
 | `list_ports` / `block_port_container` / `unblock_port_container` / `add_manual_port` / `update_manual_port` / `delete_manual_port` | 读 / 写×5 | 端口清单、屏蔽名单与手动登记 |
 | `get_alerts` | 读 | 临期证书 + GitHub 新版 + 重要日期提醒汇总 |
-| `list_notifications` / `get_notification_summary` / `get_notification_mutes` | 读 | 通知中心列表（分类/来源/未读/归档月份/搜索筛选）/ 未读汇总（静音不计）/ 免打扰规则 |
-| `send_notification` / `mark_notifications_read` / `mark_notifications_unread` / `delete_notifications` / `set_notification_mute` / `pin_notifications` | 写 | 发送通知（文字/图片 URL/dedupeKey 防重复）/ 批量已读 / 批量恢复未读（归档移回收件箱）/ 批量删除 / 按分类或来源免打扰 / 批量置顶 |
+| `list_notifications` / `get_notification_summary` / `get_notification_mutes` | 读 | 通知中心列表（分类/来源/未读/归档月份/搜索筛选，带 pinned/categoryPinned）/ 汇总（unreadTotal + pinned 置顶常驻条与 pinnedTotal/pinnedMore + latest 最新未读，与首页同源，静音不计）/ 免打扰规则 |
+| `send_notification` / `mark_notifications_read` / `mark_notifications_unread` / `delete_notifications` / `set_notification_mute` / `pin_notifications` | 写 | 发送通知（文字/图片 URL/dedupeKey 防重复）/ 批量已读 / 批量恢复未读（归档移回收件箱）/ 批量删除 / 按分类或来源免打扰 / 置顶（scope=item 本条可批量，scope=category 本类单条顶替，返回 replaced） |
 | `list_todos` | 读 | 待办列表（myday/important/planned/done/trash/list:{id}）+ 清单计数 |
 | `create_todo` / `update_todo` / `complete_todo` / `delete_todo` / `restore_todo` / `purge_todo` / `reorder_todos` | 写 | 待办增改、完成/取消、回收站生命周期、排序 |
 | `create_todo_list` / `update_todo_list` / `delete_todo_list` | 写 | 待办清单增删改 |

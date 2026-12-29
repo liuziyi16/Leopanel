@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onActivated, onMounted, onUnmounted, ref } from 'vue'
 import { ApiError, peekSnapshot } from '../api'
 import {
   NOTIFICATION_CATEGORY_LABELS,
   notificationsApi,
   type NotificationSummary,
+  type PanelNotification,
 } from '../notifications-api'
 
 const emit = defineEmits<{ navigate: [tab: 'notifications'] }>()
@@ -31,28 +32,65 @@ async function load() {
     inFlight = false
   }
 }
+function onVisibility() {
+  if (!document.hidden) void load()
+}
 onMounted(() => {
   void load()
   timer = window.setInterval(() => {
     if (!document.hidden) void load()
   }, 60_000)
+  document.addEventListener('visibilitychange', onVisibility)
 })
+// 首页 KeepAlive 保活：从控制台改完置顶/已读回来立刻刷新，不等 60s 轮询
+onActivated(() => void load())
 onUnmounted(() => {
   disposed = true
   if (timer) window.clearInterval(timer)
+  document.removeEventListener('visibilitychange', onVisibility)
 })
 
 const unread = computed(() => summary.value?.unreadTotal ?? 0)
+const pinnedTotal = computed(() => summary.value?.pinnedTotal ?? 0)
+const pinnedMore = computed(() => summary.value?.pinnedMore ?? 0)
+const pinned = computed(() => summary.value?.pinned ?? [])
 const latest = computed(() => summary.value?.latest ?? [])
+const visible = computed(() => unread.value > 0 || pinnedTotal.value > 0)
+const headline = computed(() => {
+  if (unread.value > 0 && pinnedTotal.value > 0)
+    return `${unread.value} 条未读通知 · 📌 ${pinnedTotal.value} 条置顶`
+  if (pinnedTotal.value > 0) return `📌 ${pinnedTotal.value} 条置顶通知`
+  return `${unread.value} 条未读通知`
+})
+
+function pinLabel(n: PanelNotification): string {
+  const cat = NOTIFICATION_CATEGORY_LABELS[n.category] ?? n.category
+  if (n.categoryPinned && n.pinned) return `📌 ${cat}类置顶 · 本条置顶`
+  if (n.categoryPinned) return `📌 ${cat}类置顶`
+  return '📌 本条置顶'
+}
 </script>
 
 <template>
-  <button v-if="unread > 0" class="notify-entry" @click="emit('navigate', 'notifications')">
-    <span class="bell" aria-hidden="true">🔔</span>
+  <button v-if="visible" class="notify-entry" @click="emit('navigate', 'notifications')">
+    <span class="bell" aria-hidden="true">{{ unread > 0 ? '🔔' : '📌' }}</span>
     <span class="entry-text">
-      <strong>{{ unread }} 条未读通知</strong>
+      <strong>{{ headline }}</strong>
+      <span
+        v-for="n in pinned"
+        :key="`pin-${n.id}`"
+        class="entry-latest entry-pinned"
+        :class="{ 'is-read': n.read }"
+      >
+        <span class="pin-tag">{{ pinLabel(n) }}</span>
+        [{{ NOTIFICATION_CATEGORY_LABELS[n.category] ?? n.category }}] {{ n.title }}
+        <span v-if="n.read" class="read-tag">已读</span>
+      </span>
+      <span v-if="pinnedMore > 0" class="entry-latest entry-more">
+        还有 {{ pinnedMore }} 条置顶，去通知中心查看
+      </span>
       <span v-for="n in latest" :key="n.id" class="entry-latest">
-        <span v-if="n.pinned" aria-label="置顶">📌 </span>[{{ NOTIFICATION_CATEGORY_LABELS[n.category] ?? n.category }}] {{ n.title }}
+        [{{ NOTIFICATION_CATEGORY_LABELS[n.category] ?? n.category }}] {{ n.title }}
       </span>
     </span>
     <span class="entry-arrow" aria-hidden="true">›</span>
@@ -97,6 +135,27 @@ const latest = computed(() => summary.value?.latest ?? [])
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.entry-pinned {
+  color: var(--text);
+}
+.entry-pinned.is-read {
+  color: var(--text-2);
+}
+.pin-tag {
+  color: var(--amber);
+  font-weight: 650;
+}
+.read-tag {
+  color: var(--text-3);
+  font-size: 11.5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 6px;
+  margin-left: 4px;
+}
+.entry-more {
+  color: var(--amber);
 }
 .entry-arrow {
   font-size: 20px;

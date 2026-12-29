@@ -269,6 +269,7 @@ var additiveColumns = []struct{ table, column, decl string }{
 	{"github_repos", "version_override", "TEXT NOT NULL DEFAULT ''"},
 	// notifications (pin + monthly archive)
 	{"notifications", "pinned", "INTEGER NOT NULL DEFAULT 0"},
+	{"notifications", "category_pinned", "INTEGER NOT NULL DEFAULT 0"},
 	{"notifications", "archived_at", "TEXT NOT NULL DEFAULT ''"},
 }
 
@@ -336,8 +337,11 @@ func migrate(db *sql.DB) error {
 	if _, err := db.Exec(notificationSchema); err != nil {
 		return err
 	}
-	// Existing notifications tables predate pinned/archived_at.
+	// Existing notifications tables predate pinned/archived_at/category_pinned.
 	if err := addMissingColumns(db, "notifications"); err != nil {
+		return err
+	}
+	if err := ensureCategoryPinIndex(db); err != nil {
 		return err
 	}
 	if _, err := db.Exec(ipLabelSchema); err != nil {

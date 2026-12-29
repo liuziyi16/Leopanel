@@ -1,6 +1,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import type { Card } from '../types'
 import { addressKindLabel, allAddresses, normalizeUrl } from '../utils'
+import { registerEscape } from './useOverlay'
 
 /**
  * 卡片右键 / 长按菜单的共享逻辑（NavCard 与紧凑书签 chip 共用）：
@@ -104,18 +105,17 @@ export function useCardMenu(
   function onDocPointerDown(e: PointerEvent) {
     if (!(e.target as HTMLElement).closest('.card-context-menu')) closeMenu()
   }
-  function onDocKey(e: KeyboardEvent) {
-    if (e.key === 'Escape') closeMenu()
-  }
   function onDocScroll() {
     closeMenu()
   }
   let attached = false
+  let unregisterEscape: (() => void) | null = null
   function attach() {
     if (attached) return
     attached = true
     document.addEventListener('pointerdown', onDocPointerDown, true)
-    document.addEventListener('keydown', onDocKey, true)
+    // Esc 进共享栈：菜单在弹窗之上时先关菜单，不连带关弹窗
+    unregisterEscape = registerEscape(closeMenu)
     window.addEventListener('scroll', onDocScroll, true)
     window.addEventListener('resize', closeMenu)
   }
@@ -124,7 +124,8 @@ export function useCardMenu(
     if (!attached) return
     attached = false
     document.removeEventListener('pointerdown', onDocPointerDown, true)
-    document.removeEventListener('keydown', onDocKey, true)
+    unregisterEscape?.()
+    unregisterEscape = null
     window.removeEventListener('scroll', onDocScroll, true)
     window.removeEventListener('resize', closeMenu)
   }

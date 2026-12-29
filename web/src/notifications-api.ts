@@ -22,7 +22,10 @@ export interface PanelNotification {
   link: string
   level: NotificationLevel
   read: boolean
+  /** 本条置顶：粘在这一条上，已读也常驻首页、免自动归档 */
   pinned: boolean
+  /** 本类置顶：该分类当前条（类内至多一条），同类新到非静音消息自动顶替 */
+  categoryPinned: boolean
   /** 免打扰命中：入库可查，但不计未读角标/首页入口 */
   muted: boolean
   archived: boolean
@@ -59,6 +62,8 @@ export interface NotificationList {
   items: PanelNotification[]
   total: number
   unreadTotal: number
+  /** 首页可见置顶数（静音不计），与 summary 同定义 */
+  pinnedTotal: number
   categories: NotificationCategoryCount[]
   sources: NotificationSourceCount[]
   mutes: NotificationMute[]
@@ -67,8 +72,24 @@ export interface NotificationList {
 
 export interface NotificationSummary {
   unreadTotal: number
+  pinnedTotal: number
+  /** 超出首页展示上限（5 条）的置顶条数 */
+  pinnedMore: number
   categories: NotificationCategoryCount[]
+  /** 置顶条（本条/本类，已读也常驻），最多 5 条 */
+  pinned: PanelNotification[]
+  /** 最新未读非置顶，最多 3 条，不与 pinned 重复 */
   latest: PanelNotification[]
+}
+
+export type NotificationPinScope = 'item' | 'category'
+
+export interface NotificationPinResult {
+  ok: boolean
+  count: number
+  scope: NotificationPinScope
+  /** 本类置顶顶替掉的原当前条，无则 null */
+  replaced: PanelNotification | null
 }
 
 export const NOTIFICATION_CATEGORY_LABELS: Record<NotificationCategory, string> = {
@@ -100,6 +121,7 @@ export function normalizeNotification(raw: Partial<PanelNotification> | null | u
     level: (n.level ?? 'info') as NotificationLevel,
     read: !!n.read,
     pinned: !!n.pinned,
+    categoryPinned: !!n.categoryPinned,
     muted: !!n.muted,
     archived: !!n.archived,
     createdAt: n.createdAt ?? '',
@@ -112,6 +134,7 @@ function normalizeList(r: Partial<NotificationList> | null | undefined): Notific
     items: asArray(r?.items).map(normalizeNotification),
     total: r?.total ?? 0,
     unreadTotal: r?.unreadTotal ?? 0,
+    pinnedTotal: r?.pinnedTotal ?? 0,
     categories: asArray(r?.categories),
     sources: asArray(r?.sources),
     mutes: asArray(r?.mutes),
@@ -149,7 +172,10 @@ export const notificationsApi = {
   summary: () =>
     request<NotificationSummary>('/api/notifications/summary').then((r) => ({
       unreadTotal: r?.unreadTotal ?? 0,
+      pinnedTotal: r?.pinnedTotal ?? 0,
+      pinnedMore: r?.pinnedMore ?? 0,
       categories: asArray(r?.categories),
+      pinned: asArray(r?.pinned).map(normalizeNotification),
       latest: asArray(r?.latest).map(normalizeNotification),
     })),
   markRead: (ids: number[]) =>
@@ -180,11 +206,17 @@ export const notificationsApi = {
       method: 'POST',
       body: JSON.stringify({ kind, value, muted }),
     }).then((r) => ({ ok: r.ok, mutes: asArray(r.mutes) })),
-  pin: (ids: number[], pinned: boolean) =>
-    request<{ ok: boolean; count: number }>('/api/notifications/pin', {
+  /** scope=item 本条置顶（可批量）；scope=category 本类置顶（恰好一条，顶替原当前条） */
+  pin: (ids: number[], pinned: boolean, scope: NotificationPinScope = 'item') =>
+    request<NotificationPinResult>('/api/notifications/pin', {
       method: 'POST',
-      body: JSON.stringify({ ids, pinned }),
-    }),
+      body: JSON.stringify({ ids, pinned, scope }),
+    }).then((r) => ({
+      ok: !!r?.ok,
+      count: r?.count ?? 0,
+      scope: (r?.scope ?? scope) as NotificationPinScope,
+      replaced: r?.replaced ? normalizeNotification(r.replaced) : null,
+    })),
   manualSend: (payload: {
     category: NotificationCategory
     source: string

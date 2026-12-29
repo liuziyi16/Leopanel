@@ -15,14 +15,14 @@ func (s *Server) mcpNotificationTools() []mcpTool {
 	return []mcpTool{
 		{
 			Name:        "list_notifications",
-			Description: "通知中心列表（置顶优先、未读其次、最新在前）：category 分类（important-date 到期日/github/cert 证书/external 外部服务/system 系统）、source 来源服务、unreadOnly 只看未读、archived=true 看已读归档（month 按已读月份 YYYY-MM 筛选）、query 搜索标题/正文/来源；返回 items/total/unreadTotal（静音不计）/categories/sources/mutes/archiveMonths",
+			Description: "通知中心列表（置顶优先、未读其次、最新在前）：category 分类（important-date 到期日/github/cert 证书/external 外部服务/system 系统）、source 来源服务、unreadOnly 只看未读、archived=true 看已读归档（month 按已读月份 YYYY-MM 筛选）、query 搜索标题/正文/来源；每条带 pinned（本条置顶）与 categoryPinned（本类置顶，类内至多一条当前条）；返回 items/total/unreadTotal（静音不计）/pinnedTotal（首页可见置顶数，静音不计）/categories/sources/mutes/archiveMonths",
 			Schema: objSchema(map[string]any{
 				"category":   enumProp("分类筛选", "important-date", "github", "cert", "external", "system"),
 				"source":     strProp("来源服务名筛选，如 重要日期/GitHub/某外部服务"),
 				"unreadOnly": map[string]any{"type": "boolean", "description": "只看未读"},
 				"archived":   map[string]any{"type": "boolean", "description": "看已读归档而非收件箱"},
 				"month":      strProp("归档月份 YYYY-MM（按已读时间）"),
-				"pinnedOnly": map[string]any{"type": "boolean", "description": "只看置顶"},
+				"pinnedOnly": map[string]any{"type": "boolean", "description": "只看置顶（本条或本类）"},
 				"query":      strProp("搜索关键词"),
 				"limit":      intProp("条数，默认 50，上限 200"),
 				"offset":     intProp("偏移"),
@@ -54,7 +54,7 @@ func (s *Server) mcpNotificationTools() []mcpTool {
 		},
 		{
 			Name:        "get_notification_summary",
-			Description: "通知未读汇总：unreadTotal（静音不计）、各分类未读数、最新 3 条未读摘要（与首页通知入口同源，置顶优先）",
+			Description: "通知汇总（与首页通知入口同源）：unreadTotal 未读数（静音不计、已读置顶不虚增）、pinned 置顶条（本条/本类，已读也常驻，最多 5 条）与 pinnedTotal/pinnedMore（超出条数）、各分类未读数、latest 最新 3 条未读非置顶摘要（不与 pinned 重复）",
 			Schema:      objSchema(map[string]any{}),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
 				return s.notificationSummary()
@@ -191,25 +191,19 @@ func (s *Server) mcpNotificationTools() []mcpTool {
 		},
 		{
 			Name:        "pin_notifications",
-			Description: "批量置顶/取消置顶通知（ids 列表，pinned=true 置顶）；danger 级通知到达时自动置顶",
+			Description: "置顶/取消置顶通知：scope=item 本条置顶（默认，ids 可批量，danger 到达时自动本条置顶）；scope=category 本类置顶（ids 恰好一条，顶替该分类原当前条，同类新到非静音消息会自动顶替它，返回 replaced 为被顶替的旧条）；两种置顶互相独立、已读也常驻首页且免自动归档，直到手动取消",
 			Write:       true,
 			Schema: objSchema(map[string]any{
-				"ids":    map[string]any{"type": "array", "description": "通知 id 列表", "items": map[string]any{"type": "integer"}},
+				"ids":    map[string]any{"type": "array", "description": "通知 id 列表（scope=category 时恰好一条）", "items": map[string]any{"type": "integer"}},
 				"pinned": map[string]any{"type": "boolean", "description": "true 置顶，false 取消"},
+				"scope":  enumProp("置顶范围：item 本条 / category 本类", "item", "category"),
 			}, "ids"),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
 				var req pinNotificationsRequest
 				if err := json.Unmarshal(args, &req); err != nil {
 					return nil, errors.New("参数无效: " + err.Error())
 				}
-				if !validIDs(req.IDs) || len(req.IDs) == 0 {
-					return nil, errors.New("ids 无效（1–1000 个）")
-				}
-				n, err := s.st.PinNotifications(req.IDs, req.Pinned)
-				if err != nil {
-					return nil, err
-				}
-				return map[string]any{"ok": true, "count": n}, nil
+				return s.pinNotifications(req)
 			},
 		},
 	}

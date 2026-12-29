@@ -239,8 +239,9 @@ func TestMarkNotificationsUnread(t *testing.T) {
 	}
 }
 
-// Summary surface regression （首页入口）: unread only, pinned unread
-// ahead of newer plain unread, read pinned and muted never appear.
+// Summary surface regression （首页入口）: pinned rows (read or
+// unread) surface in their own list, latest is unread non-pinned,
+// muted never appears. (Store-level halves of the summary queries.)
 func TestNotificationSummaryOrderPinnedUnreadFirst(t *testing.T) {
 	st, err := Open(t.TempDir())
 	if err != nil {
@@ -265,21 +266,24 @@ func TestNotificationSummaryOrderPinnedUnreadFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = muted
-	latest, total, err := st.ListNotifications(NotificationFilter{
-		UnreadOnly: true, ExcludeMuted: true, Limit: 3,
+	pinned, pinnedTotal, err := st.ListNotifications(NotificationFilter{
+		PinnedOnly: true, ExcludeMuted: true, Limit: 5,
 	})
-	if err != nil || total != 2 || len(latest) != 2 {
-		t.Fatalf("summary list: total=%d len=%d err=%v", total, len(latest), err)
+	if err != nil || pinnedTotal != 2 || len(pinned) != 2 {
+		t.Fatalf("summary pinned: total=%d len=%d err=%v", pinnedTotal, len(pinned), err)
 	}
-	if latest[0].ID != oldPinned.ID || !latest[0].Pinned {
-		t.Fatalf("pinned unread must lead summary: %+v", latest[0])
+	if pinned[0].ID != oldPinned.ID || pinned[1].ID != readPinned.ID || !pinned[1].Read {
+		t.Fatalf("unread pinned first, read pinned still listed: %+v", pinned)
 	}
-	if latest[1].ID != newer.ID {
-		t.Fatalf("newer plain unread second: %+v", latest[1])
+	latest, total, err := st.ListNotifications(NotificationFilter{
+		UnreadOnly: true, ExcludeMuted: true, ExcludePinned: true, Limit: 3,
+	})
+	if err != nil || total != 1 || len(latest) != 1 || latest[0].ID != newer.ID {
+		t.Fatalf("summary latest must be plain unread only: %v total=%d err=%v", latest, total, err)
 	}
-	for _, n := range latest {
-		if n.ID == readPinned.ID || n.ID == muted.ID || n.Read {
-			t.Fatalf("read pinned / muted leaked into summary: %+v", n)
+	for _, n := range append(pinned, latest...) {
+		if n.ID == muted.ID {
+			t.Fatalf("muted leaked into summary: %+v", n)
 		}
 	}
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useModalOverlay } from '../composables/useOverlay'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import type { Card, Group } from '../types'
 import { isImeComposing } from '../utils'
@@ -163,17 +164,16 @@ function onKeydown(e: KeyboardEvent) {
   } else if (e.key === 'Enter') {
     e.preventDefault()
     pick(results.value[activeIndex.value])
-  } else if (e.key === 'Escape') {
-    e.preventDefault()
-    e.stopPropagation()
-    emit('close')
   }
+  // Escape 由 useModalOverlay 的 Esc 栈处理（只关最上层）
 }
+const backdropEl = ref<HTMLElement | null>(null)
+const overlay = useModalOverlay(() => emit('close'), backdropEl)
 </script>
 
 <template>
   <Teleport to="body">
-    <div class="quick-launcher-backdrop" @mousedown.self="emit('close')">
+    <div ref="backdropEl" class="quick-launcher-backdrop" @mousedown="overlay.onBackdropMouseDown" @mouseup="overlay.onBackdropMouseUp">
       <div class="quick-launcher" role="dialog" aria-modal="true" aria-label="快速打开">
         <input
           ref="inputEl"
