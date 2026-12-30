@@ -161,7 +161,8 @@ func boundCardsByContainer(cards []store.Card) map[string]store.Card {
 // the containers/ports endpoints.
 func (s *Server) handleDockerWizard(w http.ResponseWriter, r *http.Request) {
 	host := requestHostname(r)
-	containers, err := s.listContainersCached(r.Context())
+	// Authoritative: wizard choices must not be made on stale state.
+	containers, err := s.listContainersFreshList(r.Context())
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"available": false,
@@ -205,19 +206,19 @@ type dockerWizardCreateRequest struct {
 	NewGroupName string `json:"newGroupName"`
 	Size         string `json:"size"`
 	Items        []struct {
-		ContainerName  string `json:"containerName"`
-		Name           string `json:"name"`
-		Icon           string `json:"icon"`
-		IconStyle      string `json:"iconStyle"`
-		LanURL         string `json:"lanUrl"`
-		WanURL         string `json:"wanUrl"`
+		ContainerName  string   `json:"containerName"`
+		Name           string   `json:"name"`
+		Icon           string   `json:"icon"`
+		IconStyle      string   `json:"iconStyle"`
+		LanURL         string   `json:"lanUrl"`
+		WanURL         string   `json:"wanUrl"`
 		CustomURL      string   `json:"customUrl"`
 		OtherURLs      []string `json:"otherUrls"`
-		HealthCheckOff bool   `json:"healthCheckOff"`
-		Note           string `json:"note"`
-		IpLabelIds     []int64 `json:"ipLabelIds"`
-		LabelPort      int     `json:"labelPort"`
-		LabelScheme    string  `json:"labelScheme"`
+		HealthCheckOff bool     `json:"healthCheckOff"`
+		Note           string   `json:"note"`
+		IpLabelIds     []int64  `json:"ipLabelIds"`
+		LabelPort      int      `json:"labelPort"`
+		LabelScheme    string   `json:"labelScheme"`
 	} `json:"items"`
 }
 
@@ -275,7 +276,7 @@ func (s *Server) handleDockerWizardCreate(w http.ResponseWriter, r *http.Request
 	// Same-name unbound cards: creating would duplicate them; the
 	// user should one-click bind the existing card instead.
 	nameMatch := map[string]store.Card{}
-	if containers, err := s.listContainersCached(r.Context()); err == nil {
+	if containers, err := s.listContainersFreshList(r.Context()); err == nil {
 		matches, _ := autobindMatches(cards, containers)
 		byID := map[int64]store.Card{}
 		for _, c := range cards {
@@ -459,7 +460,9 @@ func autobindMatches(cards []store.Card, containers []widgets.Container) ([]auto
 }
 
 func (s *Server) autobindPreview(r *http.Request) (bool, string, []autobindMatch, []autobindSkipped, error) {
-	containers, err := s.listContainersCached(r.Context())
+	// Authoritative: preview and apply share this; binding decisions
+	// must not be made on stale state.
+	containers, err := s.listContainersFreshList(r.Context())
 	if err != nil {
 		return false, err.Error(), []autobindMatch{}, []autobindSkipped{}, nil
 	}

@@ -101,10 +101,11 @@ type Deps struct {
 	// so widget and console can never show different numbers. nil =
 	// fall back to the persisted snapshot only.
 	MagpieUsage func(ctx context.Context) (any, error)
-	// Containers resolves the container list through the SAME 5s
-	// cache as GET /api/containers (bound cards), so widget and
-	// cards never show different states. nil = direct socket list.
-	Containers func(ctx context.Context) ([]Container, error)
+	// Containers resolves the container list through the SAME
+	// stale-while-revalidate cache as GET /api/containers (bound
+	// cards), so widget and cards never show different states and
+	// label stale identically. nil = direct socket list.
+	Containers func(ctx context.Context) (ContainerList, error)
 	// ProxyFor resolves proxy routing for probe widgets (outbound
 	// category "probe"); nil = direct.
 	ProxyFor func(category string) *url.URL

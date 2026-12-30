@@ -32,7 +32,14 @@ func (s *Server) widgetDeps() *widgets.Deps {
 		},
 		MoviePilotSubscriptions: s.moviePilotWidgetData,
 		MagpieUsage:             s.magpieWidgetData,
-		Containers:              s.listContainersCached,
+		Containers: func(ctx context.Context) (widgets.ContainerList, error) {
+			res := s.listContainersSWR(ctx)
+			return widgets.ContainerList{
+				Containers: res.containers,
+				FetchedAt:  formatFetchedAt(res.fetchedAt),
+				Stale:      res.stale,
+			}, res.err
+		},
 		Weather: func(ctx context.Context) (any, error) {
 			return s.weather.Get(ctx, s.weatherConfig())
 		},

@@ -22,8 +22,19 @@ const props = withDefaults(
     preview?: boolean
     /** 非容器卡片的健康探测结果；null/未传 = 不显示健康点 */
     health?: CardHealth | null
+    /** 容器数据为快照/后端 stale（更新中）：变淡 + 空心点，不冒充实时 */
+    containerStale?: boolean
+    /** 健康点为快照首绘（更新中） */
+    healthStale?: boolean
   }>(),
-  { container: null, containerMissing: false, preview: false, health: null },
+  {
+    container: null,
+    containerMissing: false,
+    preview: false,
+    health: null,
+    containerStale: false,
+    healthStale: false,
+  },
 )
 
 const emit = defineEmits<{
@@ -97,18 +108,21 @@ const statusText = computed(() => {
   if (!bound.value) return ''
   if (props.containerMissing) return '未找到容器'
   if (!props.container) return '加载中'
-  switch (containerState.value) {
-    case 'running':
-      return '运行中'
-    case 'restarting':
-      return '重启中'
-    case 'paused':
-      return '已暂停'
-    case 'created':
-      return '未启动'
-    default:
-      return '已停止'
-  }
+  const base = (() => {
+    switch (containerState.value) {
+      case 'running':
+        return '运行中'
+      case 'restarting':
+        return '重启中'
+      case 'paused':
+        return '已暂停'
+      case 'created':
+        return '未启动'
+      default:
+        return '已停止'
+    }
+  })()
+  return props.containerStale ? `${base} · 上次状态，更新中` : base
 })
 /* ---------- 健康状态点（非容器卡；绑定容器时用上面的容器点，不叠加） ---------- */
 const showHealthDot = computed(
@@ -135,11 +149,12 @@ const healthTitle = computed(() => {
   const time = Number.isNaN(at.getTime())
     ? ''
     : at.toLocaleTimeString('zh-CN', { hour12: false })
+  const suffix = props.healthStale ? ' · 上次状态，更新中' : ''
   if (h.status === 'ok') {
     const code = h.statusCode ? ` · HTTP ${h.statusCode}` : ''
-    return `在线 · ${h.responseMs ?? '—'}ms${code}${time ? ` · ${time} 检查` : ''}`
+    return `在线 · ${h.responseMs ?? '—'}ms${code}${time ? ` · ${time} 检查` : ''}${suffix}`
   }
-  return `无法访问${h.statusCode ? ` · HTTP ${h.statusCode}` : ''}${time ? ` · ${time} 检查` : ''}`
+  return `无法访问${h.statusCode ? ` · HTTP ${h.statusCode}` : ''}${time ? ` · ${time} 检查` : ''}${suffix}`
 })
 
 /** 悬浮提示全文（FloatingTip 渲染到 body，不受卡片裁剪）：状态 + 备注 */
@@ -248,14 +263,14 @@ function onClick() {
     <span
       v-if="bound"
       class="status-dot dyn-status"
-      :class="dotClass"
+      :class="[dotClass, { stale: containerStale && !!container }]"
       :data-status="statusText"
       aria-hidden="true"
     />
     <span
       v-else-if="showHealthDot"
       class="status-dot dyn-status"
-      :class="healthDotClass"
+      :class="[healthDotClass, { stale: healthStale }]"
       :data-status="healthTitle"
       role="img"
       :aria-label="healthTitle"
@@ -271,7 +286,7 @@ function onClick() {
       </div>
       <div v-else class="icon-tile letter" :style="tileStyle">{{ initial }}</div>
       <div class="card-name center">{{ card.name }}</div>
-      <div v-if="bound" class="mini-cpu">
+      <div v-if="bound" class="mini-cpu" :class="{ stale: containerStale }">
         <template v-if="showMetrics">CPU {{ cpuText }}</template>
         <template v-else>{{ statusText }}</template>
       </div>
@@ -304,7 +319,7 @@ function onClick() {
             <div class="card-name">{{ card.name }}</div>
             <div v-if="card.note" class="card-note wrap">{{ card.note }}</div>
           </template>
-          <div v-if="showMetrics" class="metrics">
+          <div v-if="showMetrics" class="metrics" :class="{ stale: containerStale }">
             <div class="metric">
               <span class="metric-label">CPU: {{ cpuText }}</span>
               <span class="metric-bar"><i :style="{ width: `${cpuBarWidth}%` }" /></span>
@@ -314,11 +329,11 @@ function onClick() {
               <span class="metric-bar"><i :style="{ width: `${ramBarWidth}%` }" /></span>
             </div>
           </div>
-          <div v-else-if="showStopped" class="container-state">已停止</div>
+          <div v-else-if="showStopped" class="container-state" :class="{ stale: containerStale }">已停止<template v-if="containerStale"> · 更新中</template></div>
           <div v-else-if="containerMissing" class="container-state faint-state">未找到容器 · 离线</div>
           <div v-else class="container-state faint-state">容器状态加载中…</div>
           <div v-if="size === '2x2'" class="status-line">
-            <span class="status-dot inline" :class="dotClass" aria-hidden="true" />
+            <span class="status-dot inline" :class="[dotClass, { stale: containerStale }]" aria-hidden="true" />
             {{ statusText }}<span v-if="card.containerName" class="status-container"> · {{ card.containerName }}</span>
           </div>
         </div>
@@ -566,6 +581,30 @@ function onClick() {
 }
 .status-dot.health-unknown {
   background: var(--text-3);
+  opacity: 0.55;
+}
+/* stale（快照首绘/后端旧数据）：空心环 + 变淡，桌面移动都看得出
+   是上次状态而非实时；新鲜数据到达后类移除、恢复实心。 */
+.status-dot.stale {
+  background: transparent;
+  opacity: 0.75;
+  box-shadow: inset 0 0 0 2px var(--text-3);
+}
+.status-dot.running.stale {
+  box-shadow: inset 0 0 0 2px var(--green);
+}
+.status-dot.transitional.stale {
+  box-shadow: inset 0 0 0 2px var(--amber);
+}
+.status-dot.health-ok.stale {
+  box-shadow: inset 0 0 0 2px var(--green);
+}
+.status-dot.health-down.stale {
+  box-shadow: inset 0 0 0 2px var(--red);
+}
+.metrics.stale,
+.mini-cpu.stale,
+.container-state.stale {
   opacity: 0.55;
 }
 .status-dot.inline {

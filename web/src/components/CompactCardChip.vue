@@ -18,8 +18,10 @@ const props = withDefaults(
     dropBefore: boolean
     dropAfter: boolean
     health?: CardHealth | null
+    /** 健康点为快照首绘（更新中）：空心变淡 */
+    healthStale?: boolean
   }>(),
-  { health: null },
+  { health: null, healthStale: false },
 )
 
 const emit = defineEmits<{
@@ -57,9 +59,13 @@ const healthDotClass = computed(() => {
 })
 const healthText = computed(() => {
   if (!props.health) return ''
-  if (props.health.status === 'ok') return '在线'
-  if (props.health.status === 'down') return '无法访问'
-  return '健康状态检测中…'
+  const base =
+    props.health.status === 'ok'
+      ? '在线'
+      : props.health.status === 'down'
+        ? '无法访问'
+        : '健康状态检测中…'
+  return props.healthStale ? `${base} · 上次状态，更新中` : base
 })
 
 const {
@@ -110,7 +116,7 @@ function onClick() {
     <span v-else-if="resolved.text" class="chip-icon text">{{ resolved.text }}</span>
     <span v-else class="chip-icon letter" :style="tileStyle">{{ initial }}</span>
     <span class="chip-name">{{ card.name }}</span>
-    <span v-if="healthDotClass" class="chip-health dyn-status" :class="healthDotClass" :data-status="healthText" aria-hidden="true" />
+    <span v-if="healthDotClass" class="chip-health dyn-status" :class="[healthDotClass, { stale: healthStale }]" :data-status="healthText" aria-hidden="true" />
 
     <span v-if="editMode" class="chip-actions" @click.stop>
       <button class="icon-btn" title="前移" aria-label="前移" @click="emit('move', card, -1)">←</button>
@@ -212,6 +218,17 @@ function onClick() {
 }
 .chip-health.health-down {
   background: var(--red);
+}
+.chip-health.stale {
+  background: transparent;
+  opacity: 0.75;
+  box-shadow: inset 0 0 0 2px var(--text-3);
+}
+.chip-health.health-ok.stale {
+  box-shadow: inset 0 0 0 2px var(--green);
+}
+.chip-health.health-down.stale {
+  box-shadow: inset 0 0 0 2px var(--red);
 }
 .chip-actions {
   display: inline-flex;

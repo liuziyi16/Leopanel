@@ -214,14 +214,17 @@ func (s *Server) mcpAlignTools() []mcpTool {
 
 		// --- containers ---
 		{
-			Name: "list_containers", Description: "Docker 容器列表与 CPU/RAM 占用、运行状态（docker.sock 未挂载时 available=false）；controlEnabled 表示启停开关是否已开启",
+			Name: "list_containers", Description: "Docker 容器列表与 CPU/RAM 占用、运行状态（docker.sock 未挂载时 available=false）；权威读数：缓存过期时等刷新完成才返回，不给旧数据；fetchedAt 为取数时间、stale 恒为 false；controlEnabled 表示启停开关是否已开启",
 			Schema: objSchema(map[string]any{}),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
-				containers, err := s.listContainersCached(ctx)
+				res := s.listContainersFresh(ctx)
+				containers, err := res.containers, res.err
 				resp := map[string]any{
 					"available":      err == nil,
 					"controlEnabled": s.containerControlEnabled(),
 					"containers":     containers,
+					"stale":          res.stale,
+					"fetchedAt":      formatFetchedAt(res.fetchedAt),
 				}
 				if err != nil {
 					resp["error"] = err.Error()

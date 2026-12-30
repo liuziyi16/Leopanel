@@ -20,6 +20,18 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ refresh: [] }>()
 
+/* stale：后端供旧数据刷新中，或本地 widget-data 快照首绘
+ * （fetchedAt 超过一个刷新周期量级）——都标「更新中」+ 变淡，
+ * 与绑定卡片同一口径，不冒充实时。 */
+const isStale = computed(() => {
+  const d = props.data
+  if (!d?.available) return false
+  if (d.stale) return true
+  if (!d.fetchedAt) return false
+  const age = Date.now() - Date.parse(d.fetchedAt)
+  return Number.isFinite(age) && age > 15_000
+})
+
 const status = computed<'ok' | 'warn' | 'bad' | 'none'>(() => {
   const d = props.data
   if (!d) return 'none'
@@ -184,7 +196,7 @@ function barClass(percent: number | null): string {
       <div v-if="!data.available" class="unavailable">
         <span class="faint">—</span>
         <span class="small muted">
-          Docker 不可用（docker.sock 未挂载或连接失败），容器状态无法读取。若刚重启过 Docker，重启 Leopanel 容器重新挂载 socket 后刷新即可。
+          docker.sock 未挂载，容器状态不可用（端口清单同理）。挂载后刷新即可。
         </span>
         <span v-if="data.error" class="faint small mono">{{ data.error }}</span>
       </div>
@@ -194,8 +206,9 @@ function barClass(percent: number | null): string {
           <span class="muted small">运行中</span>
           <span v-if="data.abnormal" class="chip red">{{ data.abnormal }} 异常</span>
           <span v-else class="chip green">全部正常</span>
+          <span v-if="isStale" class="chip stale-chip" title="上次状态，正在更新">更新中</span>
         </div>
-        <div class="container-grid">
+        <div class="container-grid" :class="{ stale: isStale }">
           <article
             v-for="c in data.containers"
             :key="c.id"
@@ -533,4 +546,13 @@ function barClass(percent: number | null): string {
   }
 }
 
+.stale-chip {
+  color: var(--text-3);
+  border: 1px dashed color-mix(in srgb, var(--text-3) 55%, transparent);
+  background: transparent;
+}
+.container-grid.stale .usage,
+.container-grid.stale .state-dot {
+  opacity: 0.55;
+}
 </style>

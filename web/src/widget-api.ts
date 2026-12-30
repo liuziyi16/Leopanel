@@ -94,6 +94,9 @@ export interface DockerContainersData {
   total: number
   abnormal: number
   containers: ContainerInfo[]
+  /** 上次成功取数时间（RFC3339）；stale=true 表示旧数据、后台刷新中 */
+  fetchedAt?: string
+  stale?: boolean
 }
 
 export interface HealthCheckData {
@@ -176,6 +179,10 @@ export interface ContainersResponse {
   error?: string
   controlEnabled: boolean
   containers: ContainerInfo[]
+  /** stale=true：后端供上次成功列表、后台刷新中，前端应短间隔再拉 */
+  stale?: boolean
+  fetchedAt?: string
+  refreshError?: string
 }
 
 export type ContainerAction = 'start' | 'stop' | 'restart'

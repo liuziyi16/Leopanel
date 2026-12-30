@@ -57,24 +57,34 @@ func TestContainersCache(t *testing.T) {
 	if hits.Load() != 1 {
 		t.Fatalf("hits = %d, want 1 (cached)", hits.Load())
 	}
-	now = now.Add(2 * time.Second) // past TTL
-	get()
-	if hits.Load() != 2 {
-		t.Fatalf("hits = %d, want 2 after TTL", hits.Load())
+	now = now.Add(2 * time.Second) // past TTL: stale now, refresh behind
+	code, body = get()
+	if code != 200 || !strings.Contains(body, `"stale":true`) ||
+		!strings.Contains(body, "nocodb") {
+		t.Fatalf("stale response: %d %s", code, body)
 	}
-	// Errors are cached only 2s.
+	waitFlightDone(t, srv)
+	if hits.Load() != 2 {
+		t.Fatalf("hits = %d, want 2 after TTL refresh", hits.Load())
+	}
+	// A failed refresh keeps serving the last success as stale
+	// (never flips to available:false), throttled for 2s.
 	fail.Store(true)
 	now = now.Add(6 * time.Second)
+	get() // triggers the failing refresh
+	waitFlightDone(t, srv)
 	code, body = get()
-	if code != 200 || !strings.Contains(body, `"available":false`) {
-		t.Fatalf("error response: %d %s", code, body)
+	if code != 200 || !strings.Contains(body, `"available":true`) ||
+		!strings.Contains(body, `"stale":true`) ||
+		!strings.Contains(body, "refreshError") {
+		t.Fatalf("stale-on-error response: %d %s", code, body)
 	}
-	get()
 	if hits.Load() != 3 {
-		t.Fatalf("hits = %d, want 3 (error cached)", hits.Load())
+		t.Fatalf("hits = %d, want 3 (refresh throttled)", hits.Load())
 	}
 	now = now.Add(3 * time.Second)
 	get()
+	waitFlightDone(t, srv)
 	if hits.Load() != 4 {
 		t.Fatalf("hits = %d, want 4 after error TTL", hits.Load())
 	}

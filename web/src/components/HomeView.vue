@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 defineOptions({ name: 'HomeView' })
-import { api, ApiError, peekSnapshot } from '../api'
+import { api, ApiError, peekSnapshot, readLocalCache, writeLocalCache } from '../api'
 import { useNetwork } from '../composables/useNetwork'
 import {
   SEARCH_ENGINES,
@@ -34,6 +34,11 @@ import type {
 } from '../types'
 import { copyText, isImeComposing, normalizeUrl, sessionGet, sessionSet } from '../utils'
 import { widgetApi, type ContainerInfo } from '../widget-api'
+import {
+  STATUS_SNAPSHOT_MAX_AGE_MS,
+  snapshotUsable,
+  staleRetryDelay,
+} from '../status-snapshot'
 import NotificationEntry from './NotificationEntry.vue'
 import BookmarkImportModal from './BookmarkImportModal.vue'
 import CompactCardChip from './CompactCardChip.vue'
@@ -362,7 +367,23 @@ async function copyCardLink(card: Card, raw: string) {
 }
 
 /* ---------- 卡片健康状态点轮询（60s，与后端缓存对齐；页面隐藏暂停） ---------- */
-const healthByCard = ref<Record<number, CardHealth>>({})
+/* 重开页签快照首绘：上次成功结果（30 分钟内）先画点位并标 stale
+ * （空心变淡 +「上次状态，更新中」），网络响应回来覆盖并去标识；
+ * 登出随 clearSnapshots 清除。 */
+interface HealthSnapshot {
+  fetchedAt: string
+  items: CardHealth[]
+}
+const healthSnap = readLocalCache<HealthSnapshot>(
+  'cards-health',
+  STATUS_SNAPSHOT_MAX_AGE_MS,
+)
+const healthByCard = ref<Record<number, CardHealth>>(
+  healthSnap && snapshotUsable(healthSnap.fetchedAt, Date.now())
+    ? Object.fromEntries((healthSnap.items ?? []).map((i) => [i.cardId, i]))
+    : {},
+)
+const healthStale = ref(Object.keys(healthByCard.value).length > 0)
 const healthEnabled = computed(() => panelSettings.value?.cardHealthCheck ?? true)
 let healthTimer: ReturnType<typeof setInterval> | null = null
 let healthFetching = false
@@ -374,11 +395,17 @@ async function fetchHealth() {
     const res = await api.cardsHealth()
     if (!res.enabled) {
       healthByCard.value = {}
+      healthStale.value = false
       return
     }
     const map: Record<number, CardHealth> = {}
     for (const item of res.items ?? []) map[item.cardId] = item
     healthByCard.value = map
+    healthStale.value = false
+    writeLocalCache('cards-health', {
+      fetchedAt: new Date().toISOString(),
+      items: res.items ?? [],
+    } satisfies HealthSnapshot)
   } catch (e) {
     if (e instanceof ApiError && e.status === 401 && healthTimer) {
       clearInterval(healthTimer)
@@ -399,6 +426,7 @@ watch(
       clearInterval(healthTimer)
       healthTimer = null
       healthByCard.value = {}
+      healthStale.value = false
     }
   },
   { immediate: true },
@@ -409,11 +437,40 @@ onUnmounted(() => {
 })
 
 /* ---------- 绑定容器的指标轮询（有绑定卡片才轮询，10s，页面隐藏暂停） ---------- */
-const containers = ref<ContainerInfo[]>([])
+/* 重开页签快照首绘：上次成功列表（按后端 fetchedAt 计龄，30 分钟
+ * 内）同步画出状态点/CPU/RAM 并标 stale（变淡 +「更新中」），
+ * 网络响应覆盖。containersLoaded 只认新鲜网络响应——快照/后端
+ * stale 里没有的容器不报「未找到容器」，等新鲜列表定论。 */
+interface ContainersSnapshot {
+  fetchedAt: string
+  containers: ContainerInfo[]
+}
+const containersSnap = readLocalCache<ContainersSnapshot>(
+  'containers-status',
+  STATUS_SNAPSHOT_MAX_AGE_MS,
+)
+const containersSnapUsable =
+  !!containersSnap && snapshotUsable(containersSnap.fetchedAt, Date.now())
+const containers = ref<ContainerInfo[]>(
+  containersSnapUsable ? (containersSnap.containers ?? []) : [],
+)
+const containersStale = ref(containersSnapUsable && containers.value.length > 0)
 const containersLoaded = ref(false)
 const hasBoundCards = computed(() => cards.value.some((c) => c.containerName?.trim()))
 let containerTimer: ReturnType<typeof setInterval> | null = null
 let containerFetching = false
+let staleRetryTimer: ReturnType<typeof setTimeout> | null = null
+let staleRetryAttempt = 0
+
+function scheduleStaleRetry() {
+  const delay = staleRetryDelay(staleRetryAttempt)
+  if (delay === null || staleRetryTimer) return
+  staleRetryAttempt++
+  staleRetryTimer = setTimeout(() => {
+    staleRetryTimer = null
+    void fetchContainers()
+  }, delay)
+}
 
 async function fetchContainers() {
   if (containerFetching || document.hidden || !homeActive.value) return
@@ -421,15 +478,39 @@ async function fetchContainers() {
   try {
     const res = await widgetApi.containers()
     containers.value = res.containers ?? []
+    if (res.available) {
+      containersStale.value = !!res.stale
+      if (res.fetchedAt) {
+        writeLocalCache('containers-status', {
+          fetchedAt: res.fetchedAt,
+          containers: containers.value,
+        } satisfies ContainersSnapshot)
+      }
+      if (res.stale) {
+        // 后端供旧数据、后台刷新中：短间隔再拉拿新鲜的，
+        // 不干等 10s 轮询；有界次数，之后回常规轮询。
+        scheduleStaleRetry()
+      } else {
+        staleRetryAttempt = 0
+        containersLoaded.value = true
+      }
+    } else {
+      // docker 不可用是新鲜结论：卡片显示「未找到容器」
+      containersStale.value = false
+      staleRetryAttempt = 0
+      containersLoaded.value = true
+    }
   } catch (e) {
     if (e instanceof ApiError && e.status === 401 && containerTimer) {
       clearInterval(containerTimer)
       containerTimer = null
     }
-    // 拉不到就保留上次数据；首次失败则卡片显示「未找到容器」
-    if (!containersLoaded.value) containers.value = []
+    // 拉不到就保留上次数据（快照首绘的继续标 stale）；
+    // 无任何数据时才定论「未找到容器」
+    if (!containersLoaded.value && containers.value.length === 0) {
+      containersLoaded.value = true
+    }
   } finally {
-    containersLoaded.value = true
     containerFetching = false
   }
 }
@@ -455,6 +536,8 @@ onMounted(() => document.addEventListener('visibilitychange', onVisibilityChange
 onUnmounted(() => {
   if (containerTimer) clearInterval(containerTimer)
   containerTimer = null
+  if (staleRetryTimer) clearTimeout(staleRetryTimer)
+  staleRetryTimer = null
   document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 
@@ -1139,6 +1222,7 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
             :drop-before="dropCard?.id === card.id && dropCard.pos === 'before'"
             :drop-after="dropCard?.id === card.id && dropCard.pos === 'after'"
             :health="healthEnabled ? (healthByCard[card.id] ?? null) : null"
+            :health-stale="healthStale"
             @click="openCard"
             @open-url="openCardUrl"
             @open-window="openCardInWindow"
@@ -1165,7 +1249,9 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
             :drop-after="dropCard?.id === card.id && dropCard.pos === 'after'"
             :container="containerFor(card)"
             :container-missing="containerMissingFor(card)"
+            :container-stale="containersStale"
             :health="healthEnabled ? (healthByCard[card.id] ?? null) : null"
+            :health-stale="healthStale"
             @click="openCard"
             @open-url="openCardUrl"
             @open-window="openCardInWindow"

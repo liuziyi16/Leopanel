@@ -35,11 +35,12 @@ type Server struct {
 
 	// Media proxy/cache (wallpaper + site icons). Fields are injectable
 	// for tests; zero values use production endpoints/clients.
-	// Containers list cache (5s; see containers.go).
+	// Containers list cache (5s fresh + stale-while-revalidate; see containers.go).
 	containersMu     sync.Mutex
 	containersCache  containersCacheEntry
 	containersFetch  func(ctx context.Context, socket string) ([]widgets.Container, error)
-	containersFlight chan struct{} // non-nil while a fetch is in flight
+	containersFlight *containersFlight // non-nil while a fetch is in flight
+	containersGen    uint64            // bumped on invalidate; pre-action flights must not refill
 
 	mediaMu      sync.Mutex
 	iconFailures map[string]time.Time

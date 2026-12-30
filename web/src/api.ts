@@ -127,7 +127,13 @@ export function peekSnapshot<T>(path: SnapshotPath): T | null {
 
 /* 任意键本地缓存（小组件 data 等动态键）：与快照同前缀/同上限，
  * 登出时随 clearSnapshots 一并清掉登记过的键。 */
-const localCacheKeys = new Set<string>()
+// 已知键预登记：即使本会话还没读过（如直接登出），clearSnapshots
+// 也能清掉上次会话留下的状态快照。
+const localCacheKeys = new Set<string>([
+  'widget-data',
+  'containers-status',
+  'cards-health',
+])
 export function readLocalCache<T>(key: string, maxAgeMs = SNAPSHOT_MAX_AGE_MS): T | null {
   localCacheKeys.add(key)
   try {

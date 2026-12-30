@@ -320,6 +320,15 @@ func ContainerAction(ctx context.Context, socketPath, id, action string) error {
 
 // --- docker-containers widget ---
 
+// ContainerList is one container-list answer with freshness, shared
+// by the bound cards, this widget and MCP (single source, same
+// stale labelling everywhere).
+type ContainerList struct {
+	Containers []Container
+	FetchedAt  string // RFC3339 of last successful fetch, "" when never
+	Stale      bool   // served past the fresh TTL while refreshing
+}
+
 type dockerWidgetData struct {
 	Available  bool        `json:"available"`
 	Error      string      `json:"error,omitempty"`
@@ -327,6 +336,18 @@ type dockerWidgetData struct {
 	Total      int         `json:"total"`
 	Abnormal   int         `json:"abnormal"`
 	Containers []Container `json:"containers"` // abnormal first, then running/stopped
+	FetchedAt  string      `json:"fetchedAt,omitempty"`
+	Stale      bool        `json:"stale,omitempty"`
+}
+
+// CacheTTLSeconds: a stale payload must not sit in the engine cache
+// for the full refresh interval — retry in 2s so the widget turns
+// fresh as soon as the background refresh lands.
+func (d dockerWidgetData) CacheTTLSeconds() int {
+	if d.Stale {
+		return 2
+	}
+	return 0
 }
 
 func isAbnormalState(state string) bool {
@@ -344,13 +365,14 @@ func dockerContainersWidget() *Widget {
 			{Key: "refreshSec", Label: "刷新间隔（秒）", Type: "number", Default: 10},
 		},
 		Fetch: func(ctx context.Context, deps *Deps, _ map[string]any) (any, error) {
-			var containers []Container
+			var list ContainerList
 			var err error
 			if deps.Containers != nil {
-				containers, err = deps.Containers(ctx)
+				list, err = deps.Containers(ctx)
 			} else {
-				containers, err = ListContainersWithStats(ctx, deps.DockerSocket)
+				list.Containers, err = ListContainersWithStats(ctx, deps.DockerSocket)
 			}
+			containers := list.Containers
 			if err != nil {
 				// Degrade as data, not an envelope error: the card explains
 				// the missing socket instead of looking broken.
@@ -358,7 +380,7 @@ func dockerContainersWidget() *Widget {
 					Containers: []Container{}}, nil
 			}
 			data := dockerWidgetData{Available: true, Total: len(containers),
-				Containers: []Container{}}
+				Containers: []Container{}, FetchedAt: list.FetchedAt, Stale: list.Stale}
 			for _, c := range containers {
 				if c.State == "running" {
 					data.Running++

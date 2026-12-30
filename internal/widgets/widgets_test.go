@@ -491,6 +491,28 @@ func TestDockerListAndAction(t *testing.T) {
 	}
 }
 
+// Stale container lists pass through the widget with their label and
+// shorten the engine cache so the widget turns fresh promptly.
+func TestDockerWidgetStalePassthrough(t *testing.T) {
+	engine := NewEngine(&Deps{Containers: func(context.Context) (ContainerList, error) {
+		return ContainerList{
+			Containers: []Container{{Name: "app", State: "running"}},
+			FetchedAt:  "2026-12-30T12:00:00Z",
+			Stale:      true,
+		}, nil
+	}})
+	res := engine.Data(context.Background(), store.WidgetInstance{
+		ID: 9, WidgetID: "docker-containers",
+	}, false)
+	data := res.Data.(dockerWidgetData)
+	if !data.Available || !data.Stale || data.FetchedAt == "" || data.Total != 1 {
+		t.Fatalf("stale widget data = %+v", data)
+	}
+	if data.CacheTTLSeconds() != 2 {
+		t.Fatalf("stale cache TTL = %d, want 2", data.CacheTTLSeconds())
+	}
+}
+
 func TestNASStatusParsing(t *testing.T) {
 	proc := t.TempDir()
 	sys := t.TempDir()

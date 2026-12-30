@@ -16,6 +16,7 @@ import WidgetShell from './WidgetShell.vue'
 import WidgetCollapseWrap from './WidgetCollapseWrap.vue'
 import { isWidgetCollapsed } from '../../composables/useWidgetCollapse'
 import { storageGet, storageSet } from '../../utils'
+import { staleRetryDelay } from '../../status-snapshot'
 import { widgetComponents } from './registry'
 
 /**
@@ -80,6 +81,28 @@ function refreshSecOf(inst: WidgetInstance): number {
   return Math.min(300, Math.max(5, base))
 }
 
+/* Docker 小组件拿到后端 stale 列表时短间隔再拉（有界），
+ * 与绑定卡片同一口径，不干等刷新周期。 */
+const staleRetryAttempts = new Map<number, number>()
+const staleRetryTimers = new Map<number, number>()
+function maybeStaleRetry(inst: WidgetInstance, data: WidgetData) {
+  if (inst.widgetId !== 'docker-containers') return
+  const payload = data.data as { stale?: boolean } | null
+  if (!data.ok || !payload?.stale) {
+    staleRetryAttempts.delete(inst.id)
+    return
+  }
+  const attempt = staleRetryAttempts.get(inst.id) ?? 0
+  const delay = staleRetryDelay(attempt)
+  if (delay === null || staleRetryTimers.has(inst.id)) return
+  staleRetryAttempts.set(inst.id, attempt + 1)
+  const timer = window.setTimeout(() => {
+    staleRetryTimers.delete(inst.id)
+    if (!disposed && shouldPoll(inst)) void fetchData(inst)
+  }, delay)
+  staleRetryTimers.set(inst.id, timer)
+}
+
 async function fetchData(inst: WidgetInstance, force = false) {
   if (disposed) return
   if (fetchingIds.value[inst.id] && !force) return // per-id 在途守卫
@@ -91,6 +114,7 @@ async function fetchData(inst: WidgetInstance, force = false) {
     if (disposed || fetchSeq.get(inst.id) !== seq) return
     dataById.value[inst.id] = data
     if (data.ok) writeLocalCache('widget-data', dataById.value)
+    maybeStaleRetry(inst, data)
   } catch (e) {
     if (disposed || fetchSeq.get(inst.id) !== seq) return
     if (e instanceof ApiError && e.status === 401) {
@@ -113,6 +137,8 @@ async function fetchData(inst: WidgetInstance, force = false) {
 function stopAllPolling() {
   disposed = true
   for (const id of [...timers.keys()]) clearTimer(id)
+  for (const timer of staleRetryTimers.values()) window.clearTimeout(timer)
+  staleRetryTimers.clear()
 }
 
 function schedule(inst: WidgetInstance) {
@@ -152,7 +178,13 @@ function syncPolling() {
   }
   for (const inst of instances.value) {
     if (!shouldPoll(inst)) continue
-    if (!dataById.value[inst.id]) void fetchData(inst)
+    // 无数据立即取；本地缓存首绘但已超过一个刷新周期也立即后台
+    // 刷新（重开页签不干等周期，旧数据带 stale 标识先画）。
+    const env = dataById.value[inst.id]
+    const ageMs = env?.fetchedAt ? Date.now() - Date.parse(env.fetchedAt) : Infinity
+    if (!env || !(ageMs >= 0 && ageMs < refreshSecOf(inst) * 1000)) {
+      void fetchData(inst)
+    }
     if (!timers.has(inst.id)) schedule(inst)
   }
 }
