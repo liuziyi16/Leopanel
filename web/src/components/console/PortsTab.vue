@@ -774,7 +774,8 @@ tr.conflict td {
   /* 吸顶时下方表格滚动穿过：实底 + 强阴影保证文字/按钮可读，
      不被透出内容干扰（.glass 的半透底在静止时好看、吸顶时发糊） */
   background: var(--surface-solid);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
 }
 @media (max-width: 720px) {
   .batch-bar {

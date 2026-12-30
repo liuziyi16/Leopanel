@@ -811,7 +811,8 @@ function levelLabel(level: string): string {
   border-radius: var(--radius-sm);
   font-size: 13.5px;
   background: var(--surface-solid);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
 }
 .list-head {
   display: flex;

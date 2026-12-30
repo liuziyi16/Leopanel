@@ -765,8 +765,9 @@ function stateCls(state: TorrentState): string {
   margin-left: -24px;
   margin-right: -24px;
   padding: 8px 24px;
-  background: var(--surface-solid);
-  box-shadow: 0 10px 18px -14px rgba(0, 0, 0, 0.35);
+  background: var(--bar-bg);
+  border-bottom: 1px solid var(--border-strong);
+  box-shadow: 0 14px 28px -14px rgba(0, 0, 0, 0.35);
 }
 .search-field {
   flex: 1;

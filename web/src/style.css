@@ -11,6 +11,11 @@
   --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
     'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* 压在滚动内容之上的操作条/浮层底色：实底微染，与弹窗/页面底色
+   * 可区分但克制（浅色略深、深色略亮，壁纸模式 surface-solid 不变
+   * 故同样成立）；浮层近实底，内容文字不可读穿透。 */
+  --bar-bg: color-mix(in srgb, var(--surface-solid) 94%, var(--text) 6%);
+  --popover-bg: color-mix(in srgb, var(--surface-solid) 93%, transparent);
   /* 布局密度变量（标准档为默认值，data-density 切换） */
   --density-card-gap: 14px;
   --density-card-pad-y: 13px;
@@ -458,9 +463,9 @@ textarea:disabled {
   top: calc(var(--topbar-height, 57px) + 8px);
   z-index: 40;
   background: var(--surface-solid);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
 }
 @media (max-width: 720px) {
   .sticky-bar {
@@ -568,6 +573,10 @@ table.data tbody tr:hover {
   max-width: 440px;
   max-height: calc(100vh - 40px);
   overflow-y: auto;
+  /* 吸顶头/吸底脚伪元素向两侧外扩实底（见 .modal-foot::before），
+   * 横向裁掉外扩部分，免得撑出横向滚动条；内部表格的横滚在
+   * .table-wrap 自己的容器里，不受影响。 */
+  overflow-x: hidden;
   background: var(--surface-solid);
   border: 1px solid var(--border);
   border-radius: 18px;
@@ -594,14 +603,36 @@ table.data tbody tr:hover {
   justify-content: space-between;
   /* 吸顶：长弹窗（卡片编辑/下载器详情等）滚动时标题与关闭钮常驻，
    * 不用滚回顶部关。负边距吃掉 .modal-card 的 padding，让实底
-   * 铺满卡宽、内容从其下滚过不透出；top:0 即贴卡片上沿。 */
+   * 铺满卡宽、内容从其下滚过不透出；top:0 即贴卡片上沿。
+   * 与吸底脚成对：微染实底 + 强边框 + 足够阴影，与弹窗内容有
+   * 明确分界（此前同色无边框、阴影极淡，条融进弹窗不明显）；
+   * 短弹窗不滚动时只是克制的标题带，不突兀。 */
   position: sticky;
   top: 0;
   z-index: 6;
+  isolation: isolate;
   margin: -22px -24px 16px;
   padding: 22px 24px 12px;
-  background: var(--surface-solid);
-  box-shadow: 0 10px 18px -14px rgba(0, 0, 0, 0.35);
+  background: var(--bar-bg);
+  border-bottom: 1px solid var(--border-strong);
+}
+/* 伪元素向四周外扩实底：条在居中限宽的表单里时（卡片编辑
+ * .editor 680px 居中于 860px 宽弹窗）负边距只到表单边，两侧
+ * 各留约 42px 空档，滚动内容从条两侧透出；外扩后铺满卡宽，
+ * 多余部分被 .modal-card 的 overflow 裁掉。上扩同时兜住
+ * sticky 几何在条上方留的任何缝隙。阴影挂在伪元素上，
+ * 分界线与阴影随实底一起横贯整卡。 */
+.modal-head::before {
+  content: '';
+  position: absolute;
+  top: -24px;
+  bottom: 0;
+  left: -80px;
+  right: -80px;
+  z-index: -1;
+  background: inherit;
+  border-bottom: inherit;
+  box-shadow: 0 14px 28px -14px rgba(0, 0, 0, 0.35);
 }
 .modal-head h3 {
   margin: 0;
@@ -615,14 +646,31 @@ table.data tbody tr:hover {
   /* 吸底：长弹窗滚动到中段时保存/取消/导入等主操作常驻底部，
    * 不用滚到最底（卡片编辑、Docker 向导、书签导入、重要日期）。
    * 负边距吃掉 .modal-card 的 padding 实底铺满卡宽，bottom:0
-   * 贴卡片下沿，按钮与下沿的距离 = 原 padding-bottom。 */
+   * 贴卡片下沿，按钮与下沿的距离 = 原 padding-bottom。
+   * 与吸顶头成对的微染实底 + 强边框 + 阴影（见 .modal-head）。 */
   position: sticky;
   bottom: 0;
   z-index: 6;
+  isolation: isolate;
   margin: 20px -24px -22px;
   padding: 12px 24px 22px;
-  background: var(--surface-solid);
-  box-shadow: 0 -10px 18px -14px rgba(0, 0, 0, 0.35);
+  background: var(--bar-bg);
+  border-top: 1px solid var(--border-strong);
+}
+/* 同 .modal-head::before：外扩实底铺满卡宽，遮住限宽表单两侧
+ * 空档与条下方任何缝隙，滚动内容不再从条下/条边透出；
+ * 条是弹窗最后一块，下扩部分只会被卡片下沿裁掉。 */
+.modal-foot::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: -24px;
+  left: -80px;
+  right: -80px;
+  z-index: -1;
+  background: inherit;
+  border-top: inherit;
+  box-shadow: 0 -14px 28px -14px rgba(0, 0, 0, 0.35);
 }
 .form-row {
   display: grid;

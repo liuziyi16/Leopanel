@@ -2801,7 +2801,7 @@ kbd {
   align-items: center;
   gap: 8px;
   padding: 12px 22px;
-  border: none;
+  border: 1px solid rgba(255, 255, 255, 0.45);
   border-radius: 999px;
   background: var(--accent, #ea580c);
   color: #fff;

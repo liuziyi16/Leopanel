@@ -37,7 +37,7 @@ const emit = defineEmits<{ select: [item: CardMenuItem] }>()
   z-index: 300;
   padding: 5px;
   border-radius: 12px;
-  background: var(--surface);
+  background: var(--popover-bg);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-lg);
   backdrop-filter: blur(18px) saturate(1.5);

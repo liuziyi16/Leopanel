@@ -548,6 +548,8 @@ onBeforeUnmount(() => {
   gap: 2px;
   padding: 6px;
   border-radius: 18px;
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-lg);
   max-height: min(78vh, 640px);
   overflow-y: auto;
   overflow-x: hidden;

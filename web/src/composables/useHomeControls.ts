@@ -162,9 +162,22 @@ export function registerSearchHandlers(handlers: {
   }
 }
 
-/** 点选下拉结果：先关下拉并失焦，再交给 HomeView 打开卡片 */
-export function pickSearchResult(result: HomeSearchResult) {
+/**
+ * 跳转成功后清空搜索词：下拉随 searching 变 false 关闭、站内过滤
+ * 解除（卡片恢复全部显示）。只在真正跳走后调用——没跳成（引擎未
+ * 配置/模板不支持/无匹配/弹窗被拦截）保留搜索词，免得重打。
+ * 焦点由调用方决定：站内打开卡片已失焦，网络新标签跳转后失焦，
+ * 回到本页搜索框是空的、不抢焦点。
+ */
+export function clearSearchAfterJump() {
+  search.value = ''
+  searchActiveIndex.value = 0
   searchDropdownDismissed.value = true
+}
+
+/** 点选下拉结果：清空搜索词、关下拉并失焦，再交给 HomeView 打开卡片 */
+export function pickSearchResult(result: HomeSearchResult) {
+  clearSearchAfterJump()
   blurSearchInput()
   pickHandler?.(result)
 }

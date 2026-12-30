@@ -223,7 +223,7 @@ const overlay = useModalOverlay(() => emit('close'), backdropEl)
 .quick-launcher {
   width: min(560px, 100%);
   border-radius: 16px;
-  background: var(--surface);
+  background: var(--popover-bg);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-lg);
   backdrop-filter: blur(20px) saturate(1.5);

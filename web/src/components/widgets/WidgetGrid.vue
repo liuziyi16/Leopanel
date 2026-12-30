@@ -861,9 +861,11 @@ function widgetName(inst: WidgetInstance): string {
   gap: 3px;
   padding: 4px 6px;
   border-radius: 10px;
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--popover-bg);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
   backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   z-index: 2;
 }
 .edit-bar .switch {

@@ -6,6 +6,7 @@ import { useNetwork } from '../composables/useNetwork'
 import {
   SEARCH_ENGINES,
   blurSearchInput,
+  clearSearchAfterJump,
   editMode,
   focusSearchInput,
   launcherOpen,
@@ -218,7 +219,8 @@ onUnmounted(() => {
   resetHomeControls()
 })
 function pickSearchResult(result: SearchResult) {
-  searchDropdownDismissed.value = true
+  // 站内回车打开卡片：清空搜索词解除过滤，失焦不抢回搜索框
+  clearSearchAfterJump()
   blurSearchInput()
   openCard(result.card)
 }
@@ -583,9 +585,18 @@ function onSearchEnter(e?: KeyboardEvent) {
       toast.info('搜索引擎地址模板协议不受支持（仅 http/https）')
       return
     }
-    // 网络搜索按全局打开方式：当前页则本页跳转，新标签/小窗口都开新标签
-    if (panelSettings.value?.defaultOpenMode === 'current') window.location.href = url
-    else window.open(url, '_blank', 'noopener')
+    // 网络搜索按全局打开方式：当前页则本页跳转，新标签/小窗口都开新标签。
+    // 跳转成功后清空搜索词；新标签被浏览器拦截（open 返回 null）算
+    // 没跳成，保留搜索词并提示，免得重打。
+    if (panelSettings.value?.defaultOpenMode === 'current') {
+      clearSearchAfterJump()
+      window.location.href = url
+    } else if (window.open(url, '_blank', 'noopener')) {
+      clearSearchAfterJump()
+      blurSearchInput()
+    } else {
+      toast.info('新标签被浏览器拦截，请允许本站弹窗后重试')
+    }
     return
   }
   const picked =

@@ -579,11 +579,11 @@ function onSearchKeydown(e: KeyboardEvent) {
   z-index: 90;
   padding: 6px;
   border-radius: 16px;
-  border: 1px solid var(--border);
-  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  background: var(--popover-bg);
   backdrop-filter: blur(18px) saturate(1.4);
   -webkit-backdrop-filter: blur(18px) saturate(1.4);
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-lg);
 }
 .search-result {
   display: flex;
