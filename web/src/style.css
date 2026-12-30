@@ -16,6 +16,10 @@
    * 故同样成立）；浮层近实底，内容文字不可读穿透。 */
   --bar-bg: color-mix(in srgb, var(--surface-solid) 94%, var(--text) 6%);
   --popover-bg: color-mix(in srgb, var(--surface-solid) 93%, transparent);
+  /* 弹窗头/脚悬浮玻璃条：半透明底 + backdrop blur，条下内容被
+   * 模糊到不可读、但能感知玻璃下有内容浮动。壁纸模式下弹窗卡
+   * 本身是实底（surface-solid 不变），故同一套参数成立。 */
+  --glass-bar-bg: color-mix(in srgb, var(--surface-solid) 62%, transparent);
   /* 布局密度变量（标准档为默认值，data-density 切换） */
   --density-card-gap: 14px;
   --density-card-pad-y: 13px;
@@ -68,6 +72,13 @@
   --shadow-lg: 0 12px 40px rgba(30, 25, 15, 0.16);
   --input-bg: rgba(255, 255, 255, 0.85);
   --chip-bg: rgba(20, 20, 20, 0.05);
+  /* 玻璃条：白边 + 顶部高光，另加一圈极淡暗描边在白卡上定界 */
+  --glass-bar-border: rgba(255, 255, 255, 0.75);
+  --glass-bar-highlight: rgba(255, 255, 255, 0.9);
+  --glass-bar-sheen: rgba(255, 255, 255, 0.38);
+  --glass-bar-shadow:
+    0 16px 36px rgba(30, 25, 15, 0.2), 0 3px 10px rgba(30, 25, 15, 0.12),
+    0 0 0 1px rgba(20, 20, 20, 0.05);
 }
 
 :root[data-theme='dark'] {
@@ -87,6 +98,13 @@
   --input-bg: rgba(255, 255, 255, 0.05);
   --chip-bg: rgba(255, 255, 255, 0.07);
   --accent-soft: rgba(234, 88, 12, 0.18);
+  /* 玻璃条（深色）：底略透、亮边收敛，投影更深才浮得起来 */
+  --glass-bar-bg: color-mix(in srgb, var(--surface-solid) 60%, transparent);
+  --glass-bar-border: rgba(255, 255, 255, 0.18);
+  --glass-bar-highlight: rgba(255, 255, 255, 0.22);
+  --glass-bar-sheen: rgba(255, 255, 255, 0.1);
+  --glass-bar-shadow:
+    0 16px 36px rgba(0, 0, 0, 0.5), 0 3px 10px rgba(0, 0, 0, 0.35);
 }
 
 * {
@@ -573,9 +591,8 @@ table.data tbody tr:hover {
   max-width: 440px;
   max-height: calc(100vh - 40px);
   overflow-y: auto;
-  /* 吸顶头/吸底脚伪元素向两侧外扩实底（见 .modal-foot::before），
-   * 横向裁掉外扩部分，免得撑出横向滚动条；内部表格的横滚在
-   * .table-wrap 自己的容器里，不受影响。 */
+  /* 横向裁剪兜底，免得悬浮条投影/负边距撑出横向滚动条；
+   * 内部表格的横滚在 .table-wrap 自己的容器里，不受影响。 */
   overflow-x: hidden;
   background: var(--surface-solid);
   border: 1px solid var(--border);
@@ -597,42 +614,43 @@ table.data tbody tr:hover {
 .modal-card.wide {
   max-width: 860px;
 }
+/* 弹窗头/脚：悬浮玻璃条。上一版实底色带横贯贴边、与弹窗下部
+ * 融成一整块（Jackie 反馈太丑）；改成四周内缩的毛玻璃悬浮条——
+ * 半透明底 + blur/saturate，条下滚动内容被模糊到不可读、但能
+ * 感知玻璃下有内容，细亮边 + 顶部高光 + 柔和投影把它从内容
+ * 上托起来，与下面明确分离。backdrop-filter 不支持时先写的
+ * --bar-bg 近实底兜底，文字照样可读。 */
+.modal-head,
+.modal-foot {
+  position: sticky;
+  z-index: 6;
+  border-radius: 16px;
+  border: 1px solid var(--glass-bar-border);
+  background: var(--bar-bg);
+  box-shadow:
+    inset 0 1px 0 var(--glass-bar-highlight),
+    var(--glass-bar-shadow);
+}
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .modal-head,
+  .modal-foot {
+    background:
+      linear-gradient(180deg, var(--glass-bar-sheen), transparent 55%),
+      var(--glass-bar-bg);
+    backdrop-filter: blur(18px) saturate(1.6);
+    -webkit-backdrop-filter: blur(18px) saturate(1.6);
+  }
+}
 .modal-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  /* 吸顶：长弹窗（卡片编辑/下载器详情等）滚动时标题与关闭钮常驻，
-   * 不用滚回顶部关。负边距吃掉 .modal-card 的 padding，让实底
-   * 铺满卡宽、内容从其下滚过不透出；top:0 即贴卡片上沿。
-   * 与吸底脚成对：微染实底 + 强边框 + 足够阴影，与弹窗内容有
-   * 明确分界（此前同色无边框、阴影极淡，条融进弹窗不明显）；
-   * 短弹窗不滚动时只是克制的标题带，不突兀。 */
-  position: sticky;
-  top: 0;
-  z-index: 6;
-  isolation: isolate;
-  margin: -22px -24px 16px;
-  padding: 22px 24px 12px;
-  background: var(--bar-bg);
-  border-bottom: 1px solid var(--border-strong);
-}
-/* 伪元素向四周外扩实底：条在居中限宽的表单里时（卡片编辑
- * .editor 680px 居中于 860px 宽弹窗）负边距只到表单边，两侧
- * 各留约 42px 空档，滚动内容从条两侧透出；外扩后铺满卡宽，
- * 多余部分被 .modal-card 的 overflow 裁掉。上扩同时兜住
- * sticky 几何在条上方留的任何缝隙。阴影挂在伪元素上，
- * 分界线与阴影随实底一起横贯整卡。 */
-.modal-head::before {
-  content: '';
-  position: absolute;
-  top: -24px;
-  bottom: 0;
-  left: -80px;
-  right: -80px;
-  z-index: -1;
-  background: inherit;
-  border-bottom: inherit;
-  box-shadow: 0 14px 28px -14px rgba(0, 0, 0, 0.35);
+  /* 吸顶悬浮：top 与负边距配合，静止和吸顶时距卡片上沿都是
+   * 12px、两侧内缩 12px（卡片 padding 22/24），不贴边融合。
+   * 长弹窗滚动时标题与关闭钮常驻，内容从玻璃下模糊滚过。 */
+  top: 12px;
+  margin: -10px -12px 16px;
+  padding: 11px 14px 11px 18px;
 }
 .modal-head h3 {
   margin: 0;
@@ -641,36 +659,30 @@ table.data tbody tr:hover {
 }
 .modal-foot {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: 10px;
-  /* 吸底：长弹窗滚动到中段时保存/取消/导入等主操作常驻底部，
-   * 不用滚到最底（卡片编辑、Docker 向导、书签导入、重要日期）。
-   * 负边距吃掉 .modal-card 的 padding 实底铺满卡宽，bottom:0
-   * 贴卡片下沿，按钮与下沿的距离 = 原 padding-bottom。
-   * 与吸顶头成对的微染实底 + 强边框 + 阴影（见 .modal-head）。 */
-  position: sticky;
-  bottom: 0;
-  z-index: 6;
-  isolation: isolate;
-  margin: 20px -24px -22px;
-  padding: 12px 24px 22px;
-  background: var(--bar-bg);
-  border-top: 1px solid var(--border-strong);
+  /* 吸底悬浮：bottom 12px 留呼吸感，滚到底也不与卡片下沿
+   * 融合（margin-bottom -10 抵掉部分卡片 padding，静止时
+   * 距下沿同为 12px）。宽度比所在容器宽 24px、左移 12px：
+   * 直挂卡片时两侧内缩 12px；在卡片编辑 680px 居中表单里
+   * 则是 704px 居中悬浮条，两侧留白是悬浮设计的正常样子，
+   * 内容从条侧露出、条覆盖处毛玻璃模糊不透字。 */
+  bottom: 12px;
+  width: calc(100% + 24px);
+  margin: 20px 0 -10px -12px;
+  padding: 10px 12px;
 }
-/* 同 .modal-head::before：外扩实底铺满卡宽，遮住限宽表单两侧
- * 空档与条下方任何缝隙，滚动内容不再从条下/条边透出；
- * 条是弹窗最后一块，下扩部分只会被卡片下沿裁掉。 */
-.modal-foot::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: -24px;
-  left: -80px;
-  right: -80px;
-  z-index: -1;
-  background: inherit;
-  border-top: inherit;
-  box-shadow: 0 -14px 28px -14px rgba(0, 0, 0, 0.35);
+/* 玻璃条上的次按钮也走玻璃底，与条同系但层级清楚；主按钮
+ * 保持强调色实底，删除保持危险色文字。 */
+.modal-foot .btn:not(.btn-primary) {
+  background: color-mix(in srgb, var(--surface-solid) 58%, transparent);
+}
+.modal-foot .btn:not(.btn-primary):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--surface-solid) 82%, transparent);
+}
+.modal-foot .btn-danger:hover:not(:disabled) {
+  background: rgba(220, 38, 38, 0.12);
 }
 .form-row {
   display: grid;
@@ -739,14 +751,24 @@ table.data tbody tr:hover {
     padding: 18px 16px;
     max-height: calc(100dvh - 24px);
   }
-  /* 吸顶头/吸底脚的负边距跟随手机端 padding（18/16） */
+  /* 玻璃悬浮条手机端：内缩 10px、圆角收一点，按钮触控不缩。
+   * 卡片 padding 18/16：头 margin -8/-6 静止距边 10px；
+   * 脚宽 +8 左移 4 两侧内缩 12px，margin-bottom -6 使静止
+   * 距下沿 12px（底部抽屉类 padding 含 safe-area 时再多
+   * 出 safe-area 距离，不贴 Home 指示条）。 */
   .modal-head {
-    margin: -18px -16px 14px;
-    padding: 18px 16px 10px;
+    top: 10px;
+    margin: -8px -6px 14px;
+    padding: 8px 10px 8px 16px;
+    border-radius: 14px;
   }
   .modal-foot {
-    margin: 18px -16px -18px;
-    padding: 10px 16px 18px;
+    bottom: 10px;
+    width: calc(100% + 8px);
+    margin: 18px 0 -6px -4px;
+    padding: 8px;
+    gap: 8px;
+    border-radius: 14px;
   }
   /* 弹窗关闭等图标按钮触控目标 >=40px（视觉字形不变） */
   .icon-btn {

@@ -984,7 +984,9 @@ function stateCls(state: TorrentState): string {
   }
   .task-toolbar {
     gap: 10px;
-    top: 52px;
+    /* 玻璃悬浮头下沿在 66px（top10+高56），toolbar 内容
+     * 起点 = top+8 padding，与头下沿齐平不被玻璃盖住 */
+    top: 58px;
     margin-left: -16px;
     margin-right: -16px;
     padding: 8px 16px;
