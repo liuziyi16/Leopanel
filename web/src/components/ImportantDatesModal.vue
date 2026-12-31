@@ -332,7 +332,7 @@ function onClose() {
 
 <template>
   <Teleport to="body">
-    <Modal title="重要日期提醒" wide @close="onClose">
+    <Modal title="重要日期提醒" wide foot="glass" @close="onClose">
       <!-- 列表视图 -->
       <template v-if="view === 'list'">
         <div v-if="loading" class="state faint">

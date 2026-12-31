@@ -126,7 +126,7 @@ function reset() {
       <p class="faint small" style="margin: 0">
         {{ mode === 'compact' ? '导入的分组已设为紧凑书签展示，可在分组编辑里切换。' : '导入的分组为普通卡片展示，可在分组编辑里切换为紧凑书签。' }}
       </p>
-      <div class="modal-foot">
+      <div class="modal-foot plain">
         <button class="btn" @click="reset">再导入一个文件</button>
         <button class="btn btn-primary" @click="emit('close')">完成</button>
       </div>

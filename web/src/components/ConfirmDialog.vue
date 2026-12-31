@@ -27,9 +27,3 @@ const emit = defineEmits<{ confirm: []; cancel: [] }>()
   </Modal>
 </template>
 
-<style scoped>
-/* 短弹窗不滚动：脚条不需要长表单的滚动预留间距 */
-:deep(.modal-foot) {
-  margin-top: 20px;
-}
-</style>

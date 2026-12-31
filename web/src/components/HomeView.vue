@@ -1394,7 +1394,7 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
             }}
           </p>
         </div>
-        <div class="modal-foot">
+        <div class="modal-foot plain">
           <button type="button" class="btn" @click="groupEditor = null">取消</button>
           <button
             type="submit"

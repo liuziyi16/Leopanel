@@ -2,6 +2,10 @@
 :root {
   --radius: 14px;
   --radius-sm: 10px;
+  --radius-lg: 18px;
+  /* 动效令牌：统一缓动，微交互不再各写各的 ease */
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.3, 0.64, 1);
   --accent: #ea580c;
   --accent-soft: rgba(234, 88, 12, 0.1);
   --green: #16a34a;
@@ -63,13 +67,13 @@
   --surface: rgba(255, 255, 255, 0.72);
   --surface-solid: #ffffff;
   --surface-hover: rgba(255, 255, 255, 0.95);
-  --border: rgba(20, 20, 20, 0.08);
-  --border-strong: rgba(20, 20, 20, 0.16);
+  --border: rgba(20, 20, 20, 0.07);
+  --border-strong: rgba(20, 20, 20, 0.14);
   --text: #1c1a17;
   --text-2: #5c574f;
-  --text-3: #97907f;
-  --shadow: 0 1px 2px rgba(30, 25, 15, 0.05), 0 8px 24px rgba(30, 25, 15, 0.06);
-  --shadow-lg: 0 12px 40px rgba(30, 25, 15, 0.16);
+  --text-3: #8a8375;
+  --shadow: 0 1px 2px rgba(30, 25, 15, 0.04), 0 4px 16px rgba(30, 25, 15, 0.05);
+  --shadow-lg: 0 2px 6px rgba(30, 25, 15, 0.06), 0 16px 44px rgba(30, 25, 15, 0.14);
   --input-bg: rgba(255, 255, 255, 0.85);
   --chip-bg: rgba(20, 20, 20, 0.05);
   /* 玻璃条：白边 + 顶部高光，另加一圈极淡暗描边在白卡上定界 */
@@ -93,8 +97,8 @@
   --text: #f2efe9;
   --text-2: #b3aa9c;
   --text-3: #7d7669;
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.28);
-  --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.5);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.24), 0 4px 16px rgba(0, 0, 0, 0.22);
+  --shadow-lg: 0 2px 6px rgba(0, 0, 0, 0.3), 0 16px 44px rgba(0, 0, 0, 0.46);
   --input-bg: rgba(255, 255, 255, 0.05);
   --chip-bg: rgba(255, 255, 255, 0.07);
   --accent-soft: rgba(234, 88, 12, 0.18);
@@ -131,6 +135,7 @@ body {
   font-size: var(--density-font-size);
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
   min-height: 100vh;
   transition: background-color 0.25s ease, color 0.25s ease;
 }
@@ -230,8 +235,13 @@ textarea {
   border-radius: var(--radius-sm);
   padding: 8px 12px;
   outline: none;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color 0.16s var(--ease), box-shadow 0.16s var(--ease);
   width: 100%;
+}
+input:hover:not(:disabled),
+select:hover:not(:disabled),
+textarea:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--text-3) 55%, transparent);
 }
 input:focus,
 select:focus,
@@ -256,6 +266,7 @@ textarea:disabled {
 .field > span {
   display: block;
   font-size: 13px;
+  font-weight: 550;
   color: var(--text-2);
   margin-bottom: 6px;
 }
@@ -263,6 +274,42 @@ textarea:disabled {
   font-size: 12px;
   color: var(--text-3);
   margin-top: 5px;
+}
+
+/* 排版层级：标题收紧字距、加字重，与正文拉开层级 */
+h1, h2, h3 {
+  letter-spacing: -0.015em;
+  font-weight: 650;
+}
+::selection {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+/* 键盘焦点环统一（此前只有零星组件自带，Tab 导航看不见焦点） */
+button:focus-visible,
+a:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 65%, transparent);
+  outline-offset: 2px;
+}
+/* 细滚动条：默认粗滚动条是廉价感来源之一 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text-3) 45%, transparent) transparent;
+}
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-3) 40%, transparent);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+*::-webkit-scrollbar-track { background: transparent; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 /* ---------- 通用控件 ---------- */
@@ -277,12 +324,17 @@ textarea:disabled {
   border-radius: var(--radius-sm);
   padding: 7px 14px;
   font-size: 14px;
+  font-weight: 550;
   line-height: 1.4;
-  transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+  transition: background 0.16s var(--ease), border-color 0.16s var(--ease),
+    opacity 0.16s var(--ease), transform 0.12s var(--ease), box-shadow 0.16s var(--ease);
   white-space: nowrap;
 }
 .btn:hover:not(:disabled) {
   background: var(--surface-hover);
+}
+.btn:active:not(:disabled) {
+  transform: scale(0.98);
 }
 .btn:disabled {
   opacity: 0.55;
@@ -290,11 +342,14 @@ textarea:disabled {
 }
 .btn-primary {
   background: var(--accent);
-  border-color: var(--accent);
+  border-color: transparent;
   color: #fff;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--accent) 35%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 .btn-primary:hover:not(:disabled) {
-  background: #c2410c;
+  /* 跟随强调色加深（此前写死橙色，换强调色后 hover 色不对） */
+  background: color-mix(in srgb, var(--accent) 88%, #000);
 }
 .btn-danger {
   color: var(--red);
@@ -333,8 +388,9 @@ textarea:disabled {
   background: transparent;
   color: var(--text-2);
   font-size: 14px;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: background 0.16s var(--ease), color 0.16s var(--ease), transform 0.12s var(--ease);
 }
+.icon-btn:active { transform: scale(0.94); }
 .icon-btn:hover {
   background: var(--chip-bg);
   color: var(--text);
@@ -353,6 +409,7 @@ textarea:disabled {
   border-radius: 999px;
   padding: 2px 9px;
   font-size: 12px;
+  font-weight: 550;
   line-height: 1.6;
   white-space: nowrap;
 }
@@ -390,7 +447,7 @@ textarea:disabled {
 .segmented button.active {
   background: var(--surface-solid);
   color: var(--text);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1), 0 0 0 1px var(--border);
   font-weight: 600;
 }
 
@@ -403,7 +460,7 @@ textarea:disabled {
   border: none;
   border-radius: 999px;
   background: var(--border-strong);
-  transition: background 0.18s ease;
+  transition: background 0.2s var(--ease);
   padding: 0;
 }
 .switch::after {
@@ -416,7 +473,7 @@ textarea:disabled {
   border-radius: 50%;
   background: #fff;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
-  transition: transform 0.18s ease;
+  transition: transform 0.22s var(--ease-spring);
 }
 .switch.on {
   background: var(--green);
@@ -482,8 +539,8 @@ textarea:disabled {
   z-index: 40;
   background: var(--surface-solid);
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
 }
 @media (max-width: 720px) {
   .sticky-bar {
@@ -508,8 +565,9 @@ textarea:disabled {
 .empty-state {
   text-align: center;
   color: var(--text-3);
-  padding: 40px 20px;
+  padding: 48px 24px;
   font-size: 14px;
+  line-height: 1.7;
 }
 
 .spinner {
@@ -566,12 +624,14 @@ table.data th {
   text-align: left;
   font-weight: 600;
   font-size: 12.5px;
+  letter-spacing: 0.02em;
   color: var(--text-2);
   padding: 10px 14px;
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
 }
 table.data td {
+  font-variant-numeric: tabular-nums;
   padding: 9px 14px;
   border-bottom: 1px solid var(--border);
   vertical-align: middle;
@@ -620,18 +680,18 @@ table.data tbody tr:hover {
   overflow-x: hidden;
   /* 聚焦/锚点滚动预留关闭圆钮/玻璃脚条高度，输入框不被盖住 */
   scroll-padding-top: 64px;
-  scroll-padding-bottom: 96px;
+  scroll-padding-bottom: 24px;
   background: var(--surface-solid);
   border: 1px solid var(--border);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
   padding: 22px 24px;
-  animation: modal-in 0.16s ease;
+  animation: modal-in 0.2s var(--ease);
 }
 @keyframes modal-in {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(0.99);
+    transform: translateY(6px) scale(0.985);
   }
   to {
     opacity: 1;
@@ -735,6 +795,32 @@ table.data tbody tr:hover {
   margin: 76px 0 -10px -12px;
   padding: 10px 12px;
 }
+/* 只有带玻璃悬浮脚的长弹窗才预留脚条高度；普通小弹窗
+ * 按钮排在内容下方，不需要。 */
+.modal-card:has(.modal-foot:not(.plain)) {
+  scroll-padding-bottom: 96px;
+}
+/* 普通小弹窗脚（.plain）：内容一屏放得下，按钮直接排在
+ * 内容下方，不要玻璃背景条、不要悬浮（Jackie 反馈小弹窗
+ * 背景条蠢且丑）。玻璃条只留给长/滚动型弹窗。 */
+.modal-foot.plain {
+  position: static;
+  width: auto;
+  margin: 20px 0 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.modal-foot.plain .btn:not(.btn-primary) {
+  background: var(--surface);
+}
+.modal-foot.plain .btn:not(.btn-primary):hover:not(:disabled) {
+  background: var(--surface-hover);
+}
 /* 玻璃条上的次按钮也走玻璃底，与条同系但层级清楚；主按钮
  * 保持强调色实底，删除保持危险色文字。 */
 .modal-foot .btn:not(.btn-primary) {
@@ -829,6 +915,15 @@ table.data tbody tr:hover {
     padding: 8px;
     gap: 8px;
     border-radius: 14px;
+  }
+  .modal-foot.plain {
+    width: auto;
+    margin: 16px 0 0;
+    padding: 0;
+    border-radius: 0;
+  }
+  .modal-foot.plain .btn {
+    min-height: 40px;
   }
   /* 弹窗关闭等图标按钮触控目标 >=40px（视觉字形不变） */
   .icon-btn {

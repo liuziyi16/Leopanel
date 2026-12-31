@@ -252,7 +252,7 @@ async function create() {
           {{ s.containerName }}：{{ s.reason }}
         </li>
       </ul>
-      <div class="modal-foot">
+      <div class="modal-foot plain">
         <button class="btn" @click="load">继续添加</button>
         <button class="btn btn-primary" @click="emit('close')">完成</button>
       </div>

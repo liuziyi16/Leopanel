@@ -619,7 +619,7 @@ async function confirmDelete() {
           </label>
         </div>
         <p v-if="formError" class="form-error">{{ formError }}</p>
-        <div class="modal-foot">
+        <div class="modal-foot plain">
           <button type="button" class="btn" @click="editor = null">取消</button>
           <button type="submit" class="btn btn-primary" :disabled="saving">
             <span v-if="saving" class="spinner" />

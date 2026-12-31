@@ -9,14 +9,20 @@ import { useModalOverlay } from '../composables/useOverlay'
 //   内容本身不表明身份时用（如小组件编辑显示小组件名）。
 // - 'plain'：纯文本标题、无 ×（确认框：标题是问题本身，底部
 //   已有取消按钮，× 是重复入口）。
+// foot 形态：默认 'plain'——普通小弹窗按钮直接排在内容下方，
+// 不要玻璃背景条（Jackie 反馈小弹窗背景条蠢且丑）；只有长/
+// 滚动型弹窗（内容滚、按钮需常驻）显式 foot="glass" 用悬浮
+// 玻璃条。按弹窗类型显式标注而非按溢出自动判定：自动判定在
+// 缩放/动态内容增减时背景条会长出来又消失、布局跳动。
 withDefaults(
   defineProps<{
     title: string
     wide?: boolean
     head?: 'close' | 'plain'
     headLabel?: string
+    foot?: 'plain' | 'glass'
   }>(),
-  { wide: false, head: 'close', headLabel: '' },
+  { wide: false, head: 'close', headLabel: '', foot: 'plain' },
 )
 const emit = defineEmits<{ close: [] }>()
 
@@ -38,7 +44,7 @@ const overlay = useModalOverlay(() => emit('close'), backdropEl)
       </div>
       <h3 v-else class="modal-plain-title">{{ title }}</h3>
       <slot />
-      <div v-if="$slots.footer" class="modal-foot">
+      <div v-if="$slots.footer" class="modal-foot" :class="{ plain: foot === 'plain' }">
         <slot name="footer" />
       </div>
     </div>

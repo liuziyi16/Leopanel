@@ -731,7 +731,7 @@ function widgetName(inst: WidgetInstance): string {
             />
           </label>
         </div>
-        <div class="modal-foot">
+        <div class="modal-foot plain">
           <button type="button" class="btn" @click="editor = null">取消</button>
           <button type="submit" class="btn btn-primary" :disabled="saving">
             <span v-if="saving" class="spinner" />
