@@ -195,7 +195,7 @@ func (s *Server) mcpInitialize(params json.RawMessage) map[string]any {
 	return map[string]any{
 		"protocolVersion": version,
 		"capabilities":    map[string]any{"tools": map[string]any{}},
-		"serverInfo":      map[string]any{"name": "leopanel", "version": "0.2.0"},
+		"serverInfo":      map[string]any{"name": "leopanel", "version": s.versionInfo()["version"]},
 		"instructions": "Leopanel 家庭导航面板管理接口：卡片/分组（list_cards/create_card/update_card/move_card、" +
 			"健康点 get_cards_health、常用统计 get_card_usage）、小组件（list_widget_catalog/create_widget/update_widget）、" +
 			"服务集成（list_services/create_service/update_service）、设置与代理路由（get_settings/update_settings、" +
@@ -226,6 +226,7 @@ func objSchema(props map[string]any, required ...string) map[string]any {
 func strProp(desc string) map[string]any {
 	return map[string]any{"type": "string", "description": desc}
 }
+
 // setOtherSlot sets list[idx]=value (empty removes), padding as needed.
 func setOtherSlot(list *[]string, idx int, value string) {
 	for len(*list) <= idx {
@@ -272,6 +273,13 @@ func (s *Server) mcpTools() []mcpTool {
 	}
 	tools := []mcpTool{
 		{
+			Name: "get_version", Description: "面板构建版本：version（CI 镜像为 sha-<短SHA>，与镜像标签一致；本地构建为 dev）+ commit（完整 git SHA，dev 构建为空）。与 GET /api/version、leopanel -v 同源",
+			Schema: objSchema(map[string]any{}),
+			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
+				return s.versionInfo(), nil
+			},
+		},
+		{
 			Name: "list_groups", Description: "列出全部导航分组（含 id、名称、排序 sort、是否折叠 collapsed、图标 icon/iconStyle、是否隐藏标题 hideTitle、显示模式 displayMode card/compact）",
 			Schema: objSchema(map[string]any{}),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
@@ -308,23 +316,23 @@ func (s *Server) mcpTools() []mcpTool {
 			Schema: objSchema(mergeProps(cardProps, map[string]any{"id": intProp("卡片 id")}), "id"),
 			Run: func(ctx context.Context, args json.RawMessage) (any, error) {
 				var a struct {
-					ID             int64   `json:"id"`
-					GroupID        *int64  `json:"groupId"`
-					Name           *string `json:"name"`
-					Icon           *string `json:"icon"`
-					LanURL         *string `json:"lanUrl"`
-					WanURL         *string `json:"wanUrl"`
-					Note           *string `json:"note"`
-					ContainerName  *string `json:"containerName"`
-					Size           *string `json:"size"`
-					IconStyle      *string `json:"iconStyle"`
+					ID             int64     `json:"id"`
+					GroupID        *int64    `json:"groupId"`
+					Name           *string   `json:"name"`
+					Icon           *string   `json:"icon"`
+					LanURL         *string   `json:"lanUrl"`
+					WanURL         *string   `json:"wanUrl"`
+					Note           *string   `json:"note"`
+					ContainerName  *string   `json:"containerName"`
+					Size           *string   `json:"size"`
+					IconStyle      *string   `json:"iconStyle"`
 					CustomURL      *string   `json:"customUrl"`
 					OtherURLs      *[]string `json:"otherUrls"`
-					OpenMode       *string `json:"openMode"`
-					HealthCheckOff *bool    `json:"healthCheckOff"`
-					IpLabelIds     *[]int64 `json:"ipLabelIds"`
-					LabelPort      *int     `json:"labelPort"`
-					LabelScheme    *string  `json:"labelScheme"`
+					OpenMode       *string   `json:"openMode"`
+					HealthCheckOff *bool     `json:"healthCheckOff"`
+					IpLabelIds     *[]int64  `json:"ipLabelIds"`
+					LabelPort      *int      `json:"labelPort"`
+					LabelScheme    *string   `json:"labelScheme"`
 				}
 				if err := json.Unmarshal(args, &a); err != nil {
 					return nil, errors.New("参数无效: " + err.Error())

@@ -181,7 +181,7 @@ func TestBackupExportImportRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(exported, &file); err != nil {
 		t.Fatal(err)
 	}
-	if file["version"].(float64) != 1 || file["exportedAt"] == "" {
+	if file["version"].(float64) != 2 || file["exportedAt"] == "" {
 		t.Fatalf("export header fields: %v", file)
 	}
 	exportedGroups := len(file["groups"].([]any))
@@ -209,12 +209,15 @@ func TestBackupExportImportRoundTrip(t *testing.T) {
 	}
 
 	// Merge: re-importing the panel's own export dedupes by
-	// group name + URL/container instead of appending copies.
+	// group name + URL/container (and the v2 identities: todo list
+	// name, GitHub fullName, …) instead of appending copies.
 	code, out := doJSON(t, http.MethodPost, ts.URL+"/api/backup/import", cookie,
 		importBody("merge", file))
+	wantSkipped := exportedCards + len(file["todoLists"].([]any)) +
+		len(file["githubRepos"].([]any))
 	if code != 200 || int(out["cards"].(float64)) != 0 ||
-		int(out["skippedDuplicates"].(float64)) != exportedCards {
-		t.Fatalf("merge import: %d %v", code, out)
+		int(out["skippedDuplicates"].(float64)) != wantSkipped {
+		t.Fatalf("merge import: %d %v (want skipped %d)", code, out, wantSkipped)
 	}
 	_, cardsBody, _ := getWithCookie(t, ts.URL+"/api/cards", cookie)
 	var cards []map[string]any

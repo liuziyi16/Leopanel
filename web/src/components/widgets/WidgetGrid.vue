@@ -52,6 +52,8 @@ const instances = ref<WidgetInstance[]>(
 )
 const loading = ref(!(snapCatalog && snapInstances))
 const loadError = ref('')
+/* A4：有快照时刷新失败保留网格 + stale 横幅，不整块顶掉 */
+const hasSnapshot = ref(!!(snapCatalog && snapInstances))
 
 const catalogById = computed(() => {
   const map = new Map<string, CatalogWidget>()
@@ -210,13 +212,14 @@ onActivated(() => {
 })
 
 async function load() {
-  if (!instances.value.length) loading.value = true
-  loadError.value = ''
+  if (!instances.value.length && !hasSnapshot.value) loading.value = true
   try {
     const [cat, inst] = await Promise.all([widgetApi.catalog(), widgetApi.instances()])
     if (disposed) return
     catalog.value = cat
     instances.value = [...inst].sort((a, b) => a.sort - b.sort)
+    hasSnapshot.value = true
+    loadError.value = ''
     syncPolling()
   } catch (e) {
     if (!disposed) loadError.value = errorText(e)
@@ -539,11 +542,16 @@ function widgetName(inst: WidgetInstance): string {
       <div class="widget-cell"><div class="skeleton-cell" /></div>
       <div class="widget-cell size-2-1"><div class="skeleton-cell" /></div>
     </div>
-    <div v-else-if="loadError" class="empty-state">
+    <div v-else-if="loadError && !hasSnapshot" class="empty-state load-failed">
       小组件加载失败：{{ loadError }}
       <div style="margin-top: 12px"><button class="btn" @click="load">重试</button></div>
     </div>
-    <div v-else-if="!visibleInstances.length" class="widget-empty faint small">
+    <template v-else>
+    <p v-if="loadError" class="stale-banner">
+      <span>小组件刷新失败（{{ loadError }}），下方为上次数据，可能已过期。</span>
+      <button class="btn btn-sm" @click="load">重试</button>
+    </p>
+    <div v-if="!visibleInstances.length" class="widget-empty faint small">
       <template v-if="editMode">还没有小组件，点「添加小组件」选一个。</template>
       <template v-else>还没有启用的小组件，开启编辑模式添加。</template>
     </div>
@@ -634,6 +642,8 @@ function widgetName(inst: WidgetInstance): string {
         </div>
       </div>
     </div>
+
+    </template>
 
     <!-- 添加：catalog 选择 -->
     <Modal v-if="showCatalog" title="添加小组件" @close="showCatalog = false">

@@ -25,6 +25,8 @@ const usage = ref<MagpieUsage | null>(null)
 const loading = ref(true)
 const refreshing = ref(false)
 const loadError = ref('')
+/* A4：magpie 配置加载失败单独报错，不让空表单冒充「未配置」 */
+const configError = ref('')
 
 const form = reactive({ url: '', key: '' })
 const saving = ref(false)
@@ -47,10 +49,11 @@ async function loadConfig() {
     config.value = c
     form.url = c.url || ''
     form.key = ''
+    configError.value = ''
   } catch (e) {
     if (disposed) return
     if (e instanceof ApiError && e.status === 401) stopPolling()
-    else toast.error(errorText(e))
+    else configError.value = errorText(e)
   } finally {
     configInFlight = false
   }
@@ -448,7 +451,10 @@ function barColor(pct: number | null, knownUsed: boolean): string {
     <div v-if="loading" class="empty-state"><span class="spinner" /> 加载中…</div>
 
     <template v-else>
-      <p v-if="loadError" class="error-box">用量加载失败：{{ loadError }}</p>
+      <p v-if="loadError" class="stale-banner">
+        <span>用量加载失败：{{ loadError }}{{ usage ? '，下方为上次数据，可能已过期' : '' }}。</span>
+        <button class="btn btn-sm" :disabled="refreshing" @click="refresh">重试</button>
+      </p>
       <p v-else-if="usage && !usage.ok" class="error-box">
         magpie 返回异常{{ usage.error ? `：${usage.error}` : '' }}。请检查下方地址与 Gateway Key
         配置（跨容器访问需要完整权限或只读 Key）。
@@ -549,6 +555,10 @@ function barColor(pct: number | null, knownUsed: boolean): string {
       <!-- 配置 -->
       <section class="glass panel config-panel">
         <h2>magpie 配置</h2>
+        <p v-if="configError" class="stale-banner">
+          <span>配置加载失败（{{ configError }}），下方表单可能不是当前保存值，请重试后再修改。</span>
+          <button class="btn btn-sm" type="button" @click="loadConfig">重试</button>
+        </p>
         <form @submit.prevent="saveConfig">
           <label class="field">
             <span>magpie 地址</span>

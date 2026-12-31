@@ -67,6 +67,23 @@ func (c *Client) RepoDetail(ctx context.Context, fullName string) RepoDetail {
 		}
 		entry := c.details[key]
 		if entry == nil {
+			// Bound the cache (one entry per repo ever viewed):
+			// evict the stalest idle entries past the cap.
+			for len(c.details) >= 256 {
+				oldestKey, oldestAt := "", time.Time{}
+				for k, e := range c.details {
+					if e.flight != nil {
+						continue
+					}
+					if oldestKey == "" || e.fetchedAt.Before(oldestAt) {
+						oldestKey, oldestAt = k, e.fetchedAt
+					}
+				}
+				if oldestKey == "" {
+					break
+				}
+				delete(c.details, oldestKey)
+			}
 			entry = &detailEntry{}
 			c.details[key] = entry
 		}

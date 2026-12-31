@@ -8,6 +8,9 @@ import ConfirmDialog from '../ConfirmDialog.vue'
 
 const certs = ref<Cert[]>([])
 const loading = ref(true)
+/* A4：首载失败与空数据区分；已有数据时刷新失败保留列表 + stale 横幅 */
+const loadError = ref('')
+const loadedOnce = ref(false)
 const adding = ref(false)
 const checkingId = ref<number | null>(null)
 const pendingDelete = ref<Cert | null>(null)
@@ -16,11 +19,13 @@ const deleting = ref(false)
 const form = reactive({ domain: '', label: '', port: '' })
 
 async function load() {
-  loading.value = true
+  if (!loadedOnce.value) loading.value = true
   try {
     certs.value = await api.listCerts()
+    loadedOnce.value = true
+    loadError.value = ''
   } catch (e) {
-    toast.error(errorText(e))
+    loadError.value = errorText(e)
   } finally {
     loading.value = false
   }
@@ -113,7 +118,16 @@ function daysText(cert: Cert): string {
     </form>
 
     <div v-if="loading" class="empty-state"><span class="spinner" /> 加载中…</div>
-    <div v-else-if="!certs.length" class="empty-state">
+    <div v-else-if="loadError && !loadedOnce" class="empty-state load-failed">
+      证书列表加载失败：{{ loadError }}
+      <div style="margin-top: 12px"><button class="btn" @click="load">重试</button></div>
+    </div>
+    <template v-else>
+    <p v-if="loadError" class="stale-banner">
+      <span>刷新失败（{{ loadError }}），下方为上次数据，可能已过期。</span>
+      <button class="btn btn-sm" @click="load">重试</button>
+    </p>
+    <div v-if="!certs.length" class="empty-state">
       还没有监控的证书，在上方添加域名开始
     </div>
     <div v-else class="cert-grid">
@@ -172,6 +186,7 @@ function daysText(cert: Cert): string {
       </article>
     </div>
 
+    </template>
     <ConfirmDialog
       v-if="pendingDelete"
       title="删除证书监控"

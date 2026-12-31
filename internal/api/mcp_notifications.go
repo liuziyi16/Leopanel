@@ -191,7 +191,7 @@ func (s *Server) mcpNotificationTools() []mcpTool {
 		},
 		{
 			Name:        "pin_notifications",
-			Description: "置顶/取消置顶通知：scope=item 本条置顶（默认，ids 可批量，danger 到达时自动本条置顶）；scope=category 本类置顶（ids 恰好一条，顶替该分类原当前条，同类新到非静音消息会自动顶替它，返回 replaced 为被顶替的旧条）；两种置顶互相独立、已读也常驻首页且免自动归档，直到手动取消",
+			Description: "置顶/取消置顶通知：scope=item 本条置顶（默认，ids 可批量，danger 到达时自动本条置顶）；scope=category 本类置顶（ids 恰好一条，顶替该分类原当前条，同类新到非静音消息会自动顶替它（到期日/证书跟随最近到期的一条，变成今天/升级 danger 也顶替，例行刷新不抢位），返回 replaced 为被顶替的旧条）；两种置顶互相独立、已读也常驻首页且免自动归档，直到手动取消",
 			Write:       true,
 			Schema: objSchema(map[string]any{
 				"ids":    map[string]any{"type": "array", "description": "通知 id 列表（scope=category 时恰好一条）", "items": map[string]any{"type": "integer"}},

@@ -7,13 +7,8 @@ import NotificationsTab from './console/NotificationsTab.vue'
 import PortsTab from './console/PortsTab.vue'
 import UsageTab from './console/UsageTab.vue'
 
-export type ConsoleTab =
-  | 'notifications'
-  | 'usage'
-  | 'certs'
-  | 'github'
-  | 'ports'
-  | 'deadlinks'
+export type { ConsoleTab } from '../router'
+import type { ConsoleTab } from '../router'
 
 const props = defineProps<{ tab: ConsoleTab }>()
 const emit = defineEmits<{ 'update:tab': [tab: ConsoleTab] }>()

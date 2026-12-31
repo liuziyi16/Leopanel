@@ -157,6 +157,25 @@ func (s *Server) iconifySearch(ctx context.Context, q string) ([]string, int, er
 	if s.iconifySearches == nil {
 		s.iconifySearches = map[string]iconifySearchCacheEntry{}
 	}
+	// Bound the search cache: expired entries go first, then the
+	// oldest, so distinct queries cannot grow the map without limit.
+	if len(s.iconifySearches) >= 256 {
+		now := s.now()
+		for k, e := range s.iconifySearches {
+			if now.Sub(e.at) >= iconifySearchTTL {
+				delete(s.iconifySearches, k)
+			}
+		}
+		for len(s.iconifySearches) >= 256 {
+			oldestKey, oldestAt := "", time.Time{}
+			for k, e := range s.iconifySearches {
+				if oldestKey == "" || e.at.Before(oldestAt) {
+					oldestKey, oldestAt = k, e.at
+				}
+			}
+			delete(s.iconifySearches, oldestKey)
+		}
+	}
 	s.iconifySearches[key] = iconifySearchCacheEntry{
 		names: names, total: payload.Total, at: s.now(),
 	}
@@ -186,7 +205,11 @@ func (s *Server) handleIconifyIcon(w http.ResponseWriter, r *http.Request) {
 		if werr := writeFileAtomic(path, body); werr != nil {
 			// Serve the fetched bytes even if caching failed.
 			_ = werr
+		} else {
+			s.pruneIconifyCache()
 		}
+	} else {
+		touchCacheFile(path, s.now())
 	}
 	sum := sha256.Sum256(body)
 	etag := `"` + hex.EncodeToString(sum[:16]) + `"`

@@ -31,6 +31,10 @@ const mutes = ref<NotificationMute[]>([])
 const archiveMonths = ref<NotificationArchiveMonth[]>([])
 const loading = ref(true)
 const loadingMore = ref(false)
+/* A4：首载失败与空数据区分；筛选/刷新/加载更多失败保留现有列表 + stale 横幅 */
+const loadError = ref('')
+const loadedOnce = ref(false)
+const loadMoreFailed = ref(false)
 
 const view = ref<'inbox' | 'archive'>('inbox')
 const month = ref('')
@@ -46,8 +50,9 @@ const pendingBatchDelete = ref(false)
 const imageFailed = ref<Set<number>>(new Set())
 
 async function load(reset = true) {
-  if (reset) loading.value = true
-  else loadingMore.value = true
+  // 已有数据时 silent 刷新：不整块切回 loading 顶掉列表
+  if (reset && !loadedOnce.value) loading.value = true
+  else if (!reset) loadingMore.value = true
   try {
     const res = await notificationsApi.list({
       category: category.value,
@@ -73,8 +78,12 @@ async function load(reset = true) {
     mutes.value = res.mutes
     archiveMonths.value = res.archiveMonths
     if (reset) selected.value = new Set()
+    loadedOnce.value = true
+    loadError.value = ''
+    loadMoreFailed.value = false
   } catch (e) {
-    toast.error(errorText(e))
+    loadError.value = errorText(e)
+    loadMoreFailed.value = !reset
   } finally {
     loading.value = false
     loadingMore.value = false
@@ -583,7 +592,16 @@ function levelLabel(level: string): string {
     </div>
 
     <div v-if="loading" class="empty-state"><span class="spinner" /> 加载中…</div>
-    <div v-else-if="!items.length" class="empty-state glass">
+    <div v-else-if="loadError && !loadedOnce" class="empty-state load-failed">
+      通知加载失败：{{ loadError }}
+      <div style="margin-top: 12px"><button class="btn" @click="load()">重试</button></div>
+    </div>
+    <template v-else>
+    <p v-if="loadError" class="stale-banner">
+      <span>{{ loadMoreFailed ? '加载更多失败' : '刷新失败' }}（{{ loadError }}），下方为上次数据，可能已过期。</span>
+      <button class="btn btn-sm" @click="load(!loadMoreFailed)">重试</button>
+    </p>
+    <div v-if="!items.length" class="empty-state glass">
       {{ view === 'archive' ? '该月份/筛选下没有归档通知' : unreadOnly || search || category ? '没有符合条件的通知' : '还没有通知。到期日、GitHub 新版、证书到期会自动出现在这里，局域网服务也可经接口推送。' }}
     </div>
     <template v-else>
@@ -675,6 +693,7 @@ function levelLabel(level: string): string {
           加载更多（{{ items.length }} / {{ total }}）
         </button>
       </div>
+    </template>
     </template>
 
     <Teleport to="body">

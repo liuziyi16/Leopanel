@@ -2,6 +2,7 @@ import type {
   Alerts,
   ApiToken,
   BackupFile,
+  BackupImportResult,
   BookmarkImportResult,
   BookmarkPreview,
   DeadLinkCheckResponse,
@@ -667,10 +668,7 @@ export const api = {
     return { blob: await res.blob(), filename: match?.[1] ?? 'leopanel-backup.json' }
   },
   importBackup: (mode: 'merge' | 'replace', data: BackupFile) =>
-    post<{ ok: boolean; groups: number; cards: number; widgets: number; skippedWidgets: number }>(
-      '/api/backup/import',
-      { mode, data },
-    ),
+    post<BackupImportResult>('/api/backup/import', { mode, data }),
 
   // API tokens（仅 session 可管理；明文只在创建时返回一次）
   listTokens: () => request<ApiToken[]>('/api/tokens').then(asArray),

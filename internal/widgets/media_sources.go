@@ -560,21 +560,6 @@ func mediaUpstreamError(source, field, code, msg string) error {
 	return fmt.Errorf("%s 返回 %s=%s（%s）", source, field, code, msg)
 }
 
-func firstString(m map[string]any, keys ...string) string {
-	for _, k := range keys {
-		switch v := m[k].(type) {
-		case string:
-			if strings.TrimSpace(v) != "" {
-				return strings.TrimSpace(v)
-			}
-		case float64:
-			if v != 0 {
-				return strconv.FormatInt(int64(v), 10)
-			}
-		}
-	}
-	return ""
-}
 
 // --- 哔哩哔哩 ---
 

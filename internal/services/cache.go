@@ -35,11 +35,38 @@ func (c *Cache[T]) Get(key string) (T, bool) {
 	return e.value, true
 }
 
+// maxCacheEntries bounds every Cache: keys embed config hashes, so
+// repeated config edits would otherwise leave expired entries behind
+// forever. Eviction runs on insert past the cap: expired first, then
+// soonest-to-expire.
+const maxCacheEntries = 512
+
+func (c *Cache[T]) setLocked(key string, value T, ttl time.Duration) {
+	if _, exists := c.entries[key]; !exists && len(c.entries) >= maxCacheEntries {
+		now := c.now()
+		for k, e := range c.entries {
+			if now.After(e.expires) {
+				delete(c.entries, k)
+			}
+		}
+		for len(c.entries) >= maxCacheEntries {
+			oldestKey, oldestExp := "", time.Time{}
+			for k, e := range c.entries {
+				if oldestKey == "" || e.expires.Before(oldestExp) {
+					oldestKey, oldestExp = k, e.expires
+				}
+			}
+			delete(c.entries, oldestKey)
+		}
+	}
+	c.entries[key] = cacheEntry[T]{value: value, expires: c.now().Add(ttl)}
+}
+
 // Set stores value under key for the cache TTL.
 func (c *Cache[T]) Set(key string, value T) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.entries[key] = cacheEntry[T]{value: value, expires: c.now().Add(c.ttl)}
+	c.setLocked(key, value, c.ttl)
 }
 
 // SetWithTTL stores value under key for ttl instead of the cache TTL
@@ -47,7 +74,7 @@ func (c *Cache[T]) Set(key string, value T) {
 func (c *Cache[T]) SetWithTTL(key string, value T, ttl time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.entries[key] = cacheEntry[T]{value: value, expires: c.now().Add(ttl)}
+	c.setLocked(key, value, ttl)
 }
 
 // Clear drops every entry (config changed).

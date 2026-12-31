@@ -128,14 +128,36 @@ func (s *Store) CreateNotification(n Notification) (out Notification, created bo
 		existing, gerr := scanNotification(s.db.QueryRow(
 			`SELECT `+notificationCols+` FROM notifications WHERE dedupe_key=?`, n.DedupeKey))
 		if gerr == nil {
+			wasArchived := existing.Archived
+			unchanged := !wasArchived && existing.Category == n.Category &&
+				existing.Source == n.Source && existing.Title == n.Title &&
+				existing.Body == n.Body && existing.ImageURL == n.ImageURL &&
+				existing.Link == n.Link && existing.Level == n.Level
+			if unchanged {
+				return existing, false, nil
+			}
 			if _, uerr := s.db.Exec(`UPDATE notifications
-				SET category=?, source=?, title=?, body=?, image_url=?, link=?, level=?
+				SET category=?, source=?, title=?, body=?, image_url=?, link=?, level=?,
+					archived_at=''
 				WHERE id=?`,
 				n.Category, n.Source, n.Title, n.Body, n.ImageURL, n.Link, n.Level, existing.ID); uerr != nil {
 				return Notification{}, false, uerr
 			}
 			existing.Category, existing.Source, existing.Title = n.Category, n.Source, n.Title
 			existing.Body, existing.ImageURL, existing.Link, existing.Level = n.Body, n.ImageURL, n.Link, n.Level
+			existing.Archived = false
+			// An archived row materializing again is a genuine
+			// re-arrival, not a routine refresh: it returns to the
+			// inbox (above) and takes the category pin like a new
+			// row would. Plain refreshes never steal the slot.
+			if wasArchived && !existing.CategoryPinned {
+				if err := s.categoryPinSuccession(existing); err != nil {
+					return Notification{}, false, err
+				}
+				if refreshed, rerr := s.GetNotification(existing.ID); rerr == nil {
+					existing.CategoryPinned = refreshed.CategoryPinned
+				}
+			}
 			return existing, false, nil
 		} else if gerr != sql.ErrNoRows {
 			return Notification{}, false, gerr
@@ -160,43 +182,78 @@ func (s *Store) CreateNotification(n Notification) (out Notification, created bo
 		return Notification{}, false, err
 	}
 	id, _ := res.LastInsertId()
-	// Category pin （本类置顶） succession: when the category already
-	// has a current holder, a newly inserted non-muted row takes
-	// over automatically (the old row keeps its item pin and read
-	// state). A muted arrival never steals the slot, and a dedupe
-	// refresh returned above never reaches here, so it cannot
-	// either. Explicit CategoryPinned on create also takes over.
-	mutes, merr := s.notificationMuteSet()
-	if merr != nil {
-		return Notification{}, false, merr
-	}
-	if n.CategoryPinned || !mutes.muted(n.Category, n.Source) {
-		var holderID int64
-		herr := s.db.QueryRow(`SELECT id FROM notifications
-			WHERE category=? AND category_pinned <> 0 AND id <> ?`,
-			n.Category, id).Scan(&holderID)
-		switch {
-		case herr == nil:
-			if _, uerr := s.db.Exec(`UPDATE notifications SET category_pinned=0 WHERE id=?`, holderID); uerr != nil {
-				return Notification{}, false, uerr
-			}
-			if _, uerr := s.db.Exec(`UPDATE notifications SET category_pinned=1 WHERE id=?`, id); uerr != nil {
-				return Notification{}, false, uerr
-			}
-		case herr == sql.ErrNoRows && n.CategoryPinned:
-			if _, uerr := s.db.Exec(`UPDATE notifications SET category_pinned=1 WHERE id=?`, id); uerr != nil {
-				return Notification{}, false, uerr
-			}
-		case herr != sql.ErrNoRows:
-			return Notification{}, false, herr
-		}
+	n.ID = id
+	if err := s.categoryPinSuccession(n); err != nil {
+		return Notification{}, false, err
 	}
 	out, err = scanNotification(s.db.QueryRow(
 		`SELECT `+notificationCols+` FROM notifications WHERE id=?`, id))
 	if err == nil {
-		out.Muted = mutes.muted(out.Category, out.Source)
+		if mutes, merr := s.notificationMuteSet(); merr == nil {
+			out.Muted = mutes.muted(out.Category, out.Source)
+		}
 	}
 	return out, err == nil, err
+}
+
+// categoryPinSuccession moves the category pin （本类置顶） to n when
+// the category already has a holder and n is a genuine arrival
+// (new insert or archived row re-materializing): the old holder
+// keeps its item pin and read state. A muted arrival never steals
+// the slot; explicit CategoryPinned on create also takes over (and
+// claims an empty slot). Routine dedupe refreshes never call this.
+func (s *Store) categoryPinSuccession(n Notification) error {
+	mutes, err := s.notificationMuteSet()
+	if err != nil {
+		return err
+	}
+	if !n.CategoryPinned && mutes.muted(n.Category, n.Source) {
+		return nil
+	}
+	var holderID int64
+	herr := s.db.QueryRow(`SELECT id FROM notifications
+		WHERE category=? AND category_pinned <> 0 AND id <> ?`,
+		n.Category, n.ID).Scan(&holderID)
+	switch {
+	case herr == nil:
+		if _, err := s.db.Exec(`UPDATE notifications SET category_pinned=0 WHERE id=?`, holderID); err != nil {
+			return err
+		}
+		_, err := s.db.Exec(`UPDATE notifications SET category_pinned=1 WHERE id=?`, n.ID)
+		return err
+	case herr == sql.ErrNoRows && n.CategoryPinned:
+		_, err := s.db.Exec(`UPDATE notifications SET category_pinned=1 WHERE id=?`, n.ID)
+		return err
+	case herr != sql.ErrNoRows:
+		return herr
+	}
+	return nil
+}
+
+// NotificationByDedupeKey returns the row for a dedupe key, if any.
+func (s *Store) NotificationByDedupeKey(key string) (Notification, bool, error) {
+	n, err := scanNotification(s.db.QueryRow(
+		`SELECT `+notificationCols+` FROM notifications WHERE dedupe_key=?`, key))
+	if err == sql.ErrNoRows {
+		return Notification{}, false, nil
+	}
+	return n, err == nil, err
+}
+
+// CategoryPinHolder returns the category's current 本类置顶 row.
+func (s *Store) CategoryPinHolder(category string) (Notification, bool, error) {
+	n, err := scanNotification(s.db.QueryRow(
+		`SELECT `+notificationCols+` FROM notifications
+		 WHERE category=? AND category_pinned <> 0`, category))
+	if err == sql.ErrNoRows {
+		return Notification{}, false, nil
+	}
+	if err == nil {
+		if mutes, merr := s.notificationMuteSet(); merr == nil {
+			n.Muted = mutes.muted(n.Category, n.Source)
+		}
+	}
+	return n, err == nil, err
 }
 
 func (s *Store) GetNotification(id int64) (Notification, error) {
@@ -285,7 +342,9 @@ func (s *Store) ListNotifications(f NotificationFilter) ([]Notification, int, er
 	if offset < 0 {
 		offset = 0
 	}
-	order := `(pinned <> 0 OR category_pinned <> 0) DESC, (read_at='') DESC, created_at DESC, id DESC`
+	// Category-pin holders first so the homepage cap can never push
+	// a 本类置顶 current row out of view behind item pins.
+	order := `category_pinned DESC, pinned DESC, (read_at='') DESC, created_at DESC, id DESC`
 	if f.Archived {
 		order = `read_at DESC, id DESC`
 	}

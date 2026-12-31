@@ -174,31 +174,7 @@ const emit = defineEmits<{ refresh: [] }>()
   .collapse-btn:active {
     opacity: 1;
   }
-  .widget-shell.collapsed {
-  height: auto;
-}
-.collapse-btn {
-  flex: none;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  color: var(--text-3);
-  opacity: 0;
-  transition: opacity 0.15s ease;
-}
-.widget-shell:hover .collapse-btn,
-.widget-shell.collapsed .collapse-btn,
-.collapse-btn:focus-visible {
-  opacity: 1;
-}
-.collapse-btn .chevron {
-  display: inline-block;
-  transition: transform 0.18s ease;
-}
-.collapse-btn .chevron.folded {
-  transform: rotate(-90deg);
-}
-.widget-body {
+  .widget-body {
     min-width: 0;
   }
   /* 刷新钮：40px 命中区、触屏常显（原 24px 且 hover 才显形），

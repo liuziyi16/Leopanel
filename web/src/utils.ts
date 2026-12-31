@@ -402,3 +402,14 @@ export function resolveCardIcon(card: {
   }
   return { imageUrl: '', text: '' }
 }
+
+/** 回前台复检节流判定：距上次不足间隔或已有在途请求时跳过（防请求风暴） */
+export function shouldRefreshNetwork(
+  now: number,
+  lastAt: number,
+  inFlight: boolean,
+  minIntervalMs: number,
+): boolean {
+  if (inFlight) return false
+  return now - lastAt >= minIntervalMs
+}

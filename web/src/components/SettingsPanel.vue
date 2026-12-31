@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { api, ApiError, request } from '../api'
 import BookmarkImportModal from './BookmarkImportModal.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
@@ -46,12 +46,21 @@ import type {
   WeatherProvider,
 } from '../types'
 import { addressKindLabel, formatDateTime, relativeTime, cleanOtherUrls, splitLanOther } from '../utils'
+import { registerLeaveGuard } from '../router'
+import {
+  backupPreviewCounts,
+  backupResultCounts,
+  normalizeNeedsRefill,
+  type BackupCategoryCount,
+} from '../backup'
 
 const emit = defineEmits<{ logout: [] }>()
 
 const loaded = ref<Settings | null>(null)
 const loading = ref(true)
 const saving = ref(false)
+/* A4：设置首载失败显示错误+重试，不再只剩标题空白页 */
+const loadError = ref('')
 
 /* 网络判定现状（后端按来源 IP 检测，见「网络」区说明） */
 const {
@@ -107,10 +116,7 @@ const pwd = reactive({ old: '', next: '', confirm: '' })
 const pwdBusy = ref(false)
 const pwdError = ref('')
 
-async function load() {
-  loading.value = true
-  try {
-    const s = await api.getSettings()
+function applyLoadedSettings(s: Settings) {
     loaded.value = s
     form.weatherCity = s.weatherCity
     form.weatherProvider = s.weatherProvider
@@ -139,8 +145,15 @@ async function load() {
     setTheme(s.theme)
     applyWallpaper(s)
     mainBaseline.value = mainSnapshot()
+}
+
+async function load() {
+  loading.value = true
+  try {
+    applyLoadedSettings(await api.getSettings())
+    loadError.value = ''
   } catch (e) {
-    toast.error(errorText(e))
+    loadError.value = errorText(e)
   } finally {
     loading.value = false
   }
@@ -150,8 +163,27 @@ const ipLabels = ref<IpLabel[]>([])
 const ipLabelDraft = reactive({ name: '', host: '' })
 const ipLabelBusy = ref(false)
 const ipLabelDeleteTarget = ref<IpLabel | null>(null)
+/* A4：加载失败区内报错+重试，不冒充「还没有标签」 */
+const ipLabelsError = ref('')
+/* 行内 name/host 编辑需点该行「保存」才生效：与基线比对算 dirty */
+const ipLabelsBaseline = ref('')
+function syncIpLabelsBaseline() {
+  ipLabelsBaseline.value = JSON.stringify(ipLabels.value.map((l) => [l.id, l.name, l.host]))
+}
+const ipLabelsDirty = computed(
+  () =>
+    ipLabelsBaseline.value !== '' &&
+    JSON.stringify(ipLabels.value.map((l) => [l.id, l.name, l.host])) !==
+      ipLabelsBaseline.value,
+)
 async function loadIpLabels() {
-  try { ipLabels.value = await api.listIpLabels() } catch { /* 静默，区内可重试添加 */ }
+  try {
+    ipLabels.value = await api.listIpLabels()
+    ipLabelsError.value = ''
+    syncIpLabelsBaseline()
+  } catch (e) {
+    ipLabelsError.value = errorText(e)
+  }
 }
 async function addIpLabel() {
   if (ipLabelBusy.value) return
@@ -159,6 +191,7 @@ async function addIpLabel() {
   try {
     const created = await api.createIpLabel({ name: ipLabelDraft.name.trim(), host: ipLabelDraft.host.trim() })
     ipLabels.value = [...ipLabels.value, created]
+    syncIpLabelsBaseline()
     ipLabelDraft.name = ''
     ipLabelDraft.host = ''
     toast.success(`IP 标签「${created.name}」已添加`)
@@ -168,6 +201,7 @@ async function saveIpLabel(l: IpLabel) {
   try {
     const updated = await api.updateIpLabel(l.id, { name: l.name.trim(), host: l.host.trim() })
     ipLabels.value = ipLabels.value.map((x) => (x.id === l.id ? updated : x))
+    syncIpLabelsBaseline()
     toast.success('IP 标签已更新，引用它的卡片地址已跟随')
   } catch (e) { toast.error(errorText(e)); loadIpLabels() }
 }
@@ -178,6 +212,7 @@ async function deleteIpLabel() {
   try {
     await api.deleteIpLabel(t.id)
     ipLabels.value = ipLabels.value.filter((x) => x.id !== t.id)
+    syncIpLabelsBaseline()
     ipLabelDeleteTarget.value = null
     toast.success(`IP 标签「${t.name}」已删除`)
   } catch (e) { toast.error(errorText(e)) } finally { ipLabelBusy.value = false }
@@ -188,7 +223,10 @@ async function moveIpLabel(index: number, delta: number) {
   if (j < 0 || j >= next.length) return
   ;[next[index], next[j]] = [next[j], next[index]]
   ipLabels.value = next
-  try { ipLabels.value = await api.reorderIpLabels(next.map((x) => x.id)) }
+  try {
+    ipLabels.value = await api.reorderIpLabels(next.map((x) => x.id))
+    syncIpLabelsBaseline()
+  }
   catch (e) { toast.error(errorText(e)); loadIpLabels() }
 }
 
@@ -390,6 +428,7 @@ async function changePassword() {
 // --- API Token / MCP ---
 const tokens = ref<ApiToken[]>([])
 const tokensLoading = ref(true)
+const tokensError = ref('')
 const tokenForm = reactive({ name: '', scope: 'write' as TokenScope, expiresIn: 0 })
 const tokenBusy = ref(false)
 const createdToken = ref('')
@@ -424,8 +463,9 @@ async function loadTokens() {
   tokensLoading.value = true
   try {
     tokens.value = await api.listTokens()
+    tokensError.value = ''
   } catch (e) {
-    toast.error(errorText(e))
+    tokensError.value = errorText(e)
   } finally {
     tokensLoading.value = false
   }
@@ -441,6 +481,8 @@ async function createToken() {
     const created = await api.createToken(tokenForm.name.trim(), tokenForm.scope, tokenForm.expiresIn)
     createdToken.value = created.token
     tokenForm.name = ''
+    tokenForm.scope = 'write'
+    tokenForm.expiresIn = 0
     await loadTokens()
   } catch (e) {
     toast.error(errorText(e))
@@ -489,6 +531,7 @@ const expiryOptions = [
 const MAX_SERVICES = 8
 const integrations = ref<ServiceIntegration[]>([])
 const servicesLoading = ref(true)
+const servicesError = ref('')
 const serviceBusyId = ref<number | null>(null)
 const serviceDeleteTarget = ref<ServiceIntegration | null>(null)
 const serviceDeleting = ref(false)
@@ -528,6 +571,13 @@ interface ServiceConfigExt {
 }
 
 const serviceEditor = ref<ServiceForm | null>(null)
+/* 打开编辑器时的快照：与当前表单比对算 dirty（含凭据输入） */
+const serviceEditorSnapshot = ref('')
+const serviceEditorDirty = computed(
+  () =>
+    !!serviceEditor.value &&
+    JSON.stringify(serviceEditor.value) !== serviceEditorSnapshot.value,
+)
 const serviceSaving = ref(false)
 const serviceTesting = ref(false)
 const serviceTestResult = ref<ServiceTestResult | null>(null)
@@ -538,8 +588,9 @@ async function loadServices() {
   try {
     const list = await serviceApi.listServices()
     integrations.value = [...list].sort((a, b) => a.sort - b.sort)
+    servicesError.value = ''
   } catch (e) {
-    toast.error(errorText(e))
+    servicesError.value = errorText(e)
   } finally {
     servicesLoading.value = false
   }
@@ -577,6 +628,7 @@ function openServiceEditor(item: ServiceIntegration | null) {
       showNowPlaying: true,
       showLatest: true,
     }
+    serviceEditorSnapshot.value = JSON.stringify(serviceEditor.value)
     return
   }
   const cfg = (item.config ?? {}) as ServiceConfigExt
@@ -603,6 +655,7 @@ function openServiceEditor(item: ServiceIntegration | null) {
     showNowPlaying: cfg.showNowPlaying !== false,
     showLatest: cfg.showLatest !== false,
   }
+  serviceEditorSnapshot.value = JSON.stringify(serviceEditor.value)
 }
 
 function setServiceType(type: ServiceType) {
@@ -814,7 +867,10 @@ const tmdbProxyDisplay = ref('')
 const tmdbProxyInput = ref('')
 const tmdbBusy = ref(false)
 const tmdbTestResult = ref('')
-const tmdbBaseline = ref('')
+const tmdbBaseline = ref(JSON.stringify(['', '']))
+/* A4：配置未成功加载前不许保存（空表单会覆盖服务端配置），区内报错+重试 */
+const tmdbLoaded = ref(false)
+const tmdbLoadError = ref('')
 const tmdbDirty = computed(
   () =>
     JSON.stringify([tmdbApiBaseUrl.value, tmdbImageBaseUrl.value]) !== tmdbBaseline.value ||
@@ -834,8 +890,10 @@ function applyTmdbConfig(r: TmdbConfigView) {
 async function loadTmdb() {
   try {
     applyTmdbConfig(await request<TmdbConfigView>('/api/media/tmdb/config'))
-  } catch {
-    /* 设置页其他部分不受影响 */
+    tmdbLoaded.value = true
+    tmdbLoadError.value = ''
+  } catch (e) {
+    tmdbLoadError.value = errorText(e)
   }
 }
 function tmdbPayload() {
@@ -924,6 +982,8 @@ const mpKeyInput = ref('')
 const mpBusy = ref(false)
 const mpTestResult = ref('')
 const mpBaseline = ref('')
+const mpLoaded = ref(false)
+const mpLoadError = ref('')
 const mpDirty = computed(
   () => mpUrl.value !== mpBaseline.value || !!mpKeyInput.value.trim(),
 )
@@ -935,8 +995,10 @@ function applyMoviePilotConfig(r: MoviePilotConfig) {
 async function loadMoviePilot() {
   try {
     applyMoviePilotConfig(await moviepilotApi.getConfig())
-  } catch {
-    /* 设置页其他部分不受影响 */
+    mpLoaded.value = true
+    mpLoadError.value = ''
+  } catch (e) {
+    mpLoadError.value = errorText(e)
   }
 }
 async function saveMoviePilot() {
@@ -1024,6 +1086,8 @@ const outboundProxyInput = ref('')
 const outboundBusy = ref(false)
 const outboundEdits = reactive<Record<string, string>>({})
 const outboundBaseline = ref('')
+const outboundLoaded = ref(false)
+const outboundLoadError = ref('')
 function outboundSnapshot() {
   return JSON.stringify([outboundRoutes, outboundEdits])
 }
@@ -1101,9 +1165,11 @@ function statusChip(item: OutboundItem): { cls: string; label: string } {
 async function loadOutbound() {
   try {
     applyOutbound(await request<OutboundView>('/api/outbound'))
+    outboundLoaded.value = true
+    outboundLoadError.value = ''
     void checkOutbound() // 打开设置自动检测一遍
-  } catch {
-    /* 设置页其他部分不受影响 */
+  } catch (e) {
+    outboundLoadError.value = errorText(e)
   }
 }
 async function saveOutbound() {
@@ -1118,6 +1184,8 @@ async function saveOutbound() {
       }),
     })
     applyOutbound(r)
+    outboundLoaded.value = true
+    outboundLoadError.value = ''
     outboundProxyInput.value = ''
     // TMDB 地址可能在此被改，同步 TMDB 区显示
     void loadTmdb()
@@ -1157,6 +1225,15 @@ const anyDirty = computed(
 const saveAllBusy = ref(false)
 async function saveAll() {
   if (saveAllBusy.value) return
+  // 配置区未成功加载时不保存该区（空表单会覆盖服务端配置），先重试加载
+  if (
+    (outboundDirty.value && !outboundLoaded.value) ||
+    (tmdbDirty.value && !tmdbLoaded.value) ||
+    (mpDirty.value && !mpLoaded.value)
+  ) {
+    toast.error('有配置区尚未加载成功，请先点该区「重试」加载后再保存')
+    return
+  }
   saveAllBusy.value = true
   try {
     if (mainDirty.value) await save()
@@ -1174,10 +1251,15 @@ const importFile = ref<HTMLInputElement | null>(null)
 const importPreview = ref<{
   fileName: string
   data: BackupFile
-  groups: number
-  cards: number
-  widgets: number
+  counts: BackupCategoryCount[]
+  hasSettings: boolean
   exportedAt: string
+} | null>(null)
+/* 导入结果展示（各分类计数 + needsRefill 需重填凭据清单） */
+const importResult = ref<{
+  counts: BackupCategoryCount[]
+  skippedWidgets: number
+  needsRefill: string[]
 } | null>(null)
 const importMode = ref<'merge' | 'replace'>('merge')
 const importConfirmReplace = ref(false)
@@ -1193,7 +1275,7 @@ async function exportBackup() {
     a.download = filename
     a.click()
     URL.revokeObjectURL(url)
-    toast.success('备份已导出（不含密钥/Token/密码）')
+    toast.success('备份已导出（不含任何密钥/Token/密码）')
   } catch (e) {
     toast.error(`导出失败：${errorText(e)}`)
   } finally {
@@ -1210,16 +1292,21 @@ async function onImportFile(e: Event) {
   importPreview.value = null
   try {
     const data = JSON.parse(await file.text()) as BackupFile
-    if (data.app !== 'leopanel' || data.version !== 1 ||
-        !Array.isArray(data.groups) || !Array.isArray(data.cards)) {
+    if (
+      data.app !== 'leopanel' ||
+      (data.version !== 1 && data.version !== 2) ||
+      (data.groups !== undefined && !Array.isArray(data.groups)) ||
+      (data.cards !== undefined && !Array.isArray(data.cards))
+    ) {
       throw new Error('不是 Leopanel 备份文件（或版本不受支持）')
     }
+    importResult.value = null
     importPreview.value = {
       fileName: file.name,
       data,
-      groups: data.groups.length,
-      cards: data.cards.length,
-      widgets: Array.isArray(data.widgets) ? data.widgets.length : 0,
+      // 按文件实际字段动态计数，缺字段不显示该行（兼容 v1）
+      counts: backupPreviewCounts(data as Record<string, unknown>),
+      hasSettings: !!data.settings && typeof data.settings === 'object',
       exportedAt: data.exportedAt ?? '',
     }
   } catch (err) {
@@ -1235,17 +1322,161 @@ async function doImport() {
     const result = await api.importBackup(importMode.value, preview.data)
     importPreview.value = null
     importConfirmReplace.value = false
-    toast.success(
-      `导入完成：${result.groups} 个分组、${result.cards} 张卡片、${result.widgets} 个小组件` +
-        (result.skippedWidgets ? `（跳过 ${result.skippedWidgets} 个未知小组件）` : ''),
-    )
+    importResult.value = {
+      counts: backupResultCounts(result as Record<string, unknown>),
+      skippedWidgets: result.skippedWidgets ?? 0,
+      needsRefill: normalizeNeedsRefill(result.needsRefill),
+    }
+    toast.success('导入完成，明细见数据备份区')
     await load()
+    // 扩围分类导入后同步刷新本页各区
+    void loadServices()
+    void loadIpLabels()
   } catch (e) {
     importError.value = errorText(e)
   } finally {
     backupBusy.value = false
   }
 }
+
+/* ---------- C：设置未保存确认（明确不能自动保存） ----------
+ * dirty 覆盖全部可编辑区：主表单（外观站点标题/Logo、背景、天气含
+ * Key 输入、首页与搜索、网络 lanCidrs）、外部地址与代理（含代理
+ * 输入）、服务集成编辑器（含凭据）、TMDB/MoviePilot（含 Key/代理
+ * 输入）、IP 标签行内编辑与新标签草稿、API Token 创建表单与刚创建
+ * 未关闭的明文、数据备份待确认导入预览/书签导入、账号改密表单。
+ * 不算 dirty（点选即存、失败自动回滚）：主题/强调色/布局密度/周
+ * 起始/健康状态点、服务启用开关与排序、IP 标签增删排序、Token
+ * 创建/吊销、清除 Key/代理按钮。 */
+const settingsDirty = computed(
+  () =>
+    anyDirty.value ||
+    !!pwd.old ||
+    !!pwd.next ||
+    !!pwd.confirm ||
+    !!tokenForm.name.trim() ||
+    tokenForm.scope !== 'write' ||
+    tokenForm.expiresIn !== 0 ||
+    !!createdToken.value ||
+    !!ipLabelDraft.name.trim() ||
+    !!ipLabelDraft.host.trim() ||
+    ipLabelsDirty.value ||
+    serviceEditorDirty.value ||
+    !!importPreview.value ||
+    bookmarkImportOpen.value,
+)
+
+/** 放弃修改：全部字段恢复原值，凭据输入清空 */
+function discardAll() {
+  if (loaded.value) {
+    applyLoadedSettings(loaded.value)
+    applyAccentColor(loaded.value.accentColor ?? '')
+    applyLayoutDensity(loaded.value.layoutDensity ?? 'standard')
+  }
+  try {
+    const [apiBase, imageBase] = JSON.parse(tmdbBaseline.value) as [string, string]
+    tmdbApiBaseUrl.value = apiBase
+    tmdbImageBaseUrl.value = imageBase
+  } catch { /* 基线损坏时保留现状 */ }
+  tmdbKeyInput.value = ''
+  tmdbProxyInput.value = ''
+  tmdbTestResult.value = ''
+  mpUrl.value = mpBaseline.value
+  mpKeyInput.value = ''
+  mpTestResult.value = ''
+  if (outboundBaseline.value) {
+    try {
+      const [routes, edits] = JSON.parse(outboundBaseline.value) as [
+        Record<string, boolean>,
+        Record<string, string>,
+      ]
+      for (const k of Object.keys(outboundRoutes)) delete outboundRoutes[k]
+      Object.assign(outboundRoutes, routes)
+      for (const k of Object.keys(outboundEdits)) delete outboundEdits[k]
+      Object.assign(outboundEdits, edits)
+    } catch { /* 基线损坏时保留现状 */ }
+  }
+  outboundProxyInput.value = ''
+  pwd.old = pwd.next = pwd.confirm = ''
+  pwdError.value = ''
+  tokenForm.name = ''
+  tokenForm.scope = 'write'
+  tokenForm.expiresIn = 0
+  createdToken.value = ''
+  ipLabelDraft.name = ''
+  ipLabelDraft.host = ''
+  if (ipLabelsBaseline.value) {
+    try {
+      const base = new Map(
+        (JSON.parse(ipLabelsBaseline.value) as [number, string, string][]).map(
+          ([id, name, host]) => [id, { name, host }],
+        ),
+      )
+      ipLabels.value = ipLabels.value.map((l) => {
+        const b = base.get(l.id)
+        return b ? { ...l, name: b.name, host: b.host } : l
+      })
+    } catch { /* 基线损坏时保留现状 */ }
+  }
+  serviceEditor.value = null
+  serviceTestResult.value = null
+  serviceFormError.value = ''
+  importPreview.value = null
+  importConfirmReplace.value = false
+  importError.value = ''
+  bookmarkImportOpen.value = false
+  serviceDeleteTarget.value = null
+  ipLabelDeleteTarget.value = null
+  revokeTarget.value = null
+}
+
+const leaveConfirmOpen = ref(false)
+let leaveResolver: ((ok: boolean) => void) | null = null
+let leavePromise: Promise<boolean> | null = null
+
+/** 弹窗确认离开：继续编辑=false；放弃修改=true（字段已恢复原值） */
+function confirmLeave(): Promise<boolean> {
+  if (!settingsDirty.value) return Promise.resolve(true)
+  if (leavePromise) return leavePromise
+  leaveConfirmOpen.value = true
+  leavePromise = new Promise<boolean>((resolve) => {
+    leaveResolver = resolve
+  })
+  return leavePromise
+}
+function settleLeave(ok: boolean) {
+  if (ok) discardAll()
+  leaveConfirmOpen.value = false
+  const resolve = leaveResolver
+  leaveResolver = null
+  leavePromise = null
+  resolve?.(ok)
+}
+
+async function requestLogout() {
+  if (await confirmLeave()) emit('logout')
+}
+
+function onBeforeUnload(e: BeforeUnloadEvent) {
+  if (!settingsDirty.value) return
+  e.preventDefault()
+  e.returnValue = ''
+}
+
+let unregisterGuard: (() => void) | null = null
+onMounted(() => {
+  unregisterGuard = registerLeaveGuard({
+    isDirty: () => settingsDirty.value,
+    confirmLeave,
+  })
+  window.addEventListener('beforeunload', onBeforeUnload)
+})
+onBeforeUnmount(() => {
+  unregisterGuard?.()
+  window.removeEventListener('beforeunload', onBeforeUnload)
+  // 卸载时若弹窗还挂着，按继续编辑结算，避免 App 侧 Promise 悬挂
+  if (leaveResolver) settleLeave(false)
+})
 
 const openModes: { value: DefaultOpenMode; label: string }[] = [
   { value: 'new', label: '新标签页' },
@@ -1288,6 +1519,10 @@ const themes: { value: ThemeMode; label: string }[] = [
   <div class="settings">
     <h1 class="page-title text-panel">设置</h1>
     <div v-if="loading" class="empty-state"><span class="spinner" /> 加载中…</div>
+    <div v-else-if="loadError && !loaded" class="empty-state load-failed">
+      设置加载失败：{{ loadError }}
+      <div style="margin-top: 12px"><button class="btn" @click="load">重试</button></div>
+    </div>
 
     <template v-else-if="loaded">
       <section class="glass panel">
@@ -1632,6 +1867,10 @@ const themes: { value: ThemeMode; label: string }[] = [
           容器卡片编辑时勾选标签 + 填端口即可生成地址，不必每张手写 IP；
           这里改 IP，引用它的卡片地址自动跟随。增删改点击即生效。
         </p>
+        <p v-if="ipLabelsError" class="stale-banner">
+          <span>IP 标签加载失败（{{ ipLabelsError }}），下方可能不是完整列表。</span>
+          <button class="btn btn-sm" type="button" @click="loadIpLabels">重试</button>
+        </p>
         <div v-for="(l, i) in ipLabels" :key="l.id" class="ip-label-row">
           <input v-model="l.name" placeholder="名称，如 LAN" aria-label="标签名称" />
           <input v-model="l.host" class="mono" placeholder="IP/主机，如 192.168.110.33" aria-label="标签 IP" />
@@ -1711,9 +1950,17 @@ const themes: { value: ThemeMode; label: string }[] = [
             />
           </div>
         </div>
+        <p v-else-if="outboundLoadError" class="stale-banner">
+          <span>外部地址清单加载失败（{{ outboundLoadError }}）。</span>
+          <button class="btn btn-sm" type="button" @click="loadOutbound">重试</button>
+        </p>
         <p v-else class="faint small">外部地址清单加载中…</p>
         <div class="integ-row">
-          <button class="btn btn-primary" :disabled="outboundBusy" @click="saveOutbound">
+          <button
+            class="btn btn-primary"
+            :disabled="outboundBusy || !outboundLoaded"
+            @click="saveOutbound"
+          >
             保存外部地址与代理
           </button>
           <button v-if="outboundHasProxy" class="btn" :disabled="outboundBusy" @click="clearOutboundProxy">
@@ -1742,7 +1989,18 @@ const themes: { value: ThemeMode; label: string }[] = [
         </p>
 
         <div v-if="servicesLoading" class="empty-state"><span class="spinner" /> 加载中…</div>
-        <div v-else-if="integrations.length" class="service-list">
+        <div v-else-if="servicesError && !integrations.length" class="empty-state load-failed">
+          服务集成加载失败：{{ servicesError }}
+          <div style="margin-top: 12px">
+            <button class="btn" type="button" @click="loadServices">重试</button>
+          </div>
+        </div>
+        <template v-else>
+        <p v-if="servicesError" class="stale-banner">
+          <span>服务集成刷新失败（{{ servicesError }}），下方为上次数据，可能已过期。</span>
+          <button class="btn btn-sm" type="button" @click="loadServices">重试</button>
+        </p>
+        <div v-if="integrations.length" class="service-list">
           <div v-for="(item, idx) in integrations" :key="item.id" class="service-row dyn-host">
             <div class="service-main">
               <div class="service-name-line">
@@ -1798,6 +2056,7 @@ const themes: { value: ThemeMode; label: string }[] = [
         <p v-else class="faint small" style="margin: 0 0 14px">
           还没有服务集成，添加后首页会出现状态四格卡。
         </p>
+        </template>
 
         <div class="save-row" style="margin-bottom: 0">
           <button
@@ -1820,6 +2079,10 @@ const themes: { value: ThemeMode; label: string }[] = [
             在 themoviedb.org 设置 → API 免费申请 API Key（v3 Key 或 v4 Read Access
             Token 均可），加密存储、不回显。
             {{ tmdbHasKey ? '当前已设置 Key。' : '当前未设置 Key（不影响国内源）。' }}
+          </p>
+          <p v-if="tmdbLoadError" class="stale-banner">
+            <span>TMDB 配置加载失败（{{ tmdbLoadError }}），下方表单可能不是当前保存值，加载成功前不能保存。</span>
+            <button class="btn btn-sm" type="button" @click="loadTmdb">重试</button>
           </p>
           <div class="integ-field">
             <label class="small muted">API Key</label>
@@ -1877,7 +2140,7 @@ const themes: { value: ThemeMode; label: string }[] = [
             </span>
           </div>
           <div class="integ-row">
-            <button class="btn btn-primary" :disabled="tmdbBusy" @click="saveTmdb">保存</button>
+            <button class="btn btn-primary" :disabled="tmdbBusy || !tmdbLoaded" @click="saveTmdb">保存</button>
             <button class="btn" :disabled="tmdbBusy" @click="testTmdb">测试连接</button>
             <button v-if="tmdbHasKey" class="btn" :disabled="tmdbBusy" @click="clearTmdb">
               清除 Key
@@ -1897,6 +2160,10 @@ const themes: { value: ThemeMode; label: string }[] = [
             MoviePilot 里的 API 密钥：在 MoviePilot「设置 → 基础设置 → 安全 →
             API密钥」查看，填到下方（加密存储、不回显）。
             {{ mpHasKey ? '当前已设置 Key。' : '当前未设置 Key。' }}
+          </p>
+          <p v-if="mpLoadError" class="stale-banner">
+            <span>MoviePilot 配置加载失败（{{ mpLoadError }}），下方表单可能不是当前保存值，加载成功前不能保存。</span>
+            <button class="btn btn-sm" type="button" @click="loadMoviePilot">重试</button>
           </p>
           <div class="integ-field">
             <label class="small muted">MoviePilot 地址</label>
@@ -1923,7 +2190,7 @@ const themes: { value: ThemeMode; label: string }[] = [
             />
           </div>
           <div class="integ-row">
-            <button class="btn btn-primary" :disabled="mpBusy" @click="saveMoviePilot">
+            <button class="btn btn-primary" :disabled="mpBusy || !mpLoaded" @click="saveMoviePilot">
               保存
             </button>
             <button class="btn" :disabled="mpBusy" @click="testMoviePilot">测试连接</button>
@@ -1954,7 +2221,18 @@ const themes: { value: ThemeMode; label: string }[] = [
         </div>
 
         <div v-if="tokensLoading" class="empty-state"><span class="spinner" /> 加载中…</div>
-        <div v-else-if="tokens.length" class="table-wrap" style="margin-bottom: 16px">
+        <div v-else-if="tokensError && !tokens.length" class="empty-state load-failed">
+          Token 列表加载失败：{{ tokensError }}
+          <div style="margin-top: 12px">
+            <button class="btn" type="button" @click="loadTokens">重试</button>
+          </div>
+        </div>
+        <template v-else>
+        <p v-if="tokensError" class="stale-banner">
+          <span>Token 列表刷新失败（{{ tokensError }}），下方为上次数据，可能已过期。</span>
+          <button class="btn btn-sm" type="button" @click="loadTokens">重试</button>
+        </p>
+        <div v-if="tokens.length" class="table-wrap" style="margin-bottom: 16px">
           <table class="data">
             <thead>
               <tr>
@@ -1992,6 +2270,7 @@ const themes: { value: ThemeMode; label: string }[] = [
           </table>
         </div>
         <p v-else class="faint small" style="margin: 0 0 16px">还没有 Token，在下面创建一个。</p>
+        </template>
 
         <div class="form-row">
           <label class="field">
@@ -2055,8 +2334,10 @@ const themes: { value: ThemeMode; label: string }[] = [
       <section class="glass panel">
         <h2>数据备份</h2>
         <p class="faint small" style="margin: 0 0 14px">
-          导出分组、卡片（含全部字段）、小组件与非敏感设置为 JSON 文件；不含天气/服务密钥、API
-          Token 与密码。导入时可合并追加（新 id，不动现有数据）或覆盖现有分组/卡片/小组件，导入的设置会一并生效。
+          导出分组、卡片（含全部字段）、小组件、待办、服务集成、证书监控、GitHub
+          监控、通知、IP 标签等与非敏感设置为 JSON 文件；<strong>备份不含任何密钥</strong>（天气/服务/TMDB/MoviePilot
+          密钥、代理凭据、API Token 与密码都不导出），导入后需重新填写。导入时可合并追加（新
+          id，不动现有数据）或覆盖现有数据，导入的设置会一并生效。
         </p>
         <div class="backup-actions">
           <button class="btn" :disabled="backupBusy" @click="exportBackup">
@@ -2090,10 +2371,9 @@ const themes: { value: ThemeMode; label: string }[] = [
             <span v-if="importPreview.exportedAt" class="faint small">
               （导出于 {{ formatDateTime(importPreview.exportedAt) }}）</span
             ><br />
-            含 {{ importPreview.groups }} 个分组、{{ importPreview.cards }} 张卡片、{{
-              importPreview.widgets
-            }}
-            个小组件及面板设置。
+            含<template v-for="(c, i) in importPreview.counts" :key="c.key">
+              {{ i ? '、' : '' }}{{ c.count }} 个{{ c.label }}</template
+            ><template v-if="importPreview.hasSettings">及面板设置</template>。备份不含密钥，导入后服务凭据等需重新填写。
           </p>
           <div class="row" style="margin-bottom: 12px">
             <span class="row-label">导入方式</span>
@@ -2113,7 +2393,7 @@ const themes: { value: ThemeMode; label: string }[] = [
             </div>
           </div>
           <p v-if="importMode === 'replace'" class="warn-box" style="margin-bottom: 12px">
-            覆盖会删除现有全部分组、卡片与小组件，再写入备份内容。此操作不可撤销，建议先导出一份当前配置。
+            覆盖会删除现有数据（分组、卡片、小组件及备份所含的其他分类），再写入备份内容。此操作不可撤销，建议先导出一份当前配置。
           </p>
           <div class="backup-actions">
             <button class="btn" :disabled="backupBusy" @click="importPreview = null">取消</button>
@@ -2126,6 +2406,25 @@ const themes: { value: ThemeMode; label: string }[] = [
               确认导入
             </button>
           </div>
+        </div>
+        <div v-if="importResult" class="import-preview">
+          <p style="margin: 0 0 8px">
+            <strong>导入完成</strong>：<template
+              v-for="(c, i) in importResult.counts"
+              :key="c.key"
+            >
+              {{ i ? '、' : '' }}{{ c.count }} 个{{ c.label }}</template
+            ><template v-if="importResult.skippedWidgets">
+              （跳过 {{ importResult.skippedWidgets }} 个未知小组件）</template
+            >。
+          </p>
+          <p v-if="importResult.needsRefill.length" class="warn-box" style="margin: 0 0 10px">
+            备份不含密钥，下列需重新填写：{{ importResult.needsRefill.join('、') }}。请到对应设置区补填后保存。
+          </p>
+          <p v-else class="faint small" style="margin: 0 0 10px">
+            提醒：备份不含密钥，如导入了服务集成/TMDB/MoviePilot 等配置，请到对应设置区重新填写凭据。
+          </p>
+          <button class="btn btn-sm" type="button" @click="importResult = null">知道了</button>
         </div>
       </section>
 
@@ -2152,7 +2451,7 @@ const themes: { value: ThemeMode; label: string }[] = [
               <span v-if="pwdBusy" class="spinner" />
               修改密码
             </button>
-            <button type="button" class="btn btn-danger" @click="emit('logout')">
+            <button type="button" class="btn btn-danger" @click="requestLogout">
               退出登录
             </button>
           </div>
@@ -2493,7 +2792,7 @@ const themes: { value: ThemeMode; label: string }[] = [
     <ConfirmDialog
       v-if="importConfirmReplace"
       title="覆盖导入"
-      message="确定用备份覆盖现有全部分组、卡片与小组件吗？此操作不可撤销。"
+      message="确定用备份覆盖现有数据（分组、卡片、小组件及备份所含的其他分类）吗？此操作不可撤销。"
       confirm-text="覆盖导入"
       :busy="backupBusy"
       @confirm="doImport"
@@ -2518,6 +2817,15 @@ const themes: { value: ThemeMode; label: string }[] = [
       :busy="revokeBusy"
       @confirm="revokeToken"
       @cancel="revokeTarget = null"
+    />
+    <ConfirmDialog
+      v-if="leaveConfirmOpen"
+      title="有未保存的修改"
+      message="设置里有未保存的修改，离开将放弃这些修改（不会自动保存）。确定放弃并离开吗？"
+      confirm-text="放弃修改离开"
+      cancel-text="继续编辑"
+      @confirm="settleLeave(true)"
+      @cancel="settleLeave(false)"
     />
     <Transition name="float-save">
       <button

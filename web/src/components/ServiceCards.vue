@@ -22,6 +22,9 @@ import DownloaderDetailModal from './DownloaderDetailModal.vue'
 const snapStatus = peekSnapshot<{ cards: ServiceStatusCard[] }>('/api/services/status')
 const cards = ref<ServiceStatusCard[]>(snapStatus?.cards ?? [])
 const statusLoaded = ref(!!snapStatus)
+/* A4：刷新失败保留快照卡片 + stale 标识；无快照首载失败显示错误+重试，
+ * 不整区消失冒充「没有服务集成」 */
+const loadError = ref('')
 const props = defineProps<{ navCards?: Card[] }>()
 const emit = defineEmits<{ 'update:hasServices': [value: boolean] }>()
 watch(() => cards.value.length > 0, (v) => emit('update:hasServices', v), { immediate: true })
@@ -294,6 +297,7 @@ async function load() {
     if (disposed) return
     cards.value = next
     statusLoaded.value = true
+    loadError.value = ''
     const acc = { ...samples.value }
     for (const card of next) {
       const dl = card.extra?.downloader
@@ -306,8 +310,9 @@ async function load() {
     }
     samples.value = acc
   } catch (e) {
-    // 401 已统一跳登录，停轮询防静默重试；其他失败保留上次数据
+    // 401 已统一跳登录，停轮询防静默重试；其他失败保留上次数据并标 stale
     if (e instanceof ApiError && e.status === 401) stopPolling()
+    else loadError.value = e instanceof Error ? e.message : String(e)
   } finally {
     loadInFlight = false
     statusLoaded.value = true
@@ -322,6 +327,9 @@ function stopPolling() {
 
 function schedule() {
   if (disposed) return
+  // onMounted 与 onActivated 都会调 schedule：先清旧链，
+  // 否则双链轮询且切走时清不掉孤儿链
+  if (timer) window.clearTimeout(timer)
   timer = window.setTimeout(async () => {
     if (disposed) return
     if (!document.hidden && !collapsed.value) await load()
@@ -405,6 +413,15 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
       <div v-for="n in 4" :key="n" class="service-card glass skeleton-card" />
     </div>
   </section>
+  <section v-else-if="loadError && !cards.length" class="service-section">
+    <header class="service-head">
+      <span class="service-title text-panel"><h2>服务</h2></span>
+    </header>
+    <div class="empty-state load-failed">
+      服务状态加载失败：{{ loadError }}
+      <div style="margin-top: 12px"><button class="btn" @click="load">重试</button></div>
+    </div>
+  </section>
   <section v-else-if="cards.length" class="service-section" :class="{ collapsed }">
     <header class="service-head">
       <button
@@ -419,6 +436,10 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
         <span class="chevron" aria-hidden="true">{{ collapsed ? '▸' : '▾' }}</span>
       </button>
     </header>
+    <p v-if="loadError" class="stale-banner">
+      <span>服务状态刷新失败（{{ loadError }}），下方为上次数据，可能已过期。</span>
+      <button class="btn btn-sm" @click="load">重试</button>
+    </p>
     <div id="service-body" class="service-body" :aria-hidden="collapsed || undefined">
       <div class="service-body-inner" :inert="collapsed || undefined">
     <div class="service-grid">

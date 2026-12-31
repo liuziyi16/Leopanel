@@ -13,6 +13,10 @@ const repos = ref<GithubRepo[]>([])
 const trending = ref<TrendingItem[]>([])
 const showTrendingModal = ref(false)
 const loading = ref(true)
+/* A4：首载失败与空数据区分；已有数据时刷新失败保留列表 + stale 横幅 */
+const loadError = ref('')
+const trendingError = ref('')
+const loadedOnce = ref(false)
 const refreshing = ref(false)
 const adding = ref(false)
 const newRepo = ref('')
@@ -96,23 +100,32 @@ function clearDrag() {
 const monitored = computed(() => new Set(repos.value.map((r) => r.fullName.toLowerCase())))
 
 async function load() {
-  loading.value = true
+  if (!loadedOnce.value) loading.value = true
   try {
     const [r, t] = await Promise.all([
       api.listRepos(),
       serviceApi
         .githubTrending('week')
-        .then((res) => res.items ?? [])
-        .catch(() => [] as TrendingItem[]),
+        .then((res) => {
+          trendingError.value = ''
+          return res.items ?? []
+        })
+        .catch((e) => {
+          // 趋势榜失败不冒充「没有热门仓库」：保留旧数据并在该区报错
+          trendingError.value = errorText(e)
+          return trending.value
+        }),
     ])
     repos.value = r
     trending.value = t
+    loadedOnce.value = true
+    loadError.value = ''
     widgetApi
       .containers()
       .then((res) => (containerNames.value = res.containers.map((c) => c.name).sort()))
       .catch(() => {})
   } catch (e) {
-    toast.error(errorText(e))
+    loadError.value = errorText(e)
   } finally {
     loading.value = false
   }
@@ -281,7 +294,16 @@ function toggleBody(key: string) {
       <span class="faint small">拖 ⠿ 或 ↑↓ 排序</span>
     </div>
     <div v-if="loading" class="empty-state"><span class="spinner" /> 加载中…</div>
-    <div v-else-if="!repos.length" class="empty-state">还没有监控的仓库</div>
+    <div v-else-if="loadError && !loadedOnce" class="empty-state load-failed">
+      仓库列表加载失败：{{ loadError }}
+      <div style="margin-top: 12px"><button class="btn" @click="load">重试</button></div>
+    </div>
+    <template v-else>
+    <p v-if="loadError" class="stale-banner">
+      <span>刷新失败（{{ loadError }}），下方为上次数据，可能已过期。</span>
+      <button class="btn btn-sm" @click="load">重试</button>
+    </p>
+    <div v-if="!repos.length" class="empty-state">还没有监控的仓库</div>
     <div v-else-if="!monitorCollapsed" class="repo-list">
       <article
         v-for="repo in repos"
@@ -380,6 +402,8 @@ function toggleBody(key: string) {
       </article>
     </div>
 
+    </template>
+
     <section class="trending">
       <div class="trending-title-row text-panel">
         <button class="section-title-btn" :aria-expanded="!trendingCollapsed" @click="toggleTrending">
@@ -390,6 +414,10 @@ function toggleBody(key: string) {
       </div>
       <template v-if="!trendingCollapsed">
       <p class="faint small trending-sub text-panel">近一周新晋热门仓库，点击卡片打开趋势榜，一键加入监控（首页也可添加「GitHub 趋势榜」小组件常驻查看）</p>
+      <p v-if="trendingError" class="stale-banner">
+        <span>热门发现加载失败（{{ trendingError }}）{{ trending.length ? '，下方为上次数据，可能已过期' : '' }}。</span>
+        <button class="btn btn-sm" @click="load">重试</button>
+      </p>
       <div v-if="trending.length" class="trending-grid">
         <article
           v-for="t in trending"

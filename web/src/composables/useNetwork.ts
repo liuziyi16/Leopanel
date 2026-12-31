@@ -4,6 +4,7 @@ import type { NetworkMode } from '../types'
 import {
   isTailscaleAddress,
   pickAddress,
+  shouldRefreshNetwork,
   storageGet,
   storageRemove,
   storageSet,
@@ -51,15 +52,38 @@ const isTailscaleClient = computed(
   () => isTailscaleAddress(clientIp.value) || isTailscaleAddress(panelHost),
 )
 
-export async function initNetwork() {
+/* A5：回前台复检自动判定。节流 + 在途去重防请求风暴；
+ * 手动内/外只影响 effective（manual 优先），复检只更新 detected/
+ * clientIp，绝不覆盖手动选择。 */
+export const NETWORK_REFRESH_MIN_INTERVAL_MS = 10_000
+let lastDetectAt = 0
+let detectInFlight = false
+let visibilityHooked = false
+
+export async function refreshNetwork(force = false) {
+  if (!force && !shouldRefreshNetwork(Date.now(), lastDetectAt, detectInFlight, NETWORK_REFRESH_MIN_INTERVAL_MS)) return
+  if (detectInFlight) return
+  detectInFlight = true
+  lastDetectAt = Date.now()
   try {
     const info = await api.network()
     detected.value = info.detected
     clientIp.value = info.clientIp
     storageSet(DETECTED_KEY, JSON.stringify(info))
   } catch {
-    // 检测失败不阻塞：用手动值或默认内网
+    // 检测失败不阻塞：用手动值或默认内网，保留上次判定快照
+  } finally {
+    detectInFlight = false
   }
+}
+
+export function initNetwork() {
+  void refreshNetwork(true)
+  if (visibilityHooked || typeof document === 'undefined') return
+  visibilityHooked = true
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) void refreshNetwork()
+  })
 }
 
 /** 手动切换；传 null 回到跟随自动检测 */

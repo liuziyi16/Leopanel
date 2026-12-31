@@ -12,6 +12,8 @@ const emit = defineEmits<{ navigate: [tab: 'notifications'] }>()
 const summary = ref<NotificationSummary | null>(
   peekSnapshot<NotificationSummary>('/api/notifications/summary'),
 )
+/* A4：加载失败不冒充「没有通知」；有快照保留并标 stale，无快照显示失败入口 */
+const loadFailed = ref(false)
 let timer: number | undefined
 let disposed = false
 let inFlight = false
@@ -21,11 +23,16 @@ async function load() {
   inFlight = true
   try {
     const next = await notificationsApi.summary()
-    if (!disposed) summary.value = next
+    if (!disposed) {
+      summary.value = next
+      loadFailed.value = false
+    }
   } catch (e) {
     if (e instanceof ApiError && e.status === 401) {
       disposed = true
       if (timer) window.clearInterval(timer)
+    } else if (!disposed) {
+      loadFailed.value = true
     }
     // 失败保留旧摘要，不闪烁消失
   } finally {
@@ -55,7 +62,9 @@ const pinnedTotal = computed(() => summary.value?.pinnedTotal ?? 0)
 const pinnedMore = computed(() => summary.value?.pinnedMore ?? 0)
 const pinned = computed(() => summary.value?.pinned ?? [])
 const latest = computed(() => summary.value?.latest ?? [])
-const visible = computed(() => unread.value > 0 || pinnedTotal.value > 0)
+const visible = computed(
+  () => unread.value > 0 || pinnedTotal.value > 0 || loadFailed.value,
+)
 const headline = computed(() => {
   if (unread.value > 0 && pinnedTotal.value > 0)
     return `${unread.value} 条未读通知 · 📌 ${pinnedTotal.value} 条置顶`
@@ -72,10 +81,15 @@ function pinLabel(n: PanelNotification): string {
 </script>
 
 <template>
-  <button v-if="visible" class="notify-entry" @click="emit('navigate', 'notifications')">
-    <span class="bell" aria-hidden="true">{{ unread > 0 ? '🔔' : '📌' }}</span>
+  <button
+    v-if="visible"
+    class="notify-entry"
+    @click="loadFailed && !summary ? load() : emit('navigate', 'notifications')"
+  >
+    <span class="bell" aria-hidden="true">{{ loadFailed && !summary ? '⚠️' : unread > 0 ? '🔔' : '📌' }}</span>
     <span class="entry-text">
-      <strong>{{ headline }}</strong>
+      <strong v-if="loadFailed && !summary">通知加载失败，点击重试</strong>
+      <strong v-else>{{ headline }}{{ loadFailed ? '（数据可能已过期）' : '' }}</strong>
       <span
         v-for="n in pinned"
         :key="`pin-${n.id}`"

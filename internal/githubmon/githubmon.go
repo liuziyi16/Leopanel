@@ -321,6 +321,23 @@ func (c *Client) TrendingQuery(ctx context.Context, period, language string, ref
 		}
 		entry := c.trending[key]
 		if entry == nil {
+			// Bound the cache (period×language keys): evict the
+			// stalest idle entries past the cap.
+			for len(c.trending) >= 128 {
+				oldestKey, oldestAt := "", time.Time{}
+				for k, e := range c.trending {
+					if e.flight != nil {
+						continue
+					}
+					if oldestKey == "" || e.fetchedAt.Before(oldestAt) {
+						oldestKey, oldestAt = k, e.fetchedAt
+					}
+				}
+				if oldestKey == "" {
+					break
+				}
+				delete(c.trending, oldestKey)
+			}
 			entry = &trendingEntry{}
 			c.trending[key] = entry
 		}

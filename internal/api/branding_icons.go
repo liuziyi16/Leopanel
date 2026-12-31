@@ -82,9 +82,13 @@ func (s *Server) handleUploadBrandingIcon(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusConflict, "logo_changed")
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+	body, err := io.ReadAll(io.LimitReader(r.Body, (2<<20)+1))
 	if err != nil || len(body) == 0 {
 		writeError(w, http.StatusBadRequest, "图标数据为空")
+		return
+	}
+	if len(body) > 2<<20 {
+		writeError(w, http.StatusBadRequest, "图标数据过大（上限 2MB）")
 		return
 	}
 	cfg, err := png.DecodeConfig(bytes.NewReader(body))

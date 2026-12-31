@@ -176,6 +176,11 @@ func Open(dataDir string) (*Store, error) {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
 	s := &Store{db: db, dataDir: dataDir}
+	// Expired sessions are only deleted when their token is presented
+	// again (SessionValid); a browser that never returns would leave
+	// its row forever. Sweep on startup and on every new login so the
+	// table stays bounded by live sessions.
+	s.PruneExpiredSessions()
 	if err := s.seed(); err != nil {
 		db.Close()
 		return nil, err
@@ -475,10 +480,19 @@ func hashSessionToken(token string) string {
 }
 
 func (s *Store) CreateSession(token string, ttl time.Duration) error {
+	s.PruneExpiredSessions()
 	now := time.Now().UTC()
 	_, err := s.db.Exec(`INSERT INTO sessions(token, created_at, expires_at) VALUES(?, ?, ?)`,
 		hashSessionToken(token), now.Format(time.RFC3339), now.Add(ttl).Format(time.RFC3339))
 	return err
+}
+
+// PruneExpiredSessions deletes every session row past its expiry.
+// expires_at is RFC3339 UTC, so the string comparison is chronological.
+// Best-effort: a failure here must not block startup or login.
+func (s *Store) PruneExpiredSessions() {
+	s.db.Exec(`DELETE FROM sessions WHERE expires_at < ?`,
+		time.Now().UTC().Format(time.RFC3339))
 }
 
 func (s *Store) SessionValid(token string) bool {

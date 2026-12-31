@@ -152,6 +152,25 @@ func (s *Service) Get(ctx context.Context, cfg Config) (*Result, error) {
 		ttl = time.Minute
 	}
 	s.mu.Lock()
+	// Bound the cache: keys embed city/provider/key-hash, so config
+	// churn would otherwise leave expired entries behind forever.
+	if _, exists := s.cache[key]; !exists && len(s.cache) >= 64 {
+		now := time.Now()
+		for k, e := range s.cache {
+			if now.After(e.expires) {
+				delete(s.cache, k)
+			}
+		}
+		for len(s.cache) >= 64 {
+			oldestKey, oldestExp := "", time.Time{}
+			for k, e := range s.cache {
+				if oldestKey == "" || e.expires.Before(oldestExp) {
+					oldestKey, oldestExp = k, e.expires
+				}
+			}
+			delete(s.cache, oldestKey)
+		}
+	}
 	s.cache[key] = cacheEntry{result: result, expires: time.Now().Add(ttl)}
 	s.mu.Unlock()
 	return result, nil

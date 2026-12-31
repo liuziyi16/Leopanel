@@ -179,6 +179,19 @@ func (s *Server) handleCardsHealth(w http.ResponseWriter, r *http.Request) {
 	if s.healthCache == nil {
 		s.healthCache = map[int64]healthCacheEntry{}
 	}
+	// Drop entries for cards that no longer exist (or no longer
+	// probe) so the cache stays bounded by the live card set.
+	{
+		live := make(map[int64]bool, len(jobs))
+		for _, j := range jobs {
+			live[j.card.ID] = true
+		}
+		for id := range s.healthCache {
+			if !live[id] {
+				delete(s.healthCache, id)
+			}
+		}
+	}
 	if s.healthInflight == nil {
 		s.healthInflight = map[int64]bool{}
 	}

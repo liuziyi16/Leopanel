@@ -644,6 +644,7 @@ func (s *Server) fetchSiteIcon(ctx context.Context, target *url.URL) (mediaMeta,
 			FetchedAt: s.now().UTC().Format(time.RFC3339),
 		}
 		writeMediaMeta(filepath.Join(dir, key+".json"), meta)
+		s.pruneSiteIconCache()
 		return meta, nil
 	}
 	if lastErr == nil {
@@ -695,6 +696,7 @@ func (s *Server) siteIcon(ctx context.Context, target *url.URL, force bool) (med
 			if fetched, err := time.Parse(time.RFC3339, meta.FetchedAt); err == nil &&
 				s.now().Sub(fetched) < iconCacheTTL {
 				s.mediaMu.Unlock()
+				touchCacheFile(metaPath, s.now())
 				return meta, false, nil
 			}
 		}
@@ -729,6 +731,26 @@ func (s *Server) siteIcon(ctx context.Context, target *url.URL, force bool) (med
 		if err != nil && !cancelled {
 			if s.iconFailures == nil {
 				s.iconFailures = map[string]time.Time{}
+			}
+			// Bound the negative cache: expired entries go first,
+			// then the oldest, so distinct dead URLs cannot grow
+			// the map without limit. Caller holds mediaMu.
+			if len(s.iconFailures) >= 1024 {
+				cutoff := s.now().Add(-iconFailTTL)
+				for k, at := range s.iconFailures {
+					if at.Before(cutoff) {
+						delete(s.iconFailures, k)
+					}
+				}
+				for len(s.iconFailures) >= 1024 {
+					oldestKey, oldestAt := "", time.Time{}
+					for k, at := range s.iconFailures {
+						if oldestKey == "" || at.Before(oldestAt) {
+							oldestKey, oldestAt = k, at
+						}
+					}
+					delete(s.iconFailures, oldestKey)
+				}
 			}
 			s.iconFailures[key] = s.now()
 		}

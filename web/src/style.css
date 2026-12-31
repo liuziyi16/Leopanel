@@ -522,6 +522,30 @@ textarea:disabled {
   animation: spin 0.7s linear infinite;
   vertical-align: -2px;
 }
+/* A4：加载失败与空数据区分。有旧数据/快照时保留内容 + stale 横幅，
+   不整块顶掉；无数据时用 .empty-state 呈现错误 + 重试按钮。 */
+.stale-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  color: var(--red);
+  font-size: 13.5px;
+  background: rgba(220, 38, 38, 0.08);
+  border: 1px solid rgba(220, 38, 38, 0.25);
+  border-radius: var(--radius-sm);
+  padding: 10px 14px;
+  margin: 0 0 16px;
+  word-break: break-word;
+}
+.stale-banner .btn {
+  flex: none;
+  min-height: 36px;
+}
+.empty-state.load-failed {
+  color: var(--red);
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);
@@ -594,6 +618,9 @@ table.data tbody tr:hover {
   /* 横向裁剪兜底，免得悬浮条投影/负边距撑出横向滚动条；
    * 内部表格的横滚在 .table-wrap 自己的容器里，不受影响。 */
   overflow-x: hidden;
+  /* 聚焦/锚点滚动预留玻璃头脚高度，输入框不被悬浮条盖住 */
+  scroll-padding-top: 84px;
+  scroll-padding-bottom: 96px;
   background: var(--surface-solid);
   border: 1px solid var(--border);
   border-radius: 18px;
@@ -670,7 +697,9 @@ table.data tbody tr:hover {
    * 内容从条侧露出、条覆盖处毛玻璃模糊不透字。 */
   bottom: 12px;
   width: calc(100% + 24px);
-  margin: 20px 0 -10px -12px;
+  /* margin-top 预留条高+间距：滚到底时最后一部分内容能完全
+   * 滚到玻璃条上方，不被悬浮条遮住（Jackie 反馈） */
+  margin: 76px 0 -10px -12px;
   padding: 10px 12px;
 }
 /* 玻璃条上的次按钮也走玻璃底，与条同系但层级清楚；主按钮
@@ -765,7 +794,7 @@ table.data tbody tr:hover {
   .modal-foot {
     bottom: 10px;
     width: calc(100% + 8px);
-    margin: 18px 0 -6px -4px;
+    margin: 68px 0 -6px -4px;
     padding: 8px;
     gap: 8px;
     border-radius: 14px;

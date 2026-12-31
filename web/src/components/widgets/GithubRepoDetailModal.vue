@@ -350,7 +350,8 @@ onUnmounted(() => {
   margin: 0;
 }
 .detail-foot {
-  margin-top: 20px;
+  /* 与全局 .modal-foot 同口径预留条高，滚到底内容不被玻璃条遮住 */
+  margin-top: 76px;
 }
 .mon-btn.mon-done {
   color: var(--green);
@@ -388,6 +389,7 @@ onUnmounted(() => {
   }
   .detail-foot {
     flex-wrap: wrap;
+    margin-top: 118px;
   }
   .detail-foot .btn {
     min-height: 44px;

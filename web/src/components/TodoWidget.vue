@@ -29,7 +29,7 @@ async function load() {
       disposed = true
       if (timer) window.clearInterval(timer)
     }
-    if (!summary.value) failed.value = true // 有旧数据保留显示
+    failed.value = true // 有旧数据保留显示 + stale 标识，无数据显示失败
   } finally {
     inFlight = false
   }
@@ -55,9 +55,10 @@ onUnmounted(() => {
         <span v-if="summary.overdueCount" class="overdue">
           逾期 {{ summary.overdueCount }}
         </span>
+        <span v-if="failed" class="overdue">数据可能已过期</span>
       </span>
     </header>
-    <p v-if="failed" class="empty">待办加载失败</p>
+    <p v-if="failed && !summary" class="empty">待办加载失败，点开重试</p>
     <p v-else-if="!summary" class="empty"><span class="spinner" /> 加载中…</p>
     <p v-else-if="!summary.items.length" class="empty">今天没有待办，点开添加一条</p>
     <ul v-else>

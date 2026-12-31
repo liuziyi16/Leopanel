@@ -8,6 +8,8 @@ import Modal from '../Modal.vue'
 
 const data = ref<PortsData | null>(null)
 const loading = ref(true)
+/* A4：首载失败显示错误+重试（不再只剩工具栏空白）；刷新失败保留旧表 + stale 横幅 */
+const loadError = ref('')
 const search = ref('')
 const sortAsc = ref(true)
 
@@ -42,6 +44,7 @@ async function load(silent = false) {
     raw.manual = raw.manual ?? []
     raw.conflicts = raw.conflicts ?? []
     data.value = raw
+    loadError.value = ''
     // 清掉已不存在的勾选
     const names = new Set(data.value.containers.map((c) => c.name))
     selected.value = new Set([...selected.value].filter((n) => names.has(n)))
@@ -50,7 +53,7 @@ async function load(silent = false) {
       [...selectedBlocked.value].filter((n) => blockedNames.has(n)),
     )
   } catch (e) {
-    toast.error(errorText(e))
+    loadError.value = errorText(e)
   } finally {
     loading.value = false
     if (silent) {
@@ -340,7 +343,15 @@ async function confirmDelete() {
     </div>
 
     <div v-if="loading" class="empty-state"><span class="spinner" /> 加载中…</div>
+    <div v-else-if="loadError && !data" class="empty-state load-failed">
+      端口清单加载失败：{{ loadError }}
+      <div style="margin-top: 12px"><button class="btn" @click="load()">重试</button></div>
+    </div>
     <template v-else-if="data">
+      <p v-if="loadError" class="stale-banner">
+        <span>刷新失败（{{ loadError }}），下方为上次数据，可能已过期。</span>
+        <button class="btn btn-sm" @click="load(true)">重试</button>
+      </p>
       <p v-if="!data.dockerAvailable" class="docker-warn">
         Docker 不可用，容器端口清单无法读取<span v-if="data.dockerError">（{{ data.dockerError }}）</span>。
         请确认已挂载 docker.sock；下方手动登记不受影响。

@@ -345,6 +345,59 @@ func nextRepeatAfter(rule string, base, now time.Time, anchorDay int) (time.Time
 	return time.Time{}, todoInvalid("重复规则无效：%s", rule)
 }
 
+// ValidateTodoListInput normalizes a backup-imported todo list
+// (same rules as CreateTodoList).
+func ValidateTodoListInput(name, color string) (string, string, error) {
+	name, err := validListName(name)
+	if err != nil {
+		return "", "", err
+	}
+	color, err = validColor(color)
+	return name, color, err
+}
+
+// ValidateBackupTodo normalizes one backup-imported todo with the
+// same field rules as create/update (title/my-day/due/repeat), plus
+// timestamp parsing for the lifecycle fields a backup carries.
+// Tree shape (parent exists, same list, depth, cycles) is validated
+// by the caller, which sees the whole file.
+func ValidateBackupTodo(t BackupTodo) (BackupTodo, error) {
+	var err error
+	if t.Title, err = validTodoTitle(t.Title); err != nil {
+		return t, err
+	}
+	if len([]rune(t.Note)) > 100000 {
+		return t, todoInvalid("任务备注过长（上限 100000 字）")
+	}
+	if t.MyDayDate, err = validMyDayDate(t.MyDayDate); err != nil {
+		return t, err
+	}
+	if t.DueAt, err = validDueAt(t.DueAt); err != nil {
+		return t, err
+	}
+	if t.RepeatRule, err = validRepeatRule(t.RepeatRule); err != nil {
+		return t, err
+	}
+	for _, f := range []struct {
+		name string
+		dst  *string
+	}{
+		{"doneAt", &t.DoneAt}, {"deletedAt", &t.DeletedAt}, {"createdAt", &t.CreatedAt},
+	} {
+		v := strings.TrimSpace(*f.dst)
+		if v == "" {
+			*f.dst = ""
+			continue
+		}
+		parsed, perr := time.Parse(time.RFC3339, v)
+		if perr != nil {
+			return t, todoInvalid("%s 需为 RFC3339 时间", f.name)
+		}
+		*f.dst = parsed.UTC().Format(time.RFC3339)
+	}
+	return t, nil
+}
+
 // --- row loading / tree helpers ---
 
 const todoCols = `id, list_id, parent_id, title, note, important, my_day_date,

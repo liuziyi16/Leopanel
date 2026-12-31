@@ -288,3 +288,38 @@ func TestCategoryPinOldDatabaseMigration(t *testing.T) {
 		t.Fatal("newest holder must keep category pin")
 	}
 }
+
+// An archived row re-materializing (same dedupe key) returns to the
+// inbox and takes the category pin like a new arrival.
+func TestCategoryPinArchivedReactivation(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder := mkNotify(t, st, "important-date", "重要日期", "当前条", "info", "h1")
+	if _, _, err := st.SetCategoryPin(holder.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	old := mkNotify(t, st, "important-date", "重要日期", "旧事件", "info", "old1")
+	// Archive the old row directly (pin exemption would block the
+	// normal path only while pinned; it is not).
+	if _, err := st.MarkNotificationsRead([]int64{old.ID}, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(`UPDATE notifications SET archived_at='2026-12-01T00:00:00Z' WHERE id=?`, old.ID); err != nil {
+		t.Fatal(err)
+	}
+	again, created, err := st.CreateNotification(Notification{
+		Category: "important-date", Source: "重要日期", Title: "旧事件",
+		Body: "就是今天", Level: "warn", DedupeKey: "old1",
+	})
+	if err != nil || created {
+		t.Fatalf("reactivation: created=%v err=%v", created, err)
+	}
+	if again.Archived || !again.CategoryPinned {
+		t.Fatalf("reactivated row must be inbox + category pinned: %+v", again)
+	}
+	if got, _ := st.GetNotification(holder.ID); got.CategoryPinned {
+		t.Fatalf("previous holder must lose slot: %+v", got)
+	}
+}

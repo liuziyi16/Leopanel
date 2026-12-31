@@ -570,6 +570,32 @@ func (e *Engine) runFetch(flight *widgetFlight, key string, w *Widget, params ma
 		}
 	}
 	e.mu.Lock()
+	// Bound the cache: keys embed instance params, so param edits and
+	// deleted instances would otherwise leave entries behind forever.
+	// Expired first, then soonest-to-expire; the entry being written
+	// is exempt.
+	if len(e.cache) >= 512 {
+		for k, entry := range e.cache {
+			if k != key && now.After(entry.expires) {
+				delete(e.cache, k)
+			}
+		}
+		for len(e.cache) >= 512 {
+			oldestKey, oldestExp := "", time.Time{}
+			for k, entry := range e.cache {
+				if k == key {
+					continue
+				}
+				if oldestKey == "" || entry.expires.Before(oldestExp) {
+					oldestKey, oldestExp = k, entry.expires
+				}
+			}
+			if oldestKey == "" {
+				break
+			}
+			delete(e.cache, oldestKey)
+		}
+	}
 	if fetchErr != nil {
 		// Serve the last good payload stale instead of blanking the
 		// card on a transient upstream timeout; keep its FetchedAt

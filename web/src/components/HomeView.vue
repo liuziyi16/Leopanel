@@ -82,6 +82,9 @@ const { effective: networkMode, isManual: netIsManual, isTailscaleClient, setNet
 const groups = ref<Group[]>([])
 const cards = ref<Card[]>([])
 const loading = ref(true)
+/* A4：已有快照/数据时刷新走 silent，失败保留快照 + stale 横幅，
+ * 不整块切回 loading/错误页顶掉；无数据首载失败才显示错误+重试。 */
+const hasData = ref(false)
 // SWR 快照首绘：有上次数据先画出来，load() 的网络响应随后覆盖。
 {
   const snapGroups = peekSnapshot<Group[]>('/api/groups')
@@ -90,6 +93,7 @@ const loading = ref(true)
     groups.value = [...snapGroups].sort((a, b) => a.sort - b.sort)
     cards.value = snapCards
     loading.value = false
+    hasData.value = true
   }
 }
 const loadError = ref('')
@@ -97,12 +101,13 @@ const loadError = ref('')
    顶栏（TopBar）与本页共用；本页只管卡片过滤与打开行为。 */
 
 async function load(silent = false) {
-  if (!silent) loading.value = true
-  loadError.value = ''
+  if (!silent && !hasData.value) loading.value = true
   try {
     const [g, c] = await Promise.all([api.listGroups(), api.listCards()])
     groups.value = [...g].sort((a, b) => a.sort - b.sort)
     cards.value = c
+    hasData.value = true
+    loadError.value = ''
   } catch (e) {
     loadError.value = errorText(e)
   } finally {
@@ -413,7 +418,9 @@ async function fetchHealth() {
       clearInterval(healthTimer)
       healthTimer = null
     }
-    // 拉不到保留上次结果，点位不闪烁
+    // 拉不到保留上次结果，点位不闪烁；但标 stale，
+    // 不能让旧绿点冒充当前状态
+    if (Object.keys(healthByCard.value).length > 0) healthStale.value = true
   } finally {
     healthFetching = false
   }
@@ -507,8 +514,9 @@ async function fetchContainers() {
       clearInterval(containerTimer)
       containerTimer = null
     }
-    // 拉不到就保留上次数据（快照首绘的继续标 stale）；
+    // 拉不到就保留上次数据并标 stale（旧状态不冒充当前）；
     // 无任何数据时才定论「未找到容器」
+    if (containers.value.length > 0) containersStale.value = true
     if (!containersLoaded.value && containers.value.length === 0) {
       containersLoaded.value = true
     }
@@ -752,6 +760,9 @@ function modalOpen(): boolean {
   )
 }
 function onGlobalKeydown(e: KeyboardEvent) {
+  // KeepAlive 切走后监听仍在：非首页时快捷键不生效，
+  // 防在设置/控制台按 Ctrl+K 回首页突然弹出启动器
+  if (!homeActive.value) return
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     if (launcherOpen.value) return
     if (modalOpen()) return // 编辑弹窗等打开时不叠启动器
@@ -1180,11 +1191,15 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
     <TodoWidget @open="emit('openTodos')" />
 
     <div v-if="loading" class="empty-state"><span class="spinner" /> 加载中…</div>
-    <div v-else-if="loadError" class="empty-state">
+    <div v-else-if="loadError && !hasData" class="empty-state load-failed">
       加载失败：{{ loadError }}
       <div style="margin-top: 12px"><button class="btn" @click="load()">重试</button></div>
     </div>
     <template v-else>
+      <p v-if="loadError" class="stale-banner">
+        <span>刷新失败（{{ loadError }}），下方为上次数据，可能已过期。</span>
+        <button class="btn btn-sm" @click="load(true)">重试</button>
+      </p>
       <div v-if="searching && visibleGroups.length === 0" class="empty-state">
         没有匹配「{{ search }}」的卡片
       </div>

@@ -196,6 +196,38 @@ export interface BackupFile {
   cards: Card[]
   widgets: unknown[]
   settings: Record<string, unknown>
+  /* 备份扩围（v2 起陆续加入，v1 文件缺这些字段）：均为可选，
+   * 预览按文件实际字段动态计数，缺字段不显示该行。
+   * 不含任何密钥/Token/密码，导入后需重新填写（见 needsRefill）。 */
+  todos?: unknown[]
+  integrations?: unknown[]
+  certs?: unknown[]
+  githubRepos?: unknown[]
+  notifications?: unknown[]
+  ipLabels?: unknown[]
+  importantDates?: unknown[]
+  manualPorts?: unknown[]
+  [key: string]: unknown
+}
+
+/** 导入结果：各分类计数动态返回（兼容 v1 只有 groups/cards/widgets） */
+export interface BackupImportResult {
+  ok: boolean
+  groups: number
+  cards: number
+  widgets: number
+  skippedWidgets?: number
+  todos?: number
+  integrations?: number
+  certs?: number
+  githubRepos?: number
+  notifications?: number
+  ipLabels?: number
+  importantDates?: number
+  manualPorts?: number
+  /** 备份不含密钥：导入后需重新填写的凭据清单（名称字符串或带 name/label 的对象） */
+  needsRefill?: (string | { name?: string; label?: string; type?: string; key?: string })[]
+  [key: string]: unknown
 }
 
 export interface IconifyIcon {

@@ -30,6 +30,11 @@ type Server struct {
 	github       *githubmon.Client
 	dockerSocket string
 
+	// Build identity from main's -ldflags -X injection (see
+	// version.go); zero values mean a dev build.
+	buildVersion string
+	buildCommit  string
+
 	loginMu       sync.Mutex
 	loginFailures map[string][]time.Time
 
@@ -106,6 +111,9 @@ func (s *Server) Github() *githubmon.Client { return s.github }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+
+	// Build identity is public (version only, no panel data).
+	mux.HandleFunc("GET /api/version", s.handleVersion)
 
 	// Auth (status/setup/login reachable while logged out).
 	mux.HandleFunc("GET /api/auth/status", s.handleAuthStatus)

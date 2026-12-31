@@ -367,7 +367,7 @@ async function confirmDelete() {
     </div>
 
     <div v-if="loadingCards" class="empty-state"><span class="spinner" /> 加载中…</div>
-    <div v-else-if="loadError" class="empty-state">
+    <div v-else-if="loadError" class="empty-state load-failed">
       加载失败：{{ loadError }}
       <div style="margin-top: 12px"><button class="btn" @click="loadCards">重试</button></div>
     </div>

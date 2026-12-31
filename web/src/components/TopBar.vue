@@ -22,6 +22,7 @@ import {
 import { useNetwork } from '../composables/useNetwork'
 import { siteBranding } from '../composables/useSettings'
 import type { SearchEngine } from '../types'
+import type { ViewName } from '../router'
 import { isImeComposing } from '../utils'
 import Logo from './Logo.vue'
 
@@ -32,7 +33,7 @@ import Logo from './Logo.vue'
  * 与 HomeView 的共享状态走 useHomeControls 单例；
  * 下拉结果由 HomeView 发布，点选/回车回调 HomeView 处理。
  */
-export type TopBarView = 'home' | 'todo' | 'console' | 'settings'
+export type TopBarView = ViewName
 
 const props = defineProps<{ view: TopBarView }>()
 const emit = defineEmits<{ navigate: [view: TopBarView] }>()
@@ -54,6 +55,19 @@ const navItems: { value: TopBarView; label: string; short: string }[] = [
   { value: 'console', label: '控制台', short: '控' },
   { value: 'settings', label: '设置', short: '设' },
 ]
+
+/* A2：搜索占位符带「/」快捷键提示；窄屏/手机省略提示防挤爆输入框 */
+const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1280)
+function onViewportResize() {
+  viewportWidth.value = window.innerWidth
+}
+onMounted(() => window.addEventListener('resize', onViewportResize))
+onBeforeUnmount(() => window.removeEventListener('resize', onViewportResize))
+const searchPlaceholderText = computed(() =>
+  viewportWidth.value <= 860
+    ? searchPlaceholder.value
+    : `${searchPlaceholder.value}（按 / 聚焦）`,
+)
 
 let searchInputEl: HTMLInputElement | null = null
 function setSearchInput(el: unknown) {
@@ -199,7 +213,7 @@ function onSearchKeydown(e: KeyboardEvent) {
                   ? `leo-search-opt-${searchActiveIndex}`
                   : undefined
               "
-              :placeholder="searchPlaceholder"
+              :placeholder="searchPlaceholderText"
               title="快捷键：/ 聚焦搜索，Ctrl/⌘+K 快速打开，Esc 关闭下拉/清空"
               @keydown="onSearchKeydown"
               @focus="searchFocused = true"

@@ -85,6 +85,7 @@ func (s *Server) handleUploadCardIcon(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error")
 		return
 	}
+	s.pruneUploadedIcons(name)
 	writeJSON(w, http.StatusOK, map[string]string{
 		"iconUrl": "/api/card-icon/" + name,
 		"name":    name,

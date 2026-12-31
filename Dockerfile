@@ -20,10 +20,14 @@ COPY . .
 COPY --from=web /src/internal/webui/dist ./internal/webui/dist
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
+# 版本注入：CI 传 VERSION=sha-<短SHA>（与镜像标签一致）、COMMIT=完整 SHA；
+# 本地构建不传则 version=dev、commit 为空（/api/version 与 -v 显示 dev）。
+ARG VERSION=dev
+ARG COMMIT=
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags="-s -w" -o /leopanel ./cmd/leopanel
+    go build -trimpath -ldflags="-s -w -X main.version=$VERSION -X main.commit=$COMMIT" -o /leopanel ./cmd/leopanel
 
 FROM alpine:3.20
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt

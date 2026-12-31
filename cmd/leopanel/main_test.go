@@ -6,6 +6,27 @@ import (
 	"time"
 )
 
+func TestVersionString(t *testing.T) {
+	oldVersion, oldCommit := version, commit
+	defer func() { version, commit = oldVersion, oldCommit }()
+
+	version, commit = "dev", ""
+	if got := versionString(); got != "leopanel dev" {
+		t.Errorf("dev versionString = %q", got)
+	}
+	version, commit = "", ""
+	if got := versionString(); got != "leopanel dev" {
+		t.Errorf("empty versionString = %q, want dev fallback", got)
+	}
+	version, commit = "sha-abc1234", "abc1234deadbeefcafe"
+	if got, want := versionString(), "leopanel sha-abc1234 (commit abc1234deadbeefcafe)"; got != want {
+		t.Errorf("versionString = %q, want %q", got, want)
+	}
+	if v, c := buildVersion(); v != "sha-abc1234" || c != "abc1234deadbeefcafe" {
+		t.Errorf("buildVersion = %q %q", v, c)
+	}
+}
+
 func TestHTTPServerTimeouts(t *testing.T) {
 	srv := newHTTPServer(":3003", http.NotFoundHandler())
 	if srv.ReadHeaderTimeout != 10*time.Second {

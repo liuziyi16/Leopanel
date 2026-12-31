@@ -99,6 +99,51 @@ func (s *Server) syncSystemNotifications() error {
 		return err
 	}
 	active := map[string]bool{}
+	// Category-pin succession for panel-generated rows: expiry/cert
+	// rows materialize days ahead and then only dedupe-refresh, so
+	// "new message" for the pin means a row newly entering the
+	// window, a material transition (date becomes today, cert
+	// escalates to danger), or the holder's event leaving the
+	// window. Routine countdown refreshes never move a manually
+	// chosen holder. When triggered, the holder becomes the
+	// soonest active row (alerts are soonest-first), so a batch of
+	// simultaneous arrivals cannot end on the farthest one.
+	type pinTrack struct {
+		holderID   int64
+		holderMute bool
+		activeIDs  []int64 // materialization order = soonest first
+		triggered  bool
+	}
+	tracks := map[string]*pinTrack{}
+	for _, cat := range []string{"important-date", "github", "cert"} {
+		holder, ok, herr := s.st.CategoryPinHolder(cat)
+		if herr != nil {
+			return herr
+		}
+		if ok {
+			tracks[cat] = &pinTrack{holderID: holder.ID, holderMute: holder.Muted}
+		}
+	}
+	materialize := func(n store.Notification, transition bool) error {
+		out, created, err := s.st.CreateNotification(n)
+		if err != nil {
+			return err
+		}
+		if tr := tracks[n.Category]; tr != nil {
+			tr.activeIDs = append(tr.activeIDs, out.ID)
+			if created || transition {
+				tr.triggered = true
+			}
+		}
+		return nil
+	}
+	// transitionOf reports whether the existing row for key is
+	// about to escalate to newLevel from a lower one.
+	levelRank := map[string]int{"info": 0, "warn": 1, "danger": 2}
+	transitionOf := func(key, newLevel string) bool {
+		existing, ok, err := s.st.NotificationByDedupeKey(key)
+		return err == nil && ok && levelRank[newLevel] > levelRank[existing.Level]
+	}
 	for _, d := range alerts.ImportantDates {
 		title := d.Title
 		if who := strings.TrimSpace(d.Who); who != "" && !strings.Contains(title, who) {
@@ -123,19 +168,20 @@ func (s *Server) syncSystemNotifications() error {
 		if d.NextDate != nil {
 			next = *d.NextDate
 		}
-		if _, _, err := s.st.CreateNotification(store.Notification{
+		key := activeKey(active, fmt.Sprintf("important-date:%d:%s", d.ID, next))
+		if err := materialize(store.Notification{
 			Category:  "important-date",
 			Source:    "重要日期",
 			Title:     title,
 			Body:      body,
 			Level:     level,
-			DedupeKey: activeKey(active, fmt.Sprintf("important-date:%d:%s", d.ID, next)),
-		}); err != nil {
+			DedupeKey: key,
+		}, d.IsToday && transitionOf(key, level)); err != nil {
 			return err
 		}
 	}
 	for _, g := range alerts.GithubNew {
-		if _, _, err := s.st.CreateNotification(store.Notification{
+		if err := materialize(store.Notification{
 			Category:  "github",
 			Source:    "GitHub",
 			Title:     fmt.Sprintf("%s 发布了 %s", g.FullName, g.LatestTag),
@@ -143,7 +189,7 @@ func (s *Server) syncSystemNotifications() error {
 			Link:      g.LatestURL,
 			Level:     "info",
 			DedupeKey: activeKey(active, fmt.Sprintf("github:%s:%s", g.FullName, g.LatestTag)),
-		}); err != nil {
+		}, false); err != nil {
 			return err
 		}
 	}
@@ -163,19 +209,52 @@ func (s *Server) syncSystemNotifications() error {
 				level = "danger"
 			}
 		}
-		if _, _, err := s.st.CreateNotification(store.Notification{
+		key := activeKey(active, fmt.Sprintf("cert:%s:%s", c.Domain, c.NotAfter))
+		if err := materialize(store.Notification{
 			Category:  "cert",
 			Source:    "证书监控",
 			Title:     name + " 证书到期提醒",
 			Body:      body,
 			Level:     level,
-			DedupeKey: activeKey(active, fmt.Sprintf("cert:%s:%s", c.Domain, c.NotAfter)),
-		}); err != nil {
+			DedupeKey: key,
+		}, transitionOf(key, level)); err != nil {
 			return err
 		}
 	}
 	if _, err := s.st.ResolveStaleSystemNotifications(active); err != nil {
 		return err
+	}
+	// Correct the category-pin holder after the batch: per-insert
+	// succession alone ends on the last inserted row (the farthest
+	// date in a simultaneous batch) and never fires on transitions.
+	for cat, tr := range tracks {
+		if tr.holderMute || len(tr.activeIDs) == 0 {
+			continue
+		}
+		holderActive := false
+		for _, id := range tr.activeIDs {
+			if id == tr.holderID {
+				holderActive = true
+			}
+		}
+		if !tr.triggered && holderActive {
+			continue // routine refresh: manual holder stays
+		}
+		target := tr.activeIDs[0] // soonest for important-date/cert
+		if cat == "github" {
+			if tr.triggered {
+				continue // insert succession already picked the newest release
+			}
+			target = tr.activeIDs[len(tr.activeIDs)-1]
+		}
+		if current, ok, herr := s.st.CategoryPinHolder(cat); herr != nil {
+			return herr
+		} else if ok && current.ID == target {
+			continue
+		}
+		if _, _, err := s.st.SetCategoryPin(target, true); err != nil {
+			return err
+		}
 	}
 	_, deletedURLs, err := s.st.ArchiveNotifications(notifyReadMaxAge, notifyReadCap, notifyArchiveCap)
 	if err == nil && len(deletedURLs) > 0 {

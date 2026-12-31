@@ -71,10 +71,10 @@ test('Hermes 实测数据回归：缓存行有数、总量含缓存到十亿级'
   // 显示 —，总量只算 input+output（全部仅 1.7亿）。
   const windows = [
     // [input, output, cache_read, 期望总量, 期望显示]
-    [1_070_000, 90_000, 8_090_000, 9_250_000, '9.3百万'],
+    [1_070_000, 90_000, 8_090_000, 9_250_000, '925万'],
     [18_740_000, 2_750_000, 182_000_000, 203_490_000, '2亿'],
-    [107_000_000, 19_000_000, 1_320_000_000, 1_446_000_000, '1.4十亿'],
-    [140_000_000, 26_000_000, 1_810_000_000, 1_976_000_000, '2十亿'],
+    [107_000_000, 19_000_000, 1_320_000_000, 1_446_000_000, '14.5亿'],
+    [140_000_000, 26_000_000, 1_810_000_000, 1_976_000_000, '19.8亿'],
   ]
   for (const [input, output, cache_read, total, display] of windows) {
     const t = extractTokenTotals({ input, output, cache_read, cache_write: 0 })
@@ -89,7 +89,7 @@ test('Hermes 实测数据回归：缓存行有数、总量含缓存到十亿级'
 test('formatTokensCn 中文计量', () => {
   assert.equal(formatTokensCn(9999), '9,999')
   assert.equal(formatTokensCn(320_000), '32万')
-  assert.equal(formatTokensCn(32_000_000), '3.2千万')
-  assert.equal(formatTokensCn(1_200_000_000), '1.2十亿')
-  assert.equal(formatTokensCn(2_745_000), '2.7百万')
+  assert.equal(formatTokensCn(32_000_000), '3200万')
+  assert.equal(formatTokensCn(1_200_000_000), '12亿')
+  assert.equal(formatTokensCn(2_745_000), '274.5万')
 })
