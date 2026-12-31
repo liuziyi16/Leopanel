@@ -1599,7 +1599,7 @@ const themes: { value: ThemeMode; label: string }[] = [
           </div>
         </div>
         <p class="faint small" style="margin: 0 0 14px">
-          首页日历小组件的星期排列方式，保存后下次刷新小组件生效。
+          保存后下次刷新小组件生效。
         </p>
         <label class="field">
           <span>站点标题</span>
@@ -1684,7 +1684,6 @@ const themes: { value: ThemeMode; label: string }[] = [
             获取失败自动沿用上一张，不会白屏。保存后立即生效。
           </p>
         </template>
-        <p v-else class="faint small" style="margin: 0">关闭后恢复纯色主题背景。</p>
       </section>
 
       <section class="glass panel">
@@ -1794,7 +1793,7 @@ const themes: { value: ThemeMode; label: string }[] = [
           <input
             v-model="form.customSearchUrl"
             class="mono"
-            placeholder="如 https://example.com/search?q=%s（%s 为搜索词）"
+            placeholder="如 https://example.com/search?q=%s"
             autocomplete="off"
           />
           <div class="field-hint">首页搜索框切到「自定义」后，回车用这个模板打开（%s 会替换为搜索词）。</div>
@@ -2078,7 +2077,7 @@ const themes: { value: ThemeMode; label: string }[] = [
             免配置即可用；TMDB 是可选的额外来源。填 Key 后多一个 TMDB 来源：
             在 themoviedb.org 设置 → API 免费申请 API Key（v3 Key 或 v4 Read Access
             Token 均可），加密存储、不回显。
-            {{ tmdbHasKey ? '当前已设置 Key。' : '当前未设置 Key（不影响国内源）。' }}
+            {{ tmdbHasKey ? '' : '当前未设置 Key（不影响国内源）。' }}
           </p>
           <p v-if="tmdbLoadError" class="stale-banner">
             <span>TMDB 配置加载失败（{{ tmdbLoadError }}），下方表单可能不是当前保存值，加载成功前不能保存。</span>
@@ -2103,7 +2102,7 @@ const themes: { value: ThemeMode; label: string }[] = [
               :placeholder="tmdbDefaultBaseUrl"
             />
             <span class="faint small">
-              默认 {{ tmdbDefaultBaseUrl }}。默认域名连不通时可填
+              默认域名连不通时可填
               https://api.tmdb.org（会自动补 /3），也可填自建反代地址（带路径则原样使用）。
             </span>
           </div>
@@ -2117,7 +2116,7 @@ const themes: { value: ThemeMode; label: string }[] = [
               :placeholder="tmdbDefaultImageBaseUrl"
             />
             <span class="faint small">
-              默认 {{ tmdbDefaultImageBaseUrl }}。海报经服务器（及上方代理）拉取；
+              海报经服务器（及上方代理）拉取；
               图片域名连不通时可填镜像/反代地址（裸域名会自动补 /t/p）。
             </span>
           </div>
@@ -2159,7 +2158,7 @@ const themes: { value: ThemeMode; label: string }[] = [
             并可添加「MoviePilot 订阅」小组件看订阅进度。API Key 即
             MoviePilot 里的 API 密钥：在 MoviePilot「设置 → 基础设置 → 安全 →
             API密钥」查看，填到下方（加密存储、不回显）。
-            {{ mpHasKey ? '当前已设置 Key。' : '当前未设置 Key。' }}
+            {{ mpHasKey ? '' : '当前未设置 Key。' }}
           </p>
           <p v-if="mpLoadError" class="stale-banner">
             <span>MoviePilot 配置加载失败（{{ mpLoadError }}），下方表单可能不是当前保存值，加载成功前不能保存。</span>
@@ -2175,8 +2174,7 @@ const themes: { value: ThemeMode; label: string }[] = [
               placeholder="如 http://192.168.110.33:3003"
             />
             <span class="faint small">
-              填服务器能直连的地址（同机/局域网地址即可，如
-              http://192.168.110.33:3003，MP 的 API 端口），不要带路径后缀；
+              填服务器能直连的地址（同机/局域网地址即可，MP 的 API 端口），不要带路径后缀；
               不要填 127.0.0.1（那是 Leopanel 容器自身）。
             </span>
           </div>

@@ -261,7 +261,7 @@ function onClick() {
   >
     <!-- 状态点：悬停信息走 FloatingTip 全局浮层（data-float-tip 全文），不挂 title 防重复 -->
     <span
-      v-if="bound"
+      v-if="bound && size !== '2x2'"
       class="status-dot dyn-status"
       :class="[dotClass, { stale: containerStale && !!container }]"
       :data-status="statusText"
@@ -329,12 +329,14 @@ function onClick() {
               <span class="metric-bar"><i :style="{ width: `${ramBarWidth}%` }" /></span>
             </div>
           </div>
-          <div v-else-if="showStopped" class="container-state" :class="{ stale: containerStale }">已停止<template v-if="containerStale"> · 更新中</template></div>
-          <div v-else-if="containerMissing" class="container-state faint-state">未找到容器 · 离线</div>
-          <div v-else class="container-state faint-state">容器状态加载中…</div>
+          <template v-else-if="size !== '2x2'">
+            <div v-if="showStopped" class="container-state" :class="{ stale: containerStale }">已停止<template v-if="containerStale"> · 更新中</template></div>
+            <div v-else-if="containerMissing" class="container-state faint-state">未找到容器 · 离线</div>
+            <div v-else class="container-state faint-state">容器状态加载中…</div>
+          </template>
           <div v-if="size === '2x2'" class="status-line">
             <span class="status-dot inline" :class="[dotClass, { stale: containerStale }]" aria-hidden="true" />
-            {{ statusText }}<span v-if="card.containerName" class="status-container"> · {{ card.containerName }}</span>
+            {{ statusText }}<span v-if="card.containerName && card.containerName !== card.name" class="status-container"> · {{ card.containerName }}</span>
           </div>
         </div>
       </div>

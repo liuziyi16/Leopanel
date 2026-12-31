@@ -329,14 +329,14 @@ function toggleBody(key: string) {
           >⠿</span>
           <span v-if="repo.isNew" class="new-dot" title="有新版本" />
           <span class="repo-name mono">{{ repo.fullName }}</span>
-          <span v-if="repo.latestTag" class="chip green">{{ repo.latestTag }}</span>
+          <span v-if="repo.latestTag && !expanded.has(repo.id)" class="chip green">{{ repo.latestTag }}</span>
           <span
             v-if="lagText(repo)"
             class="chip"
             :class="repo.lagCount && repo.lagCount > 0 ? 'amber' : ''"
             :title="repo.containerName ? `绑定容器 ${repo.containerName}` : '手动填写的当前版本'"
           >{{ lagText(repo) }}</span>
-          <span v-if="repo.latestAt" class="faint small">
+          <span v-if="repo.latestAt && !expanded.has(repo.id)" class="faint small">
             {{ formatDate(repo.latestAt) }} · {{ relativeTime(repo.latestAt) }}
           </span>
           <span class="spacer" />
@@ -389,7 +389,6 @@ function toggleBody(key: string) {
               <span class="faint small">
                 {{ formatDate(rel.publishedAt) }} · {{ relativeTime(rel.publishedAt) }}
               </span>
-              <a :href="normalizeUrl(rel.url) || undefined" target="_blank" rel="noopener" class="small">查看 ↗</a>
             </div>
             <template v-if="rel.body">
               <button class="btn btn-ghost btn-sm body-toggle" @click="toggleBody(repo.id + rel.tag)">

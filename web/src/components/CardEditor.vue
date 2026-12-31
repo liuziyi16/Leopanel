@@ -467,7 +467,7 @@ const sizes: { value: CardSize; label: string }[] = [
     <form class="editor" @submit.prevent="submit" @keydown.enter="isImeComposing($event) && $event.preventDefault()">
       <!-- 效果预览 -->
       <div class="preview-area">
-        <span class="preview-label">效果预览（仅供参考）</span>
+        <span class="preview-label">效果预览</span>
         <div class="preview-stage" :class="`stage-${form.size.replace('x', '-')}`">
           <NavCard
             :card="previewCard"

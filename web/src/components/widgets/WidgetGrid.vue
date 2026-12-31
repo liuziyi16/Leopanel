@@ -552,8 +552,8 @@ function widgetName(inst: WidgetInstance): string {
       <button class="btn btn-sm" @click="load">重试</button>
     </p>
     <div v-if="!visibleInstances.length" class="widget-empty faint small">
-      <template v-if="editMode">还没有小组件，点「添加小组件」选一个。</template>
-      <template v-else>还没有启用的小组件，开启编辑模式添加。</template>
+      <template v-if="editMode">还没有，点上方按钮添加。</template>
+      <template v-else>还没有启用的，开启编辑模式添加。</template>
     </div>
 
     <div v-else-if="!sectionCollapsed || editMode" class="widget-grid">
@@ -668,6 +668,7 @@ function widgetName(inst: WidgetInstance): string {
     <Modal
       v-if="editor"
       :title="`编辑「${widgetName(editor.instance)}」`"
+      :head-label="widgetName(editor.instance)"
       @close="editor = null"
     >
       <form @submit.prevent="saveEditor">

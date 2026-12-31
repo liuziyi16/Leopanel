@@ -376,7 +376,7 @@ async function confirmDelete() {
     </div>
     <div v-else-if="!hasRun" class="empty-state">
       点「开始检测」逐个探测所选分组卡片的局域网 / 其他地址，
-      找出打不开的死链。当前选中 {{ targetCards.length }} 张卡片，检测可能需要一些时间。
+      找出打不开的死链，检测可能需要一些时间。
     </div>
 
     <template v-else>

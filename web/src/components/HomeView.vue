@@ -1147,7 +1147,6 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
     <!-- 编辑操作条吸顶：卡片列表很长时新建分组/卡片、Docker 建卡、
          导入书签不用滚到页面底部（底部按钮行保留，见 add-group-row） -->
     <div v-if="editMode" class="edit-bar sticky-bar">
-      <span class="edit-bar-label">编辑模式</span>
       <button class="btn btn-sm" @click="openGroupEditor(null)">＋ 新建分组</button>
       <button
         v-if="groups.length"
@@ -1160,7 +1159,7 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
       <button class="btn btn-sm" @click="bookmarkImportOpen = true">🔖 导入浏览器书签</button>
     </div>
     <p v-if="editMode" class="edit-hint faint small">
-      编辑模式：拖拽卡片排序（可跨组），拖分组标题旁的 ⠿ 排分组；触屏可用卡片/分组上的 ↑↓ 按钮排序；点击卡片编辑；分组标题旁 ☰/▦ 切换紧凑书签/普通卡片，上方操作条与页面底部均可 Docker 一键建卡 / 导入浏览器书签。
+      拖拽卡片排序（可跨组），拖分组标题旁的 ⠿ 排分组；触屏可用卡片/分组上的 ↑↓ 按钮排序；点击卡片编辑；分组标题旁 ☰/▦ 切换紧凑书签/普通卡片。
     </p>
 
     <div
@@ -1200,9 +1199,6 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
         <span>刷新失败（{{ loadError }}），下方为上次数据，可能已过期。</span>
         <button class="btn btn-sm" @click="load(true)">重试</button>
       </p>
-      <div v-if="searching && visibleGroups.length === 0" class="empty-state">
-        没有匹配「{{ search }}」的卡片
-      </div>
 
       <GroupDirectory
         v-if="!searching"
@@ -1480,10 +1476,6 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
       @action="onLauncherAction"
     />
 
-    <p class="shortcut-hint faint small" title="键盘快捷键">
-      快捷键：<kbd>/</kbd> 聚焦搜索 · <kbd>Ctrl/⌘+K</kbd> 快速打开 ·
-      <kbd>Esc</kbd> 清空搜索 / 关闭菜单与弹窗
-    </p>
   </div>
 </template>
 
@@ -1506,19 +1498,6 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
 .hide-title-toggle .switch:disabled {
   opacity: 0.4;
   cursor: not-allowed;
-}
-.shortcut-hint {
-  margin: 36px 2px 0;
-  text-align: center;
-}
-.shortcut-hint kbd {
-  font-family: inherit;
-  font-size: 11.5px;
-  padding: 1px 6px;
-  border: 1px solid var(--border-strong);
-  border-bottom-width: 2px;
-  border-radius: 5px;
-  background: var(--chip-bg);
 }
 .autobind-banner {
   display: flex;
@@ -1550,12 +1529,6 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
 }
 .edit-bar .btn {
   flex: none;
-}
-.edit-bar-label {
-  flex: none;
-  font-size: 13px;
-  font-weight: 650;
-  color: var(--accent);
 }
 .edit-hint {
   margin: 10px 2px 0;
@@ -1621,10 +1594,6 @@ async function moveGroup(draggedId: number, anchorId: number, pos: 'before' | 'a
   .autobind-banner .btn {
     flex: 1;
     min-height: 44px;
-  }
-  /* 触屏无键盘，快捷键提示只占行高 */
-  .shortcut-hint {
-    display: none;
   }
   /* 手机顶栏两行更高，跳转偏移相应加大 */
   .home :deep(.group-section),

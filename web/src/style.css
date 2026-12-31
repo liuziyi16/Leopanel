@@ -618,8 +618,8 @@ table.data tbody tr:hover {
   /* 横向裁剪兜底，免得悬浮条投影/负边距撑出横向滚动条；
    * 内部表格的横滚在 .table-wrap 自己的容器里，不受影响。 */
   overflow-x: hidden;
-  /* 聚焦/锚点滚动预留玻璃头脚高度，输入框不被悬浮条盖住 */
-  scroll-padding-top: 84px;
+  /* 聚焦/锚点滚动预留关闭圆钮/玻璃脚条高度，输入框不被盖住 */
+  scroll-padding-top: 64px;
   scroll-padding-bottom: 96px;
   background: var(--surface-solid);
   border: 1px solid var(--border);
@@ -641,13 +641,14 @@ table.data tbody tr:hover {
 .modal-card.wide {
   max-width: 860px;
 }
-/* 弹窗头/脚：悬浮玻璃条。上一版实底色带横贯贴边、与弹窗下部
- * 融成一整块（Jackie 反馈太丑）；改成四周内缩的毛玻璃悬浮条——
- * 半透明底 + blur/saturate，条下滚动内容被模糊到不可读、但能
- * 感知玻璃下有内容，细亮边 + 顶部高光 + 柔和投影把它从内容
- * 上托起来，与下面明确分离。backdrop-filter 不支持时先写的
- * --bar-bg 近实底兜底，文字照样可读。 */
-.modal-head,
+/* 弹窗脚：悬浮玻璃条（Jackie 认可的样子，不动）。四周内缩的
+ * 毛玻璃悬浮条——半透明底 + blur/saturate，条下滚动内容被模糊
+ * 到不可读、但能感知玻璃下有内容，细亮边 + 顶部高光 + 柔和
+ * 投影把它从内容上托起来。backdrop-filter 不支持时先写的
+ * --bar-bg 近实底兜底，文字照样可读。
+ * 弹窗头已去掉：标题只是复述打开动作（Jackie 反馈顶部悬浮条
+ * 丑、信息没用），只留右上角玻璃圆钮 ×（.modal-close-row）；
+ * 确认框标题是问题本身，走纯文本 .modal-plain-title。 */
 .modal-foot {
   position: sticky;
   z-index: 6;
@@ -659,8 +660,8 @@ table.data tbody tr:hover {
     var(--glass-bar-shadow);
 }
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-  .modal-head,
-  .modal-foot {
+  .modal-foot,
+  .modal-close-btn {
     background:
       linear-gradient(180deg, var(--glass-bar-sheen), transparent 55%),
       var(--glass-bar-bg);
@@ -668,19 +669,51 @@ table.data tbody tr:hover {
     -webkit-backdrop-filter: blur(18px) saturate(1.6);
   }
 }
-.modal-head {
+/* 无标题头：sticky 透明行只托住右上角关闭圆钮，行本身不挡
+ * 点击（pointer-events none），内容从行下正常滚过、只被圆钮
+ * 覆盖一角。静止时圆钮距卡片上/右沿 12px（负边距抵 padding）。 */
+.modal-close-row {
+  position: sticky;
+  top: 12px;
+  z-index: 7;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  /* 吸顶悬浮：top 与负边距配合，静止和吸顶时距卡片上沿都是
-   * 12px、两侧内缩 12px（卡片 padding 22/24），不贴边融合。
-   * 长弹窗滚动时标题与关闭钮常驻，内容从玻璃下模糊滚过。 */
-  top: 12px;
-  margin: -10px -12px 16px;
-  padding: 11px 14px 11px 18px;
+  justify-content: flex-end;
+  gap: 12px;
+  margin: -10px -12px 10px;
+  pointer-events: none;
 }
-.modal-head h3 {
-  margin: 0;
+.modal-head-label {
+  margin-right: auto;
+  font-size: 15px;
+  font-weight: 650;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.modal-close-btn {
+  pointer-events: auto;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid var(--glass-bar-border);
+  background: var(--bar-bg);
+  box-shadow:
+    inset 0 1px 0 var(--glass-bar-highlight),
+    var(--glass-bar-shadow);
+  color: var(--text-2);
+  font-size: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+.modal-close-btn:hover {
+  color: var(--text);
+}
+.modal-plain-title {
+  margin: 0 0 12px;
   font-size: 16.5px;
   font-weight: 650;
 }
@@ -781,15 +814,13 @@ table.data tbody tr:hover {
     max-height: calc(100dvh - 24px);
   }
   /* 玻璃悬浮条手机端：内缩 10px、圆角收一点，按钮触控不缩。
-   * 卡片 padding 18/16：头 margin -8/-6 静止距边 10px；
+   * 卡片 padding 18/16：关闭行 margin -8/-6 静止距边 10px；
    * 脚宽 +8 左移 4 两侧内缩 12px，margin-bottom -6 使静止
    * 距下沿 12px（底部抽屉类 padding 含 safe-area 时再多
    * 出 safe-area 距离，不贴 Home 指示条）。 */
-  .modal-head {
+  .modal-close-row {
     top: 10px;
-    margin: -8px -6px 14px;
-    padding: 8px 10px 8px 16px;
-    border-radius: 14px;
+    margin: -8px -6px 8px;
   }
   .modal-foot {
     bottom: 10px;

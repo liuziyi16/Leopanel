@@ -173,7 +173,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <Modal wide title="GitHub趋势榜 - GitHub Trending" @close="emit('close')">
+  <Modal wide title="GitHub 趋势榜" @close="emit('close')">
     <div class="trending-modal">
       <div class="toolbar">
         <div class="segmented" role="tablist" aria-label="时间范围">

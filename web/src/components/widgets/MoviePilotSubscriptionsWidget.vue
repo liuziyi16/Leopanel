@@ -308,9 +308,6 @@ function onPosterError(item: MoviePilotSubscription) {
             aria-label="搜索订阅标题或年份"
             @keydown.esc.stop="closeSearch"
           />
-          <span v-if="searching" class="search-count">
-            {{ filteredCounts[category] }}/{{ counts[category] }}
-          </span>
           <button
             v-if="query"
             type="button"
@@ -500,12 +497,6 @@ function onPosterError(item: MoviePilotSubscription) {
 }
 .search-input:focus {
   border-color: var(--accent);
-}
-.search-count {
-  flex: none;
-  font-size: 11.5px;
-  color: var(--text-3);
-  font-variant-numeric: tabular-nums;
 }
 .search-clear {
   flex: none;

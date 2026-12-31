@@ -42,18 +42,15 @@ async function submit() {
       <div class="brand">
         <Logo :size="52" />
         <h1>{{ siteBranding.title }}</h1>
-        <p class="muted small">
-          {{ initialized ? '输入管理员密码进入面板' : '首次使用，先设置管理员密码' }}
-        </p>
+        <p v-if="!initialized" class="muted small">首次使用，先设置管理员密码</p>
       </div>
       <label class="field">
-        <span>{{ initialized ? '密码' : '设置管理员密码' }}</span>
+        <span>密码</span>
         <input
           v-model="password"
           type="password"
           autocomplete="current-password"
           autofocus
-          placeholder="请输入密码"
         />
       </label>
       <label v-if="!initialized" class="field">
@@ -62,7 +59,6 @@ async function submit() {
           v-model="confirm"
           type="password"
           autocomplete="new-password"
-          placeholder="再输一遍确认"
         />
       </label>
       <p v-if="error" class="form-error">{{ error }}</p>

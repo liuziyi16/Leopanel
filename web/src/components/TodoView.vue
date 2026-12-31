@@ -68,7 +68,6 @@ const viewSubtitle = computed(() => {
     const d = new Date()
     return `${d.getMonth() + 1}月${d.getDate()}日`
   }
-  if (view.value === 'trash') return '删除的任务在这里，可恢复或彻底删除'
   return ''
 })
 
@@ -217,6 +216,14 @@ const sections = computed<Section[]>(() => {
 })
 
 const isEmpty = computed(() => !loading.value && todos.value.length === 0)
+
+// 计划内视图分组标题已是日期，行内只显示时间；无具体时间则整项不显示
+function rowDueText(todo: Todo, sectionKey: string): string {
+  const full = fmtDue(todo.dueAt)
+  if (view.value !== 'planned' || sectionKey === 'overdue') return full
+  const m = /(\d{2}:\d{2})$/.exec(full)
+  return m ? m[1] : ''
+}
 
 function toggleCollapse(id: number) {
   const next = new Set(collapsed.value)
@@ -677,7 +684,7 @@ const smartItems = computed(() => [
         <div style="margin-top: 12px"><button class="btn" @click="load">重试</button></div>
       </div>
       <div v-else-if="isEmpty" class="empty-state">
-        {{ isTrash ? '回收站是空的' : '这里还没有任务，在上方添加一条吧' }}
+        {{ isTrash ? '回收站是空的' : '还没有任务' }}
       </div>
 
       <template v-else>
@@ -735,11 +742,11 @@ const smartItems = computed(() => [
                 <span class="row-title dyn-wrap">{{ row.todo.title }}</span>
                 <span class="row-meta">
                   <span
-                    v-if="row.todo.dueAt"
+                    v-if="row.todo.dueAt && rowDueText(row.todo, section.key)"
                     class="meta"
                     :class="{ overdue: isOverdue(row.todo) }"
                   >
-                    ◷ {{ fmtDue(row.todo.dueAt) }}
+                    ◷ {{ rowDueText(row.todo, section.key) }}
                   </span>
                   <span v-if="row.todo.repeatRule" class="meta">↻ {{ repeatLabel(row.todo.repeatRule) }}</span>
                   <span v-if="row.childTotal" class="meta">
@@ -832,7 +839,7 @@ const smartItems = computed(() => [
           </button>
         </div>
         <p v-if="detail.dueAt && isOverdue(detail)" class="field-hint overdue-text">
-          已逾期（{{ fmtDue(detail.dueAt) }}）
+          已逾期
         </p>
       </label>
 

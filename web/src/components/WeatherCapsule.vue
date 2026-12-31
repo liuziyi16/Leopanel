@@ -130,7 +130,7 @@ export function analyzePrecip(w: WeatherData, now = new Date()): PrecipOutlook {
     } else if (firstWet === 1) {
       umbrella = { level: 'later', text: '明天有降水预报，提前备伞' }
     } else {
-      umbrella = { level: 'unknown', text: '当前服务商无逐小时预报，带伞提醒不可用' }
+      umbrella = { level: 'unknown', text: '' }
     }
     const summary =
       firstWet >= 0
@@ -233,16 +233,14 @@ export function analyzePrecip(w: WeatherData, now = new Date()): PrecipOutlook {
 
   let summary: string
   if (next) {
-    const parts = [`下一次${precipKindName[next.kind]}：${next.whenText}起`]
+    const parts: string[] = []
     if (next.durationHours > 1) parts.push(`持续约 ${next.durationHours} 小时`)
     if (next.maxProb !== null) parts.push(`概率最高 ${Math.round(next.maxProb)}%`)
     if (next.totalMm !== null && next.totalMm >= 0.1)
       parts.push(`约 ${next.totalMm.toFixed(1)}mm`)
     summary = parts.join(' · ')
-  } else if (possible) {
-    summary = '未来 24 小时无明确降水，仅个别时段概率偏高'
   } else {
-    summary = '未来 24 小时无明显降水'
+    summary = ''
   }
 
   return { hasHourly: true, currentKind, next, next12, umbrella, summary }
@@ -427,7 +425,7 @@ export default defineComponent({
           <div class="now-meta muted">
             体感 {{ round(w.feelsLikeC) }}° · 湿度 {{ round(w.humidity) }}%
             <template v-if="w.windText"> · {{ w.windText }}</template>
-            <template v-if="today">
+            <template v-if="today && variant === 'widget' && size !== '2x2'">
               · 今日 {{ round(today.tempMin) }}°~{{ round(today.tempMax) }}°
             </template>
           </div>
@@ -444,8 +442,8 @@ export default defineComponent({
                 ? 'ℹ️'
                 : '☂️'
           }}</span>
-          <span class="alert-text">{{ outlook.umbrella.text }}</span>
-          <span v-if="outlook.summary !== outlook.umbrella.text" class="alert-summary">
+          <span v-if="outlook.umbrella.text" class="alert-text">{{ outlook.umbrella.text }}</span>
+          <span v-if="outlook.summary" class="alert-summary">
             {{ outlook.summary }}
           </span>
         </div>

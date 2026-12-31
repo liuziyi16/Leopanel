@@ -52,7 +52,7 @@ const selected = ref<TrendingItem | null>(null)
   >
     <template v-if="data">
       <div class="meta faint small">
-        <span>{{ periodLabel }}新晋热门<template v-if="data.language"> · {{ data.language }}</template></span>
+        <span>{{ periodLabel }}<template v-if="data.language"> · {{ data.language }}</template></span>
         <span v-if="data.error" class="chip amber" :title="data.error">上次数据</span>
       </div>
       <div v-if="items.length" class="rows">
@@ -68,7 +68,7 @@ const selected = ref<TrendingItem | null>(null)
             <span class="name mono">{{ item.fullName }}</span>
             <span v-if="item.description" class="desc muted">{{ item.description }}</span>
           </span>
-          <span v-if="item.language" class="chip lang">{{ item.language }}</span>
+          <span v-if="item.language && !data.language" class="chip lang">{{ item.language }}</span>
           <span class="stars">★ {{ formatStars(item.stars) }}</span>
         </button>
       </div>

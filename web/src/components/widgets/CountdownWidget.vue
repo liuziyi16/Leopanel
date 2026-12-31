@@ -36,7 +36,7 @@ const title = computed(
           <span class="muted">{{ data.isPast ? '天前' : '天后' }}</span>
         </template>
       </div>
-      <div class="foot faint small">{{ data.date }} · {{ data.label }}</div>
+      <div class="foot faint small">{{ data.date }}</div>
     </template>
     <div v-else class="faint small">加载中…</div>
   </WidgetShell>

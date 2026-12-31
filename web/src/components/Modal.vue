@@ -2,7 +2,22 @@
 import { ref } from 'vue'
 import { useModalOverlay } from '../composables/useOverlay'
 
-withDefaults(defineProps<{ title: string; wide?: boolean }>(), { wide: false })
+// head 形态：
+// - 'close'（默认）：无标题条，只留右上角玻璃圆钮 ×。表单/列表类
+//   弹窗从明确入口打开，标题只是复述动作（Jackie 反馈顶部悬浮
+//   标题条丑且信息没用）；title 仍作 aria-label。headLabel 只在
+//   内容本身不表明身份时用（如小组件编辑显示小组件名）。
+// - 'plain'：纯文本标题、无 ×（确认框：标题是问题本身，底部
+//   已有取消按钮，× 是重复入口）。
+withDefaults(
+  defineProps<{
+    title: string
+    wide?: boolean
+    head?: 'close' | 'plain'
+    headLabel?: string
+  }>(),
+  { wide: false, head: 'close', headLabel: '' },
+)
 const emit = defineEmits<{ close: [] }>()
 
 const backdropEl = ref<HTMLElement | null>(null)
@@ -17,10 +32,11 @@ const overlay = useModalOverlay(() => emit('close'), backdropEl)
     @mouseup="overlay.onBackdropMouseUp"
   >
     <div class="modal-card" :class="{ wide }" role="dialog" aria-modal="true" :aria-label="title">
-      <div class="modal-head">
-        <h3>{{ title }}</h3>
-        <button class="icon-btn" aria-label="关闭" @click="emit('close')">✕</button>
+      <div v-if="head === 'close'" class="modal-close-row">
+        <span v-if="headLabel" class="modal-head-label">{{ headLabel }}</span>
+        <button class="modal-close-btn" aria-label="关闭" @click="emit('close')">✕</button>
       </div>
+      <h3 v-else class="modal-plain-title">{{ title }}</h3>
       <slot />
       <div v-if="$slots.footer" class="modal-foot">
         <slot name="footer" />

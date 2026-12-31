@@ -438,9 +438,8 @@ function barColor(pct: number | null, knownUsed: boolean): string {
     <div class="usage-head text-panel">
       <p class="faint small" style="margin: 0">
         <template v-if="usage?.fetchedAt">
-          magpie 用量 · 更新于 {{ formatDateTime(usage.fetchedAt) }}
+          更新于 {{ formatDateTime(usage.fetchedAt) }}
         </template>
-        <template v-else>magpie 用量与订阅配额</template>
       </p>
       <button class="btn btn-sm" :disabled="refreshing || loading" @click="refresh">
         <span v-if="refreshing" class="spinner" />

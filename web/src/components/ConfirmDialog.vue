@@ -15,7 +15,7 @@ const emit = defineEmits<{ confirm: []; cancel: [] }>()
 </script>
 
 <template>
-  <Modal :title="title" @close="emit('cancel')">
+  <Modal head="plain" :title="title" @close="emit('cancel')">
     <p class="muted" style="margin: 0">{{ message }}</p>
     <template #footer>
       <button class="btn" :disabled="busy" @click="emit('cancel')">{{ cancelText }}</button>

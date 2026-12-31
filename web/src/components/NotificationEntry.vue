@@ -73,9 +73,8 @@ const headline = computed(() => {
 })
 
 function pinLabel(n: PanelNotification): string {
-  const cat = NOTIFICATION_CATEGORY_LABELS[n.category] ?? n.category
-  if (n.categoryPinned && n.pinned) return `📌 ${cat}类置顶 · 本条置顶`
-  if (n.categoryPinned) return `📌 ${cat}类置顶`
+  if (n.categoryPinned && n.pinned) return '📌 类置顶 · 本条置顶'
+  if (n.categoryPinned) return '📌 类置顶'
   return '📌 本条置顶'
 }
 </script>

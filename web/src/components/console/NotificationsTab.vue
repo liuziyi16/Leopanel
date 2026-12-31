@@ -477,7 +477,7 @@ function levelLabel(level: string): string {
       </div>
 
       <div v-if="showManual" class="panel-box manual-form">
-        <p class="panel-hint">在控制台手动发一条通知，验证展示与图片；分类可任选（接口推送固定为外部服务）。</p>
+        <p class="panel-hint">分类可任选（接口推送固定为外部服务）。</p>
         <div class="manual-grid">
           <label>分类
             <select v-model="manual.category">
@@ -536,7 +536,6 @@ function levelLabel(level: string): string {
           @click="category = ''; source = ''"
         >
           全部
-          <span v-if="view === 'inbox' && unreadTotal" class="unread-badge">{{ unreadTotal }}</span>
         </button>
         <button
           v-for="c in visibleCategories"
@@ -643,7 +642,7 @@ function levelLabel(level: string): string {
               </span>
               <span v-if="n.pinned" class="chip pin-chip">📌 本条置顶</span>
               <span v-if="n.categoryPinned" class="chip pin-chip">
-                📌 {{ NOTIFICATION_CATEGORY_LABELS[n.category] ?? n.category }}类置顶
+                📌 类置顶
               </span>
               <span v-if="n.muted" class="chip">🔕 静音</span>
             </div>

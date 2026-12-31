@@ -28,7 +28,7 @@ const status = computed<'ok' | 'bad' | 'none'>(() => {
     <template v-if="data">
       <div v-if="!data.available" class="empty">
         <span class="faint">—</span>
-        <span class="small muted">待办模块还没有数据，添加待办后这里会显示今日概览。</span>
+        <span class="small muted">还没有数据，添加待办后显示。</span>
       </div>
       <template v-else>
         <div class="summary">

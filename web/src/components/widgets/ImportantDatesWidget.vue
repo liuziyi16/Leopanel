@@ -75,7 +75,7 @@ function onKeydown(e: KeyboardEvent) {
       <!-- 空状态 -->
       <div v-if="!items.length" class="empty">
         <span class="empty-icon" aria-hidden="true">🎂</span>
-        <span class="small muted">还没有重要日期</span>
+        <span class="small muted">还没有，添加后提醒</span>
         <button class="btn btn-sm btn-primary" @click.stop="openModal(true)">
           ＋ 添加
         </button>

@@ -532,10 +532,7 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
               </span>
             </div>
           </div>
-          <div
-            class="spark-wrap"
-            :data-float-tip="`下载 ${formatSpeed(card.extra.downloader.dlSpeed)} · 上传 ${formatSpeed(card.extra.downloader.upSpeed)}`"
-          >
+          <div class="spark-wrap">
             <svg
               class="spark"
               viewBox="0 0 300 56"
@@ -558,10 +555,10 @@ function sparkPoints(id: number, key: 'dl' | 'up'): string {
             </div>
           </div>
           <p
-            v-else-if="!extraOf(card).energy && !extraOf(card).latest?.length"
+            v-else-if="card.online && !extraOf(card).energy && !extraOf(card).latest?.length"
             class="no-stats faint small"
           >
-            {{ card.online ? '暂无数据' : '服务不可达' }}
+            暂无数据
           </p>
 
           <!-- HA 用电趋势：当前功率 / 今日用电 / 24h·7d 折线。
